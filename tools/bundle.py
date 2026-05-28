@@ -1,0 +1,203 @@
+import re
+import os
+import sys
+
+def extract_begin_body(filepath):
+    with open(filepath, 'r') as f:
+        content = f.read()
+    
+    begin_match = re.search(r'\(begin\s', content)
+    if not begin_match:
+        raise ValueError(f"No (begin) block found in {filepath}")
+    
+    start_idx = begin_match.end()
+    depth = 1
+    end_idx = start_idx
+    
+    while depth > 0 and end_idx < len(content):
+        char = content[end_idx]
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+        end_idx += 1
+        
+    if depth > 0:
+        raise ValueError(f"Mismatched parentheses in {filepath}")
+        
+    return content[start_idx:end_idx-1].strip()
+
+def parse_sexprs(text):
+    sexprs = []
+    idx = 0
+    while idx < len(text):
+        char = text[idx]
+        if char.isspace():
+            idx += 1
+            continue
+        if char == ';':
+            while idx < len(text) and text[idx] != '\n':
+                idx += 1
+            continue
+        
+        if char == '(':
+            start = idx
+            depth = 1
+            idx += 1
+            in_string = False
+            while depth > 0 and idx < len(text):
+                c = text[idx]
+                if c == '"' and text[idx-1] != '\\':
+                    in_string = not in_string
+                if not in_string:
+                    if c == '(':
+                        depth += 1
+                    elif c == ')':
+                        depth -= 1
+                idx += 1
+            sexprs.append(text[start:idx])
+        else:
+            start = idx
+            in_string = char == '"'
+            if in_string:
+                idx += 1
+                while idx < len(text):
+                    if text[idx] == '"' and text[idx-1] != '\\':
+                        idx += 1
+                        break
+                    idx += 1
+            else:
+                while idx < len(text) and not text[idx].isspace() and text[idx] not in '()':
+                    idx += 1
+            sexprs.append(text[start:idx])
+    return sexprs
+
+def main():
+    os.makedirs('build', exist_ok=True)
+    
+    macro_body = extract_begin_body('src/macro.scm')
+    parse_body = extract_begin_body('src/parse.scm')
+    codegen_body = extract_begin_body('src/codegen.scm')
+    
+    combined = f"{macro_body}\n\n{parse_body}\n\n{codegen_body}"
+    sexprs = parse_sexprs(combined)
+    
+    bindings = [
+        "(list? (lambda (x) (let ((loop (lambda (loop curr) (if (null? curr) #t (if (pair? curr) (loop loop (cdr curr)) #f))))) (loop loop x))))",
+        "(length (lambda (lst) (let ((loop (lambda (loop l acc) (if (null? l) acc (loop loop (cdr l) (+ acc 1)))))) (loop loop lst 0))))",
+        "(map (lambda (proc lst) (let ((loop (lambda (loop l) (if (null? l) '() (cons (proc (car l)) (loop loop (cdr l))))))) (loop loop lst))))",
+        "(memq (lambda (x lst) (let ((loop (lambda (loop l) (if (null? l) #f (if (eq? (car l) x) l (loop loop (cdr l))))))) (loop loop lst))))",
+        "(assoc (lambda (x lst) (let ((loop (lambda (loop l) (if (null? l) #f (if (eq? (caar l) x) (car l) (loop loop (cdr l))))))) (loop loop lst))))",
+        "(append (lambda (lst1 lst2) (let ((loop (lambda (loop l) (if (null? l) lst2 (cons (car l) (loop loop (cdr l))))))) (loop loop lst1))))",
+        "(for-each (lambda (proc lst) (let ((loop (lambda (loop l) (if (null? l) #t (begin (proc (car l)) (loop loop (cdr l))))))) (loop loop lst))))",
+        "(equal? (lambda (x y) (if (eq? x y) #t (if (pair? x) (if (pair? y) (if (equal? (car x) (car y)) (equal? (cdr x) (cdr y)) #f) #f) #f))))",
+        "(not (lambda (x) (if x #f #t)))",
+        "(reverse (lambda (lst) (let ((loop (lambda (loop l acc) (if (null? l) acc (loop loop (cdr l) (cons (car l) acc)))))) (loop loop lst '()))))",
+        "(caar (lambda (x) (car (car x))))",
+        "(cadr (lambda (x) (car (cdr x))))",
+        "(cdar (lambda (x) (cdr (car x))))",
+        "(cddr (lambda (x) (cdr (cdr x))))",
+        "(caaar (lambda (x) (car (car (car x)))))",
+        "(caadr (lambda (x) (car (car (cdr x)))))",
+        "(cadar (lambda (x) (car (cdr (car x)))))",
+        "(caddr (lambda (x) (car (cdr (cdr x)))))",
+        "(cdaar (lambda (x) (cdr (car (car x)))))",
+        "(cdadr (lambda (x) (cdr (car (cdr x)))))",
+        "(cddar (lambda (x) (cdr (cdr (car x)))))",
+        "(cdddr (lambda (x) (cdr (cdr (cdr x)))))",
+        "(cadddr (lambda (x) (car (cdr (cdr (cdr x))))))",
+        "(cddddr (lambda (x) (cdr (cdr (cdr (cdr x))))))"
+    ]
+    body_exprs = []
+    
+    for s in sexprs:
+        s = s.strip()
+        if not s:
+            continue
+        if s.startswith('(define '):
+            # Match (define (name args...) body...) or (define name val)
+            # Let's parse the inside of (define ...)
+            # We can split the define call. The first token inside is 'define'
+            # The next is either a list (name args...) or a symbol name.
+            # Let's use parse_sexprs on the inside of the define
+            inner = parse_sexprs(s[8:-1].strip())
+            target = inner[0]
+            
+            if target.startswith('('):
+                # (name args...)
+                # Target looks like (name args...)
+                target_inner = parse_sexprs(target[1:-1].strip())
+                name = target_inner[0]
+                args = " ".join(target_inner[1:])
+                body = " ".join(inner[1:])
+                if name != 'gensym':
+                    bindings.append(f"({name} (lambda ({args}) {body}))")
+            else:
+                # name val
+                name = target
+                val = " ".join(inner[1:])
+                bindings.append(f"({name} {val})")
+        elif s.startswith('(define-syntax '):
+            # Keep define-syntax at the very top level of the bundle!
+            body_exprs.append(s)
+        else:
+            body_exprs.append(s)
+
+    body_exprs.append("""(let ((datum (read-datum)))
+  (let ((ast (parse (macro-expand datum))))
+    (codegen ast (current-output-port))
+    (void)))""")
+
+    # Format bindings
+    formatted_bindings = "\n  ".join(bindings)
+    formatted_body = "\n  ".join(body_exprs)
+    
+    bundle = f"""(let-syntax (
+  (list (syntax-rules ()
+          ((list) '())
+          ((list x) (cons x '()))
+          ((list x y ...) (cons x (list y ...)))))
+  (begin (syntax-rules ()
+           ((begin expr)
+            expr)
+           ((begin expr1 expr2 ...)
+            (let ((_ expr1))
+              (begin expr2 ...)))))
+  (cond (syntax-rules (else)
+          ((cond (else result1 result2 ...))
+           (begin result1 result2 ...))
+          ((cond (test result1 result2 ...))
+            (if test (begin result1 result2 ...) #f))
+          ((cond (test result1 result2 ...) clause1 clause2 ...)
+           (if test
+               (begin result1 result2 ...)
+               (cond clause1 clause2 ...)))))
+  (and (syntax-rules ()
+         ((and) #t)
+         ((and x) x)
+         ((and x y ...) (if x (and y ...) #f))))
+  (or (syntax-rules ()
+        ((or) #f)
+        ((or x) x)
+        ((or x y ...) (let ((val x))
+                        (if val val (or y ...))))))
+  (let* (syntax-rules ()
+          ((let* () body1 body2 ...)
+           (let () body1 body2 ...))
+          ((let* ((var1 val1) (var2 val2) ...) body1 body2 ...)
+           (let ((var1 val1))
+             (let* ((var2 val2) ...) body1 body2 ...)))))
+)
+  (letrec (
+    {formatted_bindings}
+  )
+    {formatted_body}
+  )
+)"""
+
+    with open('build/compiler-bundle.scm', 'w') as f:
+        f.write(bundle)
+    print("Successfully bundled compiler into build/compiler-bundle.scm using letrec.")
+
+if __name__ == '__main__':
+    main()

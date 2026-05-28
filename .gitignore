@@ -1,0 +1,15 @@
+# Build and compiler bootstrap artifacts
+build/
+
+# Object and binary files
+*.o
+*.bin
+*.s
+stage1
+stage2
+stage3
+
+# OS/editor temporary files
+.DS_Store
+*~
+*.swp

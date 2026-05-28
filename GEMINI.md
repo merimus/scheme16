@@ -1,0 +1,68 @@
+# Scheme R7RS-Small Compiler (Scheme16) Development Guide
+
+Welcome to the development environment for the Scheme R7RS-Small compiler. This document serves as the central roadmap and engineering log to guide implementation.
+
+---
+
+## 1. Core Project Objective
+Build an incremental, self-hosting, R7RS-small Scheme compiler targeting native `x86-64` assembly, integrated with a minimal C runtime. The runtime features a **precise generational moving garbage collector** operating via **statically compiled stackmaps**.
+
+---
+
+## 2. Essential Reference Materials
+- **Architectural Design & Implementation Plan**: [compiler_implementation_plan.md](file:///usr/local/google/home/merimus/.gemini/jetski/brain/11569ec5-b56e-4bb4-8bf0-72ac07887e92/compiler_implementation_plan.md)
+  - *Contains complete specifications for data representations, micropass stages, stackmap tables, macro expander designs, and the 3-stage bootstrapping strategy.*
+- **Architecture Implementation Walkthrough**: [scheme16_implementation_walkthrough.md](file:///usr/local/google/home/merimus/.gemini/jetski/brain/11569ec5-b56e-4bb4-8bf0-72ac07887e92/scheme16_implementation_walkthrough.md)
+  - *Contains trace-by-trace guides of our current compiler status, runtime implementations, stack frame definitions, and test validations.*
+
+---
+
+## 3. Target Directory Layout
+As we begin development, we have established the following project structure:
+
+```
+scheme16/
+├── GEMINI.md                   # This development guide
+├── Makefile                    # Central build and test runner
+├── src/                        # Compiler implementation (micropasses)
+│   ├── parse.scm               # AST Parsing & Canonicalization
+│   ├── codegen.scm             # Assembly emitters & stackmap generators
+│   └── compile.scm             # Main entry compiler script
+├── runtime/                    # C Runtime and Garbage Collector
+│   └── main.c                  # Entry point, stack walker, and Cheney GC
+└── tests/                      # Test suites (Unit and E2E)
+    └── run-e2e.sh              # E2E Integration tests runner
+```
+
+---
+
+## 4. Completed Actions
+Steps 1 through 7 have been fully implemented and verified using a strict TDD loop:
+- [x] **Step 1: The Minimalist Integers**: Tagged fixnums code generation, printing, and linking.
+- [x] **Step 2: Unary and Binary Primitives**: Primitive procedures (`add1`, `sub1`, `+`, `-`).
+- [x] **Step 3: Local Variables & `let` bindings**: Nested scopes, variable renaming (alpha-conversion), and stack-slot offset resolution.
+- [x] **Step 4: Booleans, Comparisons & Conditionals**: immediate booleans (`#t`, `#f`), compare operations (`=`, `<`, `>`), and `if` conditional expressions.
+- [x] **Step 5: Nursery Bump-Allocation & Pairs**: Tagged heap pointers, bump allocation logic, and list primitives (`cons`, `car`, `cdr`).
+- [x] **Step 6: Functions, Lexical Closures & TCO**: Environment capture (free-variable analysis), heap closure serialization, code lifting, and tail-call-optimization structures.
+- [x] **Step 8: Hygienic Macro Expansion**: Hygienic S-expression expansion, Explicit Renaming (ER) runtime compilation, and R7RS `syntax-rules` templates support. Fully validated by 46 E2E tests.
+- [x] **Step 9: Self-Hosting & Bootstrapping**: Expose primitives & predicates, implement a recursive C-based S-expression reader primitive `(read-datum)` in the runtime, adapt the compiler to the supported subset, implement AMD64 16-byte System V stack alignment, precise safe point stackmap return labels, first-class `void` primitive support, and successfully execute the 3-stage bootstrapping pipeline to achieve deterministic binary equivalence (`stage2 == stage3`).
+
+---
+
+## 5. Project Success: Self-Hosting Achieved!
+We have achieved the ultimate objective of the **Scheme16** compiler project. The compiler is fully self-hosting, compiling itself to produce mathematically identical stage 2 and stage 3 binaries under the System V AMD64 ABI with a precise, generational, moving Cheney garbage collector and statically compiled stackmaps. All 70 E2E integration tests are passing perfectly.
+
+
+---
+
+## 6. Core Development Constraints
+
+### 1. Strict Test-Driven Development (TDD)
+- No pass or runtime addition should be merged without corresponding unit tests and E2E validation files.
+- Any bug encountered during subsequent phases (e.g., GC issues or macro bugs) must first be captured in a failing test case before executing the fix.
+
+### 2. Precision GC Compatibility
+- Every heap allocation or procedure call we introduce in assembly must eventually be accompanied by a precise stackmap. Keep stack layouts clean and uniform from the very start to avoid difficult refactorings later.
+
+### 3. Host-Subset Discipline
+- The compiler should be written in standard R7RS-small Scheme. Do not rely on host-specific extensions (like Chez-only or Gauche-only non-standard primitives) unless encapsulated behind clear abstraction barriers, as this ensures straightforward bootstrapping later.

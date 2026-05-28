@@ -1,0 +1,31 @@
+(import (scheme base) (scheme file) (scheme read) (scheme write) (scheme cxr))
+
+(define (check expr path)
+  (cond ((pair? expr)
+         (if (memq (car expr) '(let letrec))
+             (let ((bindings (cadr expr)))
+               (if (list? bindings)
+                   (for-each (lambda (b)
+                               (if (or (not (list? b)) (not (= (length b) 2)))
+                                   (begin
+                                     (display "INVALID BINDING AT: ")
+                                     (write path)
+                                     (newline)
+                                     (write b)
+                                     (newline)
+                                     (newline))
+                                   #t))
+                             bindings)
+                   #t))
+             #t)
+         (let ((loop (lambda (loop ls idx)
+                       (if (null? ls)
+                           #t
+                           (begin
+                             (check (car ls) (append path (list idx)))
+                             (loop loop (cdr ls) (+ idx 1)))))))
+           (loop loop expr 0)))
+        (else #t)))
+
+(let ((datum (with-input-from-file "build/compiler-expanded.scm" read)))
+  (check datum '()))
