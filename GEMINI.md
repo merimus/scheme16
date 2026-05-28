@@ -44,13 +44,15 @@ Steps 1 through 7 have been fully implemented and verified using a strict TDD lo
 - [x] **Step 4: Booleans, Comparisons & Conditionals**: immediate booleans (`#t`, `#f`), compare operations (`=`, `<`, `>`), and `if` conditional expressions.
 - [x] **Step 5: Nursery Bump-Allocation & Pairs**: Tagged heap pointers, bump allocation logic, and list primitives (`cons`, `car`, `cdr`).
 - [x] **Step 6: Functions, Lexical Closures & TCO**: Environment capture (free-variable analysis), heap closure serialization, code lifting, and tail-call-optimization structures.
+- [x] **Step 7: First-Class Continuations & Exception Handlers**: Heap-allocated deep-stack copying continuation captures (`call/cc`), dynamic thread-local exception handler chain, and hygienic R7RS `guard` macro expander blocks.
 - [x] **Step 8: Hygienic Macro Expansion**: Hygienic S-expression expansion, Explicit Renaming (ER) runtime compilation, and R7RS `syntax-rules` templates support. Fully validated by 46 E2E tests.
 - [x] **Step 9: Self-Hosting & Bootstrapping**: Expose primitives & predicates, implement a recursive C-based S-expression reader primitive `(read-datum)` in the runtime, adapt the compiler to the supported subset, implement AMD64 16-byte System V stack alignment, precise safe point stackmap return labels, first-class `void` primitive support, and successfully execute the 3-stage bootstrapping pipeline to achieve deterministic binary equivalence (`stage2 == stage3`).
+- [x] **Step 10: Two-Space Generational GC & Major GC**: Designed and implemented copying Cheney Old Gen spaces, Nursery promotion (minor collection), space-swapping Major GC collections (programmatic and promotion-triggered), precise dynamic symbol table scaling, and complete stackmap root validation.
 
 ---
 
-## 5. Project Success: Self-Hosting Achieved!
-We have achieved the ultimate objective of the **Scheme16** compiler project. The compiler is fully self-hosting, compiling itself to produce mathematically identical stage 2 and stage 3 binaries under the System V AMD64 ABI with a precise, generational, moving Cheney garbage collector and statically compiled stackmaps. All 70 E2E integration tests are passing perfectly.
+## 5. Project Success: Self-Hosting & Precise Generational GC Achieved!
+We have achieved the ultimate objective of the **Scheme16** compiler project. The compiler is fully self-hosting, compiling itself to produce mathematically identical stage 2 and stage 3 binaries under the System V AMD64 ABI with a precise, generational, moving Cheney garbage collector with Major GC reclaiming and statically compiled stackmaps. All 77 E2E integration tests are passing perfectly.
 
 
 ---
