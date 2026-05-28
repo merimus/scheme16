@@ -3,7 +3,7 @@
   (import (scheme base) (scheme cxr))
   (begin
     (define (primitive? sym)
-      (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char call/cc call-with-current-continuation with-exception-handler raise)))
+      (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage)))
     
     (define (all-symbols? lst)
       (cond
@@ -86,6 +86,10 @@
             (if (= (length datum) 1)
                 (list 'TriggerStackmapDump)
                 (error 'parse_trigger-stackmap-dump_expects_0_args datum)))
+           ((eq? (car datum) 'collect-garbage)
+            (if (= (length datum) 1)
+                (list 'CollectGarbage)
+                (error 'parse_collect-garbage_expects_0_args datum)))
            ((eq? (car datum) 'read-datum)
             (if (= (length datum) 1)
                 (list 'ReadDatum)

@@ -88,6 +88,8 @@ Active Stack Slots Count: 4
     "(let ((f (lambda (k) (k 100) 200))) (call/cc f))|100"
     "(guard (ex ((eq? ex 'err) 99) (else 100)) (raise 'err))|99"
     "(guard (ex ((eq? ex 'other) 123)) (guard (ex ((eq? ex 'err) 99)) (raise 'other)))|123"
+    "(let ((p (cons 10 20))) (let ((unused (collect-garbage))) (car p)))|10"
+    "(let ((p (cons 1 2))) (let ((x (cons 3 4))) (let ((unused1 (collect-garbage))) (let ((unused2 (collect-garbage))) (cons (car p) (cdr x))))))|(1 . 4)"
 )
 
 echo "Starting Scheme16 Step 7 End-to-End Test Suite..."

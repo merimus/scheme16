@@ -7,12 +7,19 @@ extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
 extern uint64_t scheme_stackmaps[];
 void* scheme_stack_bottom = NULL;
 
-// Generational Heap structures
+// Generational Heap structures (Nursery + Two-space Old Generation)
 uint8_t* nursery_start = NULL;
 uint8_t* nursery_end = NULL;
-uint8_t* old_gen_start = NULL;
-uint8_t* old_gen_end = NULL;
-uint8_t* old_gen_free = NULL;
+
+uint8_t* old_gen_space1 = NULL;
+uint8_t* old_gen_space2 = NULL;
+
+uint8_t* old_gen_active_start = NULL;
+uint8_t* old_gen_active_free = NULL;
+uint8_t* old_gen_active_end = NULL;
+
+uint8_t* old_gen_inactive_start = NULL;
+uint8_t* old_gen_inactive_end = NULL;
 
 // Global register variables for garbage collection/allocation tracking
 register uint8_t* r15 asm("r15");
@@ -401,9 +408,23 @@ void scheme_trigger_stackmap_dump() {
     printf("--- Stackmap Dump End ---\n\n");
 }
 
-// Minor GC: Cheney copying collector
+int gc_in_major_cycle = 0;
+void scheme_collect_garbage_major();
+
 int is_in_nursery(void* ptr) {
     return (uint8_t*)ptr >= nursery_start && (uint8_t*)ptr < nursery_end;
+}
+
+int should_forward(void* ptr) {
+    if ((uint8_t*)ptr >= nursery_start && (uint8_t*)ptr < nursery_end) {
+        return 1;
+    }
+    if (gc_in_major_cycle) {
+        if ((uint8_t*)ptr >= old_gen_inactive_start && (uint8_t*)ptr < old_gen_inactive_end) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int is_heap_ptr(intptr_t val) {
@@ -414,7 +435,7 @@ intptr_t forward(intptr_t val) {
     if (!is_heap_ptr(val)) return val;
     
     void* old_ptr = (void*)(val - 1);
-    if (!is_in_nursery(old_ptr)) return val;
+    if (!should_forward(old_ptr)) return val;
     
     intptr_t* old_obj = (intptr_t*)old_ptr;
     
@@ -422,7 +443,7 @@ intptr_t forward(intptr_t val) {
     intptr_t first_word = old_obj[0];
     if (is_heap_ptr(first_word)) {
         void* target_ptr = (void*)(first_word - 1);
-        if ((uint8_t*)target_ptr >= old_gen_start && (uint8_t*)target_ptr < old_gen_free) {
+        if ((uint8_t*)target_ptr >= old_gen_active_start && (uint8_t*)target_ptr < old_gen_active_free) {
             return first_word;
         }
     }
@@ -432,12 +453,37 @@ intptr_t forward(intptr_t val) {
     uint64_t header = *old_hdr_ptr;
     uint64_t payload_size = header >> 3;
     
+    // Check for space exhaust/OOM and escalate to Major GC if needed
+    if (old_gen_active_free + payload_size + 8 > old_gen_active_end) {
+        if (!gc_in_major_cycle) {
+            fprintf(stderr, "[GC] Active Old Gen exhausted. Escalating to Major GC...\n");
+            scheme_collect_garbage_major();
+            
+            // After major GC, look up the new forwarding pointer
+            intptr_t ref = old_obj[0];
+            if (is_heap_ptr(ref)) {
+                void* tgt = (void*)(ref - 1);
+                if ((uint8_t*)tgt >= old_gen_active_start && (uint8_t*)tgt < old_gen_active_free) {
+                    return ref;
+                }
+            }
+            
+            // Try forwarding again recursively (guaranteed to find or OOM in new space)
+            return forward(val);
+        } else {
+            fprintf(stderr, "Fatal Error: Out of memory (Old Gen space exhausted during Major GC). Free=%p, End=%p, SizeNeeded=%ld, ActiveStart=%p, ActiveEnd=%p\n",
+                    old_gen_active_free, old_gen_active_end, (long)(payload_size + 8), old_gen_active_start, old_gen_active_end);
+            exit(1);
+        }
+    }
+    
     // Copy header + payload to Old Gen
-    uint8_t* target_addr = old_gen_free;
+    uint8_t* target_addr = old_gen_active_free;
     for (uint64_t i = 0; i < payload_size + 8; i++) {
         target_addr[i] = ((uint8_t*)old_hdr_ptr)[i];
     }
-    old_gen_free += (payload_size + 8);
+    old_gen_active_free += (payload_size + 8);
+    fprintf(stderr, "[GC] Promoted object from %p to %p, New Free=%p\n", old_ptr, target_addr, old_gen_active_free);
     
     // New payload pointer
     intptr_t new_val = ((intptr_t)(target_addr + 8)) | 1;
@@ -537,7 +583,10 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
     );
 }
 
-void scheme_collect_garbage() {
+void scheme_collect_garbage_internal() {
+    fprintf(stderr, "[GC] Collection cycle started (Major=%d). Active Old Gen Free/End: %p/%p\n",
+            gc_in_major_cycle, old_gen_active_free, old_gen_active_end);
+
     // Forward the global current exception handler if it points to the heap!
     extern intptr_t scheme_current_handler;
     if (is_heap_ptr(scheme_current_handler)) {
@@ -547,7 +596,7 @@ void scheme_collect_garbage() {
     void* rbp_val;
     asm("movq %%rbp, %0" : "=r"(rbp_val));
     
-    uint8_t* scan = old_gen_free;
+    uint8_t* scan = old_gen_active_start;
     
     // 1. Walk stack and forward direct root heap pointers
     void** callee_frame = (void**)rbp_val;
@@ -575,7 +624,7 @@ void scheme_collect_garbage() {
     }
     
     // 2. Scan Old Gen to forward reachable child elements
-    while (scan < old_gen_free) {
+    while (scan < old_gen_active_free) {
         uint64_t header = *(uint64_t*)scan;
         uint64_t payload_size = header >> 3;
         uint64_t type = header & 7;
@@ -628,6 +677,29 @@ void scheme_collect_garbage() {
     asm("movq %0, %%r14" : : "r"(nursery_end));
 }
 
+void scheme_collect_garbage() {
+    scheme_collect_garbage_internal();
+}
+
+void scheme_collect_garbage_major() {
+    gc_in_major_cycle = 1;
+    
+    // Swap Old Gen active/inactive spaces
+    uint8_t* temp_start = old_gen_active_start;
+    uint8_t* temp_end = old_gen_active_end;
+    
+    old_gen_active_start = old_gen_inactive_start;
+    old_gen_active_end = old_gen_inactive_end;
+    old_gen_active_free = old_gen_active_start;
+    
+    old_gen_inactive_start = temp_start;
+    old_gen_inactive_end = temp_end;
+    
+    scheme_collect_garbage_internal();
+    
+    gc_in_major_cycle = 0;
+}
+
 int main() {
     uint64_t nursery_size = 16384; // Default 16KB for general running
     char* env_size = getenv("SCHEME16_NURSERY_SIZE");
@@ -638,12 +710,23 @@ int main() {
     nursery_start = malloc(nursery_size);
     nursery_end = nursery_start + nursery_size;
     
-    // Allocate 1MB Old Generation space
-    old_gen_start = malloc(1024 * 1024);
-    old_gen_end = old_gen_start + 1024 * 1024;
-    old_gen_free = old_gen_start;
+    uint64_t old_gen_size = 1024 * 1024; // Default 1MB
+    char* env_old_gen = getenv("SCHEME16_OLD_GEN_SIZE");
+    if (env_old_gen) {
+        old_gen_size = strtoull(env_old_gen, NULL, 10);
+    }
     
-    if (!nursery_start || !old_gen_start) {
+    old_gen_space1 = malloc(old_gen_size);
+    old_gen_space2 = malloc(old_gen_size);
+    
+    old_gen_active_start = old_gen_space1;
+    old_gen_active_free = old_gen_active_start;
+    old_gen_active_end = old_gen_active_start + old_gen_size;
+    
+    old_gen_inactive_start = old_gen_space2;
+    old_gen_inactive_end = old_gen_inactive_start + old_gen_size;
+    
+    if (!nursery_start || !old_gen_space1 || !old_gen_space2) {
         fprintf(stderr, "Runtime Error: Failed to allocate heap.\n");
         return 1;
     }
@@ -655,6 +738,7 @@ int main() {
     }
     
     free(nursery_start);
-    free(old_gen_start);
+    free(old_gen_space1);
+    free(old_gen_space2);
     return 0;
 }
