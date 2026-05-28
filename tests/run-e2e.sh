@@ -100,6 +100,8 @@ Active Stack Slots Count: 4
     "(letrec ((len (lambda (lst) (if (null? lst) 0 (add1 (len (cdr lst))))))) (len (read-file \"tests/test-read-file.scm\")))|4"
     "(car (read-file \"tests/test-read-file.scm\"))|(define . (x . (10 . ())))"
     "(read-file \"non-existent-file-xyz.scm\")|#f"
+    "(string-append \"hello \" \"world\")|hello world"
+    "(string-append (string-append \"foo\" \"bar\") \"baz\")|foobarbaz"
 )
 
 echo "Starting Scheme16 Step 7 End-to-End Test Suite..."

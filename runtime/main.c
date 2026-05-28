@@ -111,6 +111,26 @@ intptr_t allocate_string(const char* str) {
     return (intptr_t)res_payload | 1;
 }
 
+intptr_t scheme_string_append(intptr_t str1_val, intptr_t str2_val) {
+    const char* str1 = (const char*)(str1_val - 1);
+    const char* str2 = (const char*)(str2_val - 1);
+    int len1 = strlen(str1);
+    int len2 = strlen(str2);
+    
+    char* buf = malloc(len1 + len2 + 1);
+    if (!buf) {
+        fprintf(stderr, "Fatal: malloc failed in scheme_string_append\n");
+        exit(1);
+    }
+    strcpy(buf, str1);
+    strcat(buf, str2);
+    
+    intptr_t res = allocate_string(buf);
+    free(buf);
+    return res;
+}
+
+
 intptr_t scheme_make_vector(intptr_t size, intptr_t init_val) {
     uint8_t* free_ptr = r15;
     intptr_t element_count = size >> 3;
