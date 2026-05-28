@@ -3,7 +3,7 @@
   (import (scheme base) (scheme cxr))
   (begin
     (define (primitive? sym)
-      (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char)))
+      (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char call/cc call-with-current-continuation with-exception-handler raise)))
     
     (define (all-symbols? lst)
       (cond
@@ -214,6 +214,18 @@
             (if (= (length datum) 2)
                 (list 'CharToInteger (parse (cadr datum)))
                 (error 'parse_integer->char_expects_1_arg datum)))
+           ((or (eq? (car datum) 'call/cc) (eq? (car datum) 'call-with-current-continuation))
+            (if (= (length datum) 2)
+                (list 'CallCC (parse (cadr datum)))
+                (error 'parse_call/cc_expects_1_arg datum)))
+           ((eq? (car datum) 'with-exception-handler)
+            (if (= (length datum) 3)
+                (list 'WithExceptionHandler (parse (cadr datum)) (parse (caddr datum)))
+                (error 'parse_with-exception-handler_expects_2_args datum)))
+           ((eq? (car datum) 'raise)
+            (if (= (length datum) 2)
+                (list 'Raise (parse (cadr datum)))
+                (error 'parse_raise_expects_1_arg datum)))
            ((eq? (car datum) 'quote)
             (if (= (length datum) 2)
                 (parse-quote (cadr datum))

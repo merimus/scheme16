@@ -165,12 +165,12 @@ def main():
               (begin expr2 ...)))))
   (cond (syntax-rules (else)
           ((cond (else result1 result2 ...))
-           (begin result1 result2 ...))
+           (let () result1 result2 ...))
           ((cond (test result1 result2 ...))
-            (if test (begin result1 result2 ...) #f))
+            (if test (let () result1 result2 ...) #f))
           ((cond (test result1 result2 ...) clause1 clause2 ...)
            (if test
-               (begin result1 result2 ...)
+               (let () result1 result2 ...)
                (cond clause1 clause2 ...)))))
   (and (syntax-rules ()
          ((and) #t)
@@ -187,6 +187,34 @@ def main():
           ((let* ((var1 val1) (var2 val2) ...) body1 body2 ...)
            (let ((var1 val1))
              (let* ((var2 val2) ...) body1 body2 ...)))))
+  (guard (syntax-rules (else)
+           ((guard (var (else result1 result2 ...)) body1 body2 ...)
+            (call/cc
+              (lambda (escape)
+                (with-exception-handler
+                  (lambda (var)
+                    (escape (let () result1 result2 ...)))
+                  (lambda ()
+                    body1 body2 ...)))))
+           ((guard (var clause1 clause2 ... (else result1 result2 ...)) body1 body2 ...)
+            (call/cc
+              (lambda (escape)
+                (with-exception-handler
+                  (lambda (var)
+                    (escape (cond clause1 clause2 ... (else (let () result1 result2 ...)))))
+                  (lambda ()
+                    body1 body2 ...)))))
+           ((guard (var clause1 clause2 ...) body1 body2 ...)
+            (call/cc
+              (lambda (escape)
+                (with-exception-handler
+                  (lambda (var)
+                    (let ((fallback (call/cc
+                                      (lambda (k)
+                                        (escape (cond clause1 clause2 ... (else (k #f))))))))
+                      (raise var)))
+                  (lambda ()
+                    body1 body2 ...)))))))
 )
   (letrec (
     {formatted_bindings}

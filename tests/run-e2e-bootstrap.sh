@@ -83,6 +83,11 @@ Active Stack Slots Count: 4
     "(string->symbol \"hello\")|hello"
     "(eq? (string->symbol \"foo\") 'foo)|#t"
     "(string-length \"hello\")|5"
+    "(call/cc (lambda (c) (c 42)))|42"
+    "(+ 10 (call/cc (lambda (c) (c 20))))|30"
+    "(let ((f (lambda (k) (k 100) 200))) (call/cc f))|100"
+    "(guard (ex ((eq? ex 'err) 99) (else 100)) (raise 'err))|99"
+    "(guard (ex ((eq? ex 'other) 123)) (guard (ex ((eq? ex 'err) 99)) (raise 'other)))|123"
 )
 
 echo "Starting Scheme16 Bootstrapped (Stage 3) End-to-End Test Suite..."

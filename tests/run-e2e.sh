@@ -83,6 +83,11 @@ Active Stack Slots Count: 4
     "(string->symbol \"hello\")|hello"
     "(eq? (string->symbol \"foo\") 'foo)|#t"
     "(string-length \"hello\")|5"
+    "(call/cc (lambda (c) (c 42)))|42"
+    "(+ 10 (call/cc (lambda (c) (c 20))))|30"
+    "(let ((f (lambda (k) (k 100) 200))) (call/cc f))|100"
+    "(guard (ex ((eq? ex 'err) 99) (else 100)) (raise 'err))|99"
+    "(guard (ex ((eq? ex 'other) 123)) (guard (ex ((eq? ex 'err) 99)) (raise 'other)))|123"
 )
 
 echo "Starting Scheme16 Step 7 End-to-End Test Suite..."
@@ -107,7 +112,7 @@ for test_case in "${TEST_CASES[@]}"; do
     gcc -Wall runtime/main.c build/temp.s -o build/temp_bin
     
     # 4. Execute, normalize hexadecimal return addresses, and capture output
-    output=$(echo "(1 . 2)" | ./build/temp_bin | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/')
+    output=$(echo "(1 . 2)" | SCHEME16_NURSERY_SIZE=16777216 ./build/temp_bin | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/')
     
     # 5. Assert correct output
     if [ "$output" = "$expected" ]; then

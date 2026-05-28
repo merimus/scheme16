@@ -76,6 +76,9 @@
           ((eq? (car expr) 'Void) '())
           ((eq? (car expr) 'ReadDatum) '())
           ((eq? (car expr) 'TriggerStackmapDump) '())
+          ((eq? (car expr) 'CallCC) (fv (cadr expr)))
+          ((eq? (car expr) 'WithExceptionHandler) (append (fv (cadr expr)) (fv (caddr expr))))
+          ((eq? (car expr) 'Raise) (fv (cadr expr)))
           ((eq? (car expr) 'LitSym) '())
           ((eq? (car expr) 'Null) '())
           ((eq? (car expr) 'If) (append (fv (cadr expr)) (append (fv (caddr expr)) (fv (cadddr expr)))))
@@ -732,24 +735,170 @@
                       (display total-bytes port)
                       (display ", %r15\n" port))))))
             
+            ((eq? (car expr) 'CallCC)
+             (let ((receiver-expr (cadr expr)))
+               (let ((label-capture (gensym))
+                     (label-restore (gensym))
+                     (label-call (gensym)))
+                 ;; 1. Capture stack segment
+                 (display "    movq %rbp, %rdi\n" port)
+                 (display "    movq %rsp, %rsi\n" port)
+                 (display "    leaq " port)
+                 (display label-restore port)
+                 (display "(%rip), %rdx\n" port)
+                 
+                 (let ((count (- (div-8 si) 1)))
+                   (set-car! stackmaps-box (cons (list label-capture count) (car stackmaps-box))))
+                 (emit-c-call-with-label "scheme_capture_continuation" label-capture port)
+                 
+                 ;; 2. Push the Continuation object on stack
+                 (display "    pushq %rax\n" port)
+                 
+                 ;; 3. Evaluate receiver and call it
+                 (emit-expr receiver-expr env (- si 8))
+                 (display "    movq %rax, %r10\n" port)
+                 
+                 (let ((count (- (div-8 si) 2)))
+                   (set-car! stackmaps-box (cons (list label-call count) (car stackmaps-box))))
+                 (display "    call *-1(%r10)\n" port)
+                 (display label-call port)
+                 (display ":\n" port)
+                 
+                 (display "    addq $8, %rsp\n" port)
+                 (display "    jmp " port)
+                 (display label-restore port)
+                 (display "\n" port)
+                 
+                 ;; 4. The restore target
+                 (display label-restore port)
+                 (display ":\n" port))))
+                 
+            ((eq? (car expr) 'WithExceptionHandler)
+             (let ((handler-expr (cadr expr))
+                   (thunk-expr (caddr expr)))
+               (let ((label-thunk-ret (gensym)))
+                 ;; 1. Evaluate handler and push it
+                 (emit-expr handler-expr env si)
+                 (display "    movq %rax, %rdi\n" port)
+                 (emit-c-call "scheme_push_exception_handler" port)
+                 
+                 ;; 2. Evaluate thunk and call it
+                 (emit-expr thunk-expr env si)
+                 (display "    movq %rax, %r10\n" port)
+                 
+                 (let ((count (- (div-8 si) 1)))
+                   (set-car! stackmaps-box (cons (list label-thunk-ret count) (car stackmaps-box))))
+                 (display "    call *-1(%r10)\n" port)
+                 (display label-thunk-ret port)
+                 (display ":\n" port)
+                 
+                 ;; 3. Pop the handler on normal return
+                 (display "    pushq %rax\n" port)
+                 (emit-c-call "scheme_pop_exception_handler" port)
+                 (display "    popq %rax\n" port))))
+                 
+            ((eq? (car expr) 'Raise)
+             (let ((ex-expr (cadr expr)))
+               (let ((label-handler-ret (gensym))
+                     (label-no-handler (gensym)))
+                 ;; 1. Evaluate exception object
+                 (emit-expr ex-expr env si)
+                 (display "    pushq %rax\n" port)
+                 
+                 ;; 2. Get current exception handler
+                 (emit-c-call "scheme_get_current_handler" port)
+                 (display "    movq %rax, %r10\n" port)
+                 
+                 (display "    cmpq $47, %r10\n" port)
+                 (display "    je " port)
+                 (display label-no-handler port)
+                 (display "\n" port)
+                 
+                 ;; 3. Pop handler before invoking it
+                 (display "    pushq %r10\n" port)
+                 (emit-c-call "scheme_pop_exception_handler" port)
+                 (display "    popq %r10\n" port)
+                 
+                 ;; 4. Call the handler
+                 (let ((count (- (div-8 si) 2)))
+                   (set-car! stackmaps-box (cons (list label-handler-ret count) (car stackmaps-box))))
+                 (display "    call *-1(%r10)\n" port)
+                 (display label-handler-ret port)
+                 (display ":\n" port)
+                 
+                 (display "    movq $8888, %rdi\n" port)
+                 (emit-c-call "exit" port)
+                 
+                 (display label-no-handler port)
+                 (display ":\n" port)
+                 (display "    movq $7777, %rdi\n" port)
+                 (emit-c-call "exit" port))))
+            
             ((eq? (car expr) 'App)
              (let ((proc (cadr expr))
                    (args (caddr expr)))
-               (for-each (lambda (arg)
-                           (emit-expr arg env si)
-                           (display "    pushq %rax\n" port))
-                         (reverse args))
-               (emit-expr proc env si)
-               (display "    movq %rax, %r10\n" port)
-                 (let ((label (gensym)))
-                  (let ((count (- (div-8 si) 1)))
-                    (set-car! stackmaps-box (cons (list label count) (car stackmaps-box))))
-                  (display "    call *-1(%r10)\n" port)
-                   (display label port)
-                   (display ":\n" port))
-                (display "    addq $" port)
-                (display (mul8 (length args)) port)
-                (display ", %rsp\n" port)))
+               (let ((label-continuation (gensym))
+                     (label-done (gensym))
+                     (label-ret (gensym))
+                     (label-err (gensym)))
+                 ;; 1. Evaluate and push args
+                 (for-each (lambda (arg)
+                             (emit-expr arg env si)
+                             (display "    pushq %rax\n" port))
+                           (reverse args))
+                 
+                 ;; 2. Evaluate proc
+                 (emit-expr proc env si)
+                 (display "    movq %rax, %r10\n" port)
+                 
+                 ;; 3. Check pointer tag (must be heap pointer, i.e. low bit 1)
+                 (display "    testq $1, %r10\n" port)
+                 (display "    jz " port)
+                 (display label-err port)
+                 (display "\n" port)
+                 
+                 ;; 4. Read header tag
+                 (display "    movq -9(%r10), %rax\n" port)
+                 (display "    andq $7, %rax\n" port)
+                 
+                 ;; Check if type is Continuation (3)
+                 (display "    cmpq $3, %rax\n" port)
+                 (display "    je " port)
+                 (display label-continuation port)
+                 (display "\n" port)
+                 
+                 ;; regular Closure call
+                 (let ((count (- (div-8 si) 1)))
+                   (set-car! stackmaps-box (cons (list label-ret count) (car stackmaps-box))))
+                 (display "    call *-1(%r10)\n" port)
+                 (display label-ret port)
+                 (display ":\n" port)
+                 
+                 (display "    addq $" port)
+                 (display (mul8 (length args)) port)
+                 (display ", %rsp\n" port)
+                 (display "    jmp " port)
+                 (display label-done port)
+                 (display "\n" port)
+                 
+                 ;; Continuation call
+                 (display label-continuation port)
+                 (display ":\n" port)
+                 (display "    movq %r10, %rdi\n" port)
+                 (display "    movq (%rsp), %rsi\n" port)
+                 (emit-c-call "scheme_restore_continuation" port)
+                 (display "    jmp " port)
+                 (display label-done port)
+                 (display "\n" port)
+                 
+                 ;; Error handling
+                 (display label-err port)
+                 (display ":\n" port)
+                 (display "    movq $9999, %rdi\n" port)
+                 (emit-c-call "exit" port)
+                 
+                 (display label-done port)
+                 (display ":\n" port))))
             (else (error 'codegen_unknown_expression expr))))))
         
         (display ".globl scheme_entry\n" port)

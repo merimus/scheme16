@@ -20,7 +20,7 @@ register uint8_t* r14 asm("r14");
 
 #include <string.h>
 
-#define MAX_DYNAMIC_SYMBOLS 4096
+#define MAX_DYNAMIC_SYMBOLS 65536
 char* dynamic_symbols[MAX_DYNAMIC_SYMBOLS];
 int dynamic_symbols_count = 0;
 
@@ -448,7 +448,102 @@ intptr_t forward(intptr_t val) {
     return new_val;
 }
 
+intptr_t scheme_current_handler = 47; // Default to #f (empty handler stack)
+
+intptr_t allocate_pair(intptr_t car, intptr_t cdr);
+
+void scheme_push_exception_handler(intptr_t handler) {
+    scheme_current_handler = allocate_pair(handler, scheme_current_handler);
+}
+
+void scheme_pop_exception_handler() {
+    if (scheme_current_handler != 47) { // not #f
+        intptr_t* payload = (intptr_t*)(scheme_current_handler - 1);
+        scheme_current_handler = payload[1]; // cdr
+    }
+}
+
+intptr_t scheme_get_current_handler() {
+    if (scheme_current_handler == 47) return 47; // #f
+    intptr_t* payload = (intptr_t*)(scheme_current_handler - 1);
+    return payload[0]; // car
+}
+
+void scheme_collect_garbage();
+
+intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr) {
+    uint8_t* free_ptr = r15;
+    
+    // Calculate stack size to copy
+    intptr_t stack_bytes = (uint8_t*)scheme_stack_bottom - (uint8_t*)scheme_rsp;
+    if (stack_bytes < 0) {
+        fprintf(stderr, "Fatal Error: Stack underflow/corruption in continuation capture!\n");
+        exit(1);
+    }
+    
+    int stack_words = stack_bytes / 8;
+    int payload_words = 4 + stack_words;
+    int total_bytes = (payload_words + 1) * 8; // +1 for header word
+    
+    if (free_ptr + total_bytes > r14) {
+        // Trigger GC to free up nursery space!
+        scheme_collect_garbage();
+        free_ptr = r15; // Re-load register r15
+        if (free_ptr + total_bytes > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow in continuation capture even after GC! free_ptr=%p, total_bytes=%ld, r14=%p (nursery limit), nursery_start=%p, nursery_size_env=%s\n",
+                    free_ptr, (long)total_bytes, r14, nursery_start, getenv("SCHEME16_NURSERY_SIZE"));
+            exit(1);
+        }
+    }
+    
+    // Header: (payload_words * 8) | 3 (type tag 3 for continuation)
+    *(uint64_t*)free_ptr = (uint64_t)((payload_words * 8) | 3);
+    
+    intptr_t* payload = (intptr_t*)(free_ptr + 8);
+    payload[0] = (intptr_t)scheme_rbp;
+    payload[1] = (intptr_t)scheme_rsp;
+    payload[2] = (intptr_t)stack_bytes;
+    payload[3] = ret_addr;
+    
+    // Copy stack memory
+    memcpy(&payload[4], scheme_rsp, stack_bytes);
+    
+    r15 = free_ptr + total_bytes;
+    return (intptr_t)payload | 1;
+}
+
+void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
+    intptr_t* payload = (intptr_t*)(cont_obj - 1);
+    intptr_t* scheme_rbp = (intptr_t*)payload[0];
+    intptr_t* scheme_rsp = (intptr_t*)payload[1];
+    intptr_t stack_bytes = payload[2];
+    intptr_t ret_addr = payload[3];
+    void* stack_src = &payload[4];
+    
+    asm volatile (
+        "movq %0, %%rsi\n\t" // Source stack data
+        "movq %1, %%rdi\n\t" // Destination stack (scheme_rsp)
+        "movq %2, %%rcx\n\t" // Size in bytes
+        "movq %3, %%rsp\n\t" // Temporarily switch %rsp to stack bottom (safe area)
+        "cld\n\t"
+        "rep movsb\n\t"     // Copy saved stack in place
+        "movq %4, %%rsp\n\t" // Restore actual stack pointer
+        "movq %5, %%rbp\n\t" // Restore actual frame pointer
+        "movq %6, %%rax\n\t" // Place return value in %rax
+        "jmp *%7\n\t"        // Jump to captured return address!
+        :
+        : "r"(stack_src), "r"(scheme_rsp), "r"(stack_bytes), "r"(scheme_stack_bottom), "r"(scheme_rsp), "r"(scheme_rbp), "r"(val), "r"(ret_addr)
+        : "rsi", "rdi", "rcx", "rax"
+    );
+}
+
 void scheme_collect_garbage() {
+    // Forward the global current exception handler if it points to the heap!
+    extern intptr_t scheme_current_handler;
+    if (is_heap_ptr(scheme_current_handler)) {
+        scheme_current_handler = forward(scheme_current_handler);
+    }
+
     void* rbp_val;
     asm("movq %%rbp, %0" : "=r"(rbp_val));
     
@@ -497,6 +592,32 @@ void scheme_collect_garbage() {
             for (uint64_t i = 0; i < captured_count; i++) {
                 payload[1 + i] = forward(payload[1 + i]);
             }
+        } else if (type == 3) {
+            // Continuation stack-walk
+            intptr_t* scheme_rbp = (intptr_t*)payload[0];
+            intptr_t* scheme_rsp = (intptr_t*)payload[1];
+            
+            uint8_t* stack_buf = (uint8_t*)&payload[4];
+            intptr_t stack_offset = stack_buf - (uint8_t*)scheme_rsp;
+            
+            void** w_curr = (void**)scheme_rbp;
+            while (w_curr != NULL && w_curr < (void**)scheme_stack_bottom) {
+                void** curr_copied = (void**)((uint8_t*)w_curr + stack_offset);
+                void* ret_addr = curr_copied[1];
+                
+                uint64_t active_slots = get_stackmap_active_slots(ret_addr);
+                if (active_slots != (uint64_t)-1) {
+                    for (uint64_t j = 0; j < active_slots; j++) {
+                        intptr_t* slot_ptr = (intptr_t*)curr_copied - 1 - j;
+                        intptr_t val = *slot_ptr;
+                        if (is_heap_ptr(val)) {
+                            *slot_ptr = forward(val);
+                        }
+                    }
+                }
+                
+                w_curr = (void**)curr_copied[0];
+            }
         }
         
         scan += (payload_size + 8);
@@ -508,7 +629,7 @@ void scheme_collect_garbage() {
 }
 
 int main() {
-    uint64_t nursery_size = 256; // Default 256 for stress testing
+    uint64_t nursery_size = 16384; // Default 16KB for general running
     char* env_size = getenv("SCHEME16_NURSERY_SIZE");
     if (env_size) {
         nursery_size = strtoull(env_size, NULL, 10);
