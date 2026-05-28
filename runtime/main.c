@@ -69,14 +69,14 @@ intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
     return (intptr_t)res_payload | 1;
 }
 
-int next_char() {
+int next_char(FILE* stream) {
     int c;
     while (1) {
-        c = getchar();
+        c = getc(stream);
         if (c == EOF) return EOF;
         if (c == ';') {
             while (1) {
-                c = getchar();
+                c = getc(stream);
                 if (c == '\n' || c == EOF) break;
             }
             continue;
@@ -155,15 +155,15 @@ intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {
 }
 
 
-intptr_t parse_datum() {
-    int c = next_char();
+intptr_t parse_datum(FILE* stream) {
+    int c = next_char(stream);
     if (c == EOF) return 63;
     
     if (c == '"') {
         char str_buf[4096];
         int str_len = 0;
         while (1) {
-            int next_c = getchar();
+            int next_c = getc(stream);
             if (next_c == EOF) {
                 fprintf(stderr, "Parser Error: Unterminated string literal\n");
                 exit(1);
@@ -172,7 +172,7 @@ intptr_t parse_datum() {
                 break;
             }
             if (next_c == '\\') {
-                int escape_c = getchar();
+                int escape_c = getc(stream);
                 if (escape_c == 'n') {
                     next_c = '\n';
                 } else if (escape_c == 't') {
@@ -194,7 +194,7 @@ intptr_t parse_datum() {
     }
     
     if (c == '#') {
-        int c2 = getchar();
+        int c2 = getc(stream);
         if (c2 == 't') return 111;
         if (c2 == 'f') return 47;
         fprintf(stderr, "Parser Error: Invalid immediate prefix #%c\n", c2);
@@ -202,26 +202,26 @@ intptr_t parse_datum() {
     }
     
     if (c == '(') {
-        int c2 = next_char();
+        int c2 = next_char(stream);
         if (c2 == ')') {
             return 19;
         }
-        ungetc(c2, stdin);
+        ungetc(c2, stream);
         intptr_t head = 19;
         intptr_t tail = 19;
-        intptr_t car_val = parse_datum();
+        intptr_t car_val = parse_datum(stream);
         head = allocate_pair(car_val, 19);
         tail = head;
         while (1) {
-            int c3 = next_char();
+            int c3 = next_char(stream);
             if (c3 == ')') {
                 break;
             }
             if (c3 == '.') {
-                int next_c = getchar();
+                int next_c = getc(stream);
                 if (next_c == ' ' || next_c == '\t' || next_c == '\n' || next_c == '\r') {
-                    intptr_t cdr_val = parse_datum();
-                    int closing = next_char();
+                    intptr_t cdr_val = parse_datum(stream);
+                    int closing = next_char(stream);
                     if (closing != ')') {
                         fprintf(stderr, "Parser Error: Expected closing parenthesis after dotted tail, got '%c'\n", closing);
                         exit(1);
@@ -230,13 +230,13 @@ intptr_t parse_datum() {
                     tail_pair[1] = cdr_val;
                     break;
                 } else {
-                    ungetc(next_c, stdin);
-                    ungetc('.', stdin);
+                    ungetc(next_c, stream);
+                    ungetc('.', stream);
                 }
             } else {
-                ungetc(c3, stdin);
+                ungetc(c3, stream);
             }
-            intptr_t next_val = parse_datum();
+            intptr_t next_val = parse_datum(stream);
             intptr_t next_pair = allocate_pair(next_val, 19);
             intptr_t* tail_pair = (intptr_t*)(tail - 1);
             tail_pair[1] = next_pair;
@@ -246,7 +246,7 @@ intptr_t parse_datum() {
     }
     
     if (c == '\'') {
-        intptr_t quoted = parse_datum();
+        intptr_t quoted = parse_datum(stream);
         intptr_t quote_sym = get_symbol("quote");
         return allocate_pair(quote_sym, allocate_pair(quoted, 19));
     }
@@ -255,11 +255,11 @@ intptr_t parse_datum() {
     int len = 0;
     buf[len++] = c;
     while (1) {
-        int next_c = getchar();
+        int next_c = getc(stream);
         if (next_c == EOF) break;
         if (next_c == ' ' || next_c == '\t' || next_c == '\n' || next_c == '\r' ||
             next_c == '(' || next_c == ')' || next_c == ';' || next_c == '\'') {
-            ungetc(next_c, stdin);
+            ungetc(next_c, stream);
             break;
         }
         if (len < 255) {
@@ -277,7 +277,37 @@ intptr_t parse_datum() {
 }
 
 intptr_t scheme_read_datum() {
-    return parse_datum();
+    return parse_datum(stdin);
+}
+
+intptr_t scheme_read_file(intptr_t filepath_str) {
+    const char* filepath = (const char*)(filepath_str - 1);
+    FILE* f = fopen(filepath, "r");
+    if (!f) {
+        return 47; // #f (failure)
+    }
+    
+    // Save/restore nursery allocation registers around I/O if needed, but GC is safe point driven.
+    intptr_t head = 19; // '()
+    intptr_t tail = 19;
+    while (1) {
+        intptr_t val = parse_datum(f);
+        if (val == 63) { // EOF
+            break;
+        }
+        
+        // Wrap allocation inside our GCSE safe structure
+        intptr_t next_pair = allocate_pair(val, 19);
+        if (head == 19) {
+            head = next_pair;
+        } else {
+            intptr_t* tail_pair = (intptr_t*)(tail - 1);
+            tail_pair[1] = next_pair;
+        }
+        tail = next_pair;
+    }
+    fclose(f);
+    return head;
 }
 
 intptr_t scheme_gensym() {

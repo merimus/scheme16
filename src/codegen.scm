@@ -75,6 +75,7 @@
           ((eq? (car expr) 'Gensym) '())
           ((eq? (car expr) 'Void) '())
           ((eq? (car expr) 'ReadDatum) '())
+          ((eq? (car expr) 'ReadFile) (fv (cadr expr)))
           ((eq? (car expr) 'TriggerStackmapDump) '())
           ((eq? (car expr) 'CollectGarbage) '())
           ((eq? (car expr) 'CallCC) (fv (cadr expr)))
@@ -328,6 +329,14 @@
                 (let ((count (- (div-8 si) 1)))
                   (set-car! stackmaps-box (cons (list label count) (car stackmaps-box))))
                 (emit-c-call-with-label "scheme_read_datum" label port)))
+            
+            ((eq? (car expr) 'ReadFile)
+             (emit-expr (cadr expr) env si)
+             (display "    movq %rax, %rdi\n" port)
+             (let ((label (gensym)))
+               (let ((count (- (div-8 si) 1)))
+                 (set-car! stackmaps-box (cons (list label count) (car stackmaps-box))))
+               (emit-c-call-with-label "scheme_read_file" label port)))
             
             ((eq? (car expr) 'Gensym)
               (emit-c-call "scheme_gensym" port))

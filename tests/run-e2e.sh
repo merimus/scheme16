@@ -97,6 +97,9 @@ Active Stack Slots Count: 4
     "(let ((v (make-vector 3 10))) (vector-set! v 1 99) (vector-ref v 1))|99"
     "(bytevector? (make-bytevector 4 12))|#t"
     "(bytevector? (make-vector 4 12))|#f"
+    "(letrec ((len (lambda (lst) (if (null? lst) 0 (add1 (len (cdr lst))))))) (len (read-file \"tests/test-read-file.scm\")))|4"
+    "(car (read-file \"tests/test-read-file.scm\"))|(define . (x . (10 . ())))"
+    "(read-file \"non-existent-file-xyz.scm\")|#f"
 )
 
 echo "Starting Scheme16 Step 7 End-to-End Test Suite..."
