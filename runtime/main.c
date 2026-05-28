@@ -130,6 +130,15 @@ intptr_t scheme_string_append(intptr_t str1_val, intptr_t str2_val) {
     return res;
 }
 
+intptr_t scheme_code_to_string(intptr_t code_val) {
+    long code = code_val >> 3;
+    char buf[2];
+    buf[0] = (char)code;
+    buf[1] = '\0';
+    return allocate_string(buf);
+}
+
+
 
 intptr_t scheme_make_vector(intptr_t size, intptr_t init_val) {
     uint8_t* free_ptr = r15;

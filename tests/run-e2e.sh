@@ -102,6 +102,8 @@ Active Stack Slots Count: 4
     "(read-file \"non-existent-file-xyz.scm\")|#f"
     "(string-append \"hello \" \"world\")|hello world"
     "(string-append (string-append \"foo\" \"bar\") \"baz\")|foobarbaz"
+    "(code->string 65)|A"
+    "(code->string 97)|a"
 )
 
 echo "Starting Scheme16 Step 7 End-to-End Test Suite..."
