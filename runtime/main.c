@@ -111,6 +111,50 @@ intptr_t allocate_string(const char* str) {
     return (intptr_t)res_payload | 1;
 }
 
+intptr_t scheme_make_vector(intptr_t size, intptr_t init_val) {
+    uint8_t* free_ptr = r15;
+    intptr_t element_count = size >> 3;
+    intptr_t payload_bytes = element_count * 8;
+    intptr_t total_bytes = 8 + payload_bytes;
+    
+    if (free_ptr + total_bytes > r14) {
+        fprintf(stderr, "Fatal: Nursery overflow allocating vector of size %ld!\n", (long)element_count);
+        exit(1);
+    }
+    
+    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << 3) | 4);
+    intptr_t* payload = (intptr_t*)(free_ptr + 8);
+    for (intptr_t i = 0; i < element_count; i++) {
+        payload[i] = init_val;
+    }
+    
+    uint8_t* res_payload = free_ptr + 8;
+    r15 = free_ptr + total_bytes;
+    return (intptr_t)res_payload | 1;
+}
+
+intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {
+    uint8_t* free_ptr = r15;
+    intptr_t byte_count = size >> 3;
+    intptr_t aligned_bytes = (byte_count + 7) & ~7;
+    intptr_t total_bytes = 8 + aligned_bytes;
+    
+    if (free_ptr + total_bytes > r14) {
+        fprintf(stderr, "Fatal: Nursery overflow allocating bytevector of size %ld!\n", (long)byte_count);
+        exit(1);
+    }
+    
+    *(uint64_t*)free_ptr = (uint64_t)((byte_count << 3) | 5);
+    uint8_t* payload = free_ptr + 8;
+    uint8_t raw_byte = (uint8_t)(init_val >> 3);
+    memset(payload, raw_byte, aligned_bytes);
+    
+    uint8_t* res_payload = free_ptr + 8;
+    r15 = free_ptr + total_bytes;
+    return (intptr_t)res_payload | 1;
+}
+
+
 intptr_t parse_datum() {
     int c = next_char();
     if (c == EOF) return 63;
@@ -340,6 +384,25 @@ void print_value(intptr_t val) {
             printf(")");
         } else if (type == 2) {
             printf("%s", (char*)(val - 1));
+        } else if (type == 4) {
+            intptr_t* payload = (intptr_t*)(val - 1);
+            uint64_t payload_size = header >> 3;
+            uint64_t element_count = payload_size / 8;
+            printf("#(");
+            for (uint64_t i = 0; i < element_count; i++) {
+                print_value(payload[i]);
+                if (i < element_count - 1) printf(" ");
+            }
+            printf(")");
+        } else if (type == 5) {
+            uint8_t* payload = (uint8_t*)(val - 1);
+            uint64_t payload_size = header >> 3;
+            printf("#u8(");
+            for (uint64_t i = 0; i < payload_size; i++) {
+                printf("%d", payload[i]);
+                if (i < payload_size - 1) printf(" ");
+            }
+            printf(")");
         } else {
             printf("#<procedure>");
         }
@@ -437,44 +500,18 @@ intptr_t forward(intptr_t val) {
     void* old_ptr = (void*)(val - 1);
     if (!should_forward(old_ptr)) return val;
     
-    intptr_t* old_obj = (intptr_t*)old_ptr;
-    
-    // Self-describing forwarding pointers check
-    intptr_t first_word = old_obj[0];
-    if (is_heap_ptr(first_word)) {
-        void* target_ptr = (void*)(first_word - 1);
-        if ((uint8_t*)target_ptr >= old_gen_active_start && (uint8_t*)target_ptr < old_gen_active_free) {
-            return first_word;
-        }
-    }
-    
-    // Retrieve size from header (located 8 bytes before old_ptr)
     uint64_t* old_hdr_ptr = (uint64_t*)((uint8_t*)old_ptr - 8);
     uint64_t header = *old_hdr_ptr;
+    if (header & (1ULL << 63)) {
+        return (intptr_t)(header & ~(1ULL << 63));
+    }
+    
     uint64_t payload_size = header >> 3;
     
-    // Check for space exhaust/OOM and escalate to Major GC if needed
     if (old_gen_active_free + payload_size + 8 > old_gen_active_end) {
-        if (!gc_in_major_cycle) {
-            fprintf(stderr, "[GC] Active Old Gen exhausted. Escalating to Major GC...\n");
-            scheme_collect_garbage_major();
-            
-            // After major GC, look up the new forwarding pointer
-            intptr_t ref = old_obj[0];
-            if (is_heap_ptr(ref)) {
-                void* tgt = (void*)(ref - 1);
-                if ((uint8_t*)tgt >= old_gen_active_start && (uint8_t*)tgt < old_gen_active_free) {
-                    return ref;
-                }
-            }
-            
-            // Try forwarding again recursively (guaranteed to find or OOM in new space)
-            return forward(val);
-        } else {
-            fprintf(stderr, "Fatal Error: Out of memory (Old Gen space exhausted during Major GC). Free=%p, End=%p, SizeNeeded=%ld, ActiveStart=%p, ActiveEnd=%p\n",
-                    old_gen_active_free, old_gen_active_end, (long)(payload_size + 8), old_gen_active_start, old_gen_active_end);
-            exit(1);
-        }
+        fprintf(stderr, "Fatal Error: Out of memory (Old Gen space exhausted). Free=%p, End=%p, SizeNeeded=%ld\n",
+                old_gen_active_free, old_gen_active_end, (long)(payload_size + 8));
+        exit(1);
     }
     
     // Copy header + payload to Old Gen
@@ -488,8 +525,8 @@ intptr_t forward(intptr_t val) {
     // New payload pointer
     intptr_t new_val = ((intptr_t)(target_addr + 8)) | 1;
     
-    // Leave forwarding pointer in payload slot 0
-    old_obj[0] = new_val;
+    // Leave forwarding pointer in header word with bit 63 set
+    *old_hdr_ptr = ((uint64_t)new_val) | (1ULL << 63);
     
     return new_val;
 }
@@ -667,9 +704,19 @@ void scheme_collect_garbage_internal() {
                 
                 w_curr = (void**)curr_copied[0];
             }
+        } else if (type == 4) {
+            // Vector: scan and forward every slot
+            uint64_t element_count = payload_size / 8;
+            for (uint64_t i = 0; i < element_count; i++) {
+                payload[i] = forward(payload[i]);
+            }
         }
         
-        scan += (payload_size + 8);
+        uint64_t skip_size = payload_size;
+        if (type == 5) {
+            skip_size = (payload_size + 7) & ~7;
+        }
+        scan += (skip_size + 8);
     }
     
     // 3. Reset nursery allocation registers in CPU context
@@ -678,6 +725,15 @@ void scheme_collect_garbage_internal() {
 }
 
 void scheme_collect_garbage() {
+    uint64_t nursery_size = nursery_end - nursery_start;
+    if (old_gen_active_end - old_gen_active_free < nursery_size) {
+        fprintf(stderr, "[GC] Low Old Gen space. Running Major GC first...\n");
+        scheme_collect_garbage_major();
+        if (old_gen_active_end - old_gen_active_free < nursery_size) {
+            fprintf(stderr, "Fatal Error: Out of memory (Old Gen space too small even after Major GC).\n");
+            exit(1);
+        }
+    }
     scheme_collect_garbage_internal();
 }
 

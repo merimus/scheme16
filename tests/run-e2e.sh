@@ -90,6 +90,13 @@ Active Stack Slots Count: 4
     "(guard (ex ((eq? ex 'other) 123)) (guard (ex ((eq? ex 'err) 99)) (raise 'other)))|123"
     "(let ((p (cons 10 20))) (let ((unused (collect-garbage))) (car p)))|10"
     "(let ((p (cons 1 2))) (let ((x (cons 3 4))) (let ((unused1 (collect-garbage))) (let ((unused2 (collect-garbage))) (cons (car p) (cdr x))))))|(1 . 4)"
+    "(vector? (make-vector 3 99))|#t"
+    "(vector? (cons 1 2))|#f"
+    "(vector-length (make-vector 5 42))|5"
+    "(let ((v (make-vector 3 10))) (vector-ref v 1))|10"
+    "(let ((v (make-vector 3 10))) (vector-set! v 1 99) (vector-ref v 1))|99"
+    "(bytevector? (make-bytevector 4 12))|#t"
+    "(bytevector? (make-vector 4 12))|#f"
 )
 
 echo "Starting Scheme16 Step 7 End-to-End Test Suite..."
