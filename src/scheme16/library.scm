@@ -1,0 +1,115 @@
+;;; Scheme16 R7RS Library Definition Parser and Dependency Resolver
+(define-library (scheme16 library)
+  (export directory-part
+          library-name->path
+          find-library-file
+          parse-library-definition
+          inline-includes
+          string=?
+          append)
+  (import (scheme base)
+          (scheme16 compat))
+  (begin
+    ;; Helper: string equality
+    (define (string=? s1 s2)
+      (let ((len1 (string-length s1))
+            (len2 (string-length s2)))
+        (if (= len1 len2)
+            (letrec ((loop (lambda (i)
+                             (if (= i len1)
+                                 #t
+                                 (if (= (string-ref-int s1 i) (string-ref-int s2 i))
+                                     (loop (+ i 1))
+                                     #f)))))
+              (loop 0))
+            #f)))
+
+    ;; Helper: list append
+    (define (append l1 l2)
+      (if (null? l1)
+          l2
+          (cons (car l1) (append (cdr l1) l2))))
+
+    ;; Extract directory part from a file path (e.g., "dir/sub/file.scm" -> "dir/sub/")
+    (define (directory-part path)
+      (let ((len (string-length path)))
+        (letrec ((find-slash (lambda (i)
+                               (if (< i 0)
+                                   -1
+                                   (if (= (string-ref-int path i) 47) ; '/'
+                                       i
+                                       (find-slash (- i 1)))))))
+          (let ((slash-idx (find-slash (- len 1))))
+            (if (< slash-idx 0)
+                ""
+                (letrec ((substring (lambda (start end)
+                                      (if (>= start end)
+                                          ""
+                                          (string-append (code->string (string-ref-int path start))
+                                                         (substring (+ start 1) end))))))
+                  (substring 0 (+ slash-idx 1))))))))
+
+    ;; Convert library name (list of symbols) to file path part (e.g., (foo bar) -> "foo/bar")
+    (define (library-name->path name)
+      (if (null? name)
+          ""
+          (letrec ((loop (lambda (lst)
+                           (if (null? lst)
+                               ""
+                               (if (null? (cdr lst))
+                                   (symbol->string (car lst))
+                                   (string-append (symbol->string (car lst))
+                                                  (string-append "/" (loop (cdr lst)))))))))
+            (loop name))))
+
+    ;; Locate a library file in load paths, trying both .sld and .scm extensions
+    (define (find-library-file name load-paths)
+      (let ((rel-path (library-name->path name)))
+        (letrec ((try-paths (lambda (paths)
+                              (if (null? paths)
+                                  #f
+                                  (let ((path (car paths)))
+                                    (let ((base-path (if (string=? path "") rel-path (string-append path (string-append "/" rel-path)))))
+                                      (let ((sld-path (string-append base-path ".sld")))
+                                        (if (read-file sld-path)
+                                            sld-path
+                                            (let ((scm-path (string-append base-path ".scm")))
+                                              (if (read-file scm-path)
+                                                  scm-path
+                                                  (try-paths (cdr paths))))))))))))
+          (try-paths load-paths))))
+
+    ;; Parse a define-library form structure into an association list:
+    ;; (name exports imports includes begins)
+    (define (parse-library-definition sexp)
+      (if (pair? sexp)
+          (if (eq? (car sexp) 'define-library)
+              (let ((name (cadr sexp))
+                    (decls (cddr sexp)))
+                (letrec ((parse-decls (lambda (lst exports imports includes begins)
+                                        (if (null? lst)
+                                            (list name exports imports includes begins)
+                                            (let ((decl (car lst)))
+                                              (if (eq? (car decl) 'export)
+                                                  (parse-decls (cdr lst) (append exports (cdr decl)) imports includes begins)
+                                                  (if (eq? (car decl) 'import)
+                                                      (parse-decls (cdr lst) exports (append imports (cdr decl)) includes begins)
+                                                      (if (eq? (car decl) 'include)
+                                                          (parse-decls (cdr lst) exports imports (append includes (cdr decl)) begins)
+                                                          (if (eq? (car decl) 'begin)
+                                                              (parse-decls (cdr lst) exports imports includes (append begins (cdr decl)))
+                                                              (parse-decls (cdr lst) exports imports includes begins))))))))))
+                  (parse-decls decls '() '() '() '())))
+              #f)
+          #f))
+
+    ;; Inline specified includes into a single list of body forms
+    (define (inline-includes filenames library-dir)
+      (if (null? filenames)
+          '()
+          (let ((fullpath (string-append library-dir (car filenames))))
+            (let ((content (read-file fullpath)))
+              (if content
+                  (append content (inline-includes (cdr filenames) library-dir))
+                  (error 'inline-includes_could_not_read_file fullpath))))))
+))
