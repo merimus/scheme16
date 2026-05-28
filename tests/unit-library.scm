@@ -47,4 +47,37 @@
   (assert-equal '("helper.scm") (cadddr parsed) "parse-library-definition includes")
   (assert-equal '((define a 10) (define b 20)) (car (cddddr parsed)) "parse-library-definition begins"))
 
+;; 6. Test topological-sort
+(assert-equal '(C B A) (topological-sort '((A . (B C)) (B . (C)) (C . ()))) "topological-sort standard DAG")
+(assert-equal '(B A D C) (topological-sort '((A . (B)) (B . ()) (C . (D)) (D . ()))) "topological-sort multi-component")
+
+(let ((circular-detected #f))
+  (guard (ex (else (set! circular-detected #t)))
+    (topological-sort '((A . (B)) (B . (C)) (C . (A)))))
+  (assert-equal #t circular-detected "topological-sort circular detection"))
+
+;; 7. Test library-name->prefix
+(assert-equal 'lib_foo_bar_ (library-name->prefix '(foo bar)) "library-name->prefix standard")
+
+;; 8. Test find-defined-variables
+(assert-equal '(a f b) (find-defined-variables '((define a 10) (define (f x) (+ x a)) (define b 20))) "find-defined-variables extraction")
+
+;; 9. Test make-renaming-map
+(assert-equal '((a . lib_foo_bar_a) (b . lib_foo_bar_b)) (make-renaming-map '(a b) 'lib_foo_bar_) "make-renaming-map construction")
+
+;; 10. Test rename-expr with lexical shadowing
+(let ((rmap '((a . lib_foo_bar_a)
+              (f . lib_foo_bar_f))))
+  ;; Top-level renames
+  (assert-equal '(define lib_foo_bar_a 10) (rename-expr '(define a 10) rmap '()) "rename-expr top-level define")
+  (assert-equal '(+ lib_foo_bar_a 5) (rename-expr '(+ a 5) rmap '()) "rename-expr top-level use")
+  ;; Shadowing by lambda parameter
+  (assert-equal '(lambda (a) (+ a 5)) (rename-expr '(lambda (a) (+ a 5)) rmap '()) "rename-expr shadowed by lambda")
+  ;; Shadowing by let binding
+  (assert-equal '(let ((a 1)) (+ a 5)) (rename-expr '(let ((a 1)) (+ a 5)) rmap '()) "rename-expr shadowed by let")
+  ;; Shadowing by letrec binding
+  (assert-equal '(letrec ((a (lambda () 5))) (a)) (rename-expr '(letrec ((a (lambda () 5))) (a)) rmap '()) "rename-expr shadowed by letrec")
+  ;; Quote preservation
+  (assert-equal '(quote a) (rename-expr '(quote a) rmap '()) "rename-expr quote preservation"))
+
 (display "All library parser and resolver unit tests passed!\n")
