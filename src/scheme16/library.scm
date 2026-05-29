@@ -12,7 +12,8 @@
           find-defined-variables
           make-renaming-map
           rename-expr
-          rename-expr-list)
+          rename-expr-list
+          bundle-program)
   (import (scheme base)
           (scheme cxr)
           (scheme16 compat))
@@ -228,8 +229,8 @@
                         (if (eq? head 'lambda)
                             (let ((params (cadr expr))
                                   (body (cddr expr)))
-                              (let ((new-env (append (extract-params params) env)))
-                                (cons 'lambda (cons params (rename-expr-list body renaming-map new-env)))))
+                                (let ((new-env (append (extract-params params) env)))
+                                  (cons 'lambda (cons params (rename-expr-list body renaming-map new-env)))))
                             (if (eq? head 'let)
                                 (let ((bindings (cadr expr))
                                       (body (cddr expr)))
@@ -266,4 +267,135 @@
               (cons (rename-expr (car lst) renaming-map env)
                     (rename-expr-list (cdr lst) renaming-map env))
               (rename-expr lst renaming-map env))))
+
+    ;; Extract import specs from main program expressions
+    (define (extract-program-imports exprs)
+      (if (null? exprs)
+          '()
+          (let ((expr (car exprs)))
+            (if (pair? expr)
+                (if (eq? (car expr) 'import)
+                    (append (cdr expr) (extract-program-imports (cdr exprs)))
+                    (extract-program-imports (cdr exprs)))
+                (extract-program-imports (cdr exprs))))))
+
+    ;; Extract non-import body expressions from main program
+    (define (extract-program-body exprs)
+      (if (null? exprs)
+          '()
+          (let ((expr (car exprs)))
+            (if (pair? expr)
+                (if (eq? (car expr) 'import)
+                    (extract-program-body (cdr exprs))
+                    (cons expr (extract-program-body (cdr exprs))))
+                (cons expr (extract-program-body (cdr exprs)))))))
+
+    ;; Check if library is a standard system library
+    (define (system-library? name)
+      (if (null? name)
+          #f
+          (let ((head (car name)))
+            (if (eq? head 'scheme)
+                #t
+                #f))))
+
+    ;; Recursively load dependencies and build the parsed library graph
+    (define (load-library-dependency-graph pending-libs load-paths loaded-graph)
+      (if (null? pending-libs)
+          loaded-graph
+          (let ((lib-name (car pending-libs)))
+            (if (assoc lib-name loaded-graph)
+                (load-library-dependency-graph (cdr pending-libs) load-paths loaded-graph)
+                (if (system-library? lib-name)
+                    ;; System libraries are mapped to empty bodies
+                    (let ((empty-parsed '(() () () () "")))
+                      (load-library-dependency-graph (cdr pending-libs)
+                                                     load-paths
+                                                     (cons (cons lib-name empty-parsed) loaded-graph)))
+                    (let ((file (find-library-file lib-name load-paths)))
+                      (if file
+                          (let ((content (read-file file)))
+                            (if content
+                                (let ((parsed (parse-library-definition (car content))))
+                                  (if parsed
+                                      (let ((exports (cadr parsed))
+                                            (imports (caddr parsed))
+                                            (includes (cadddr parsed))
+                                            (begins (car (cddddr parsed)))
+                                            (parent-dir (directory-part file)))
+                                        (let ((lib-entry (list exports imports includes begins parent-dir)))
+                                          (load-library-dependency-graph (append imports (cdr pending-libs))
+                                                                         load-paths
+                                                                         (cons (cons lib-name lib-entry) loaded-graph))))
+                                      (error 'parse-library-definition_failed file)))
+                                (error 'read-file_failed file)))
+                          (error 'library_not_found lib-name))))))))
+
+    ;; Helper to collect renames from imported library exports
+    (define (gather-import-renames imports global-export-maps)
+      (if (null? imports)
+          '()
+          (let ((lib (car imports)))
+            (let ((entry (assoc lib global-export-maps)))
+              (if entry
+                  (append (cdr entry) (gather-import-renames (cdr imports) global-export-maps))
+                  (gather-import-renames (cdr imports) global-export-maps))))))
+
+    ;; Main Whole-Program S-expression Library Bundler/Linker
+    (define (bundle-program entry-file load-paths)
+      (let ((prog-content (read-file entry-file)))
+        (if prog-content
+            (let ((prog-imports (extract-program-imports prog-content))
+                  (prog-body (extract-program-body prog-content)))
+              (let ((loaded-graph (load-library-dependency-graph prog-imports load-paths '())))
+                (letrec ((build-dep-list (lambda (graph)
+                                           (if (null? graph)
+                                               '()
+                                               (let ((entry (car graph)))
+                                                 (cons (cons (car entry) (cadr (cdr entry)))
+                                                       (build-dep-list (cdr graph))))))))
+                  (let ((dep-graph (build-dep-list loaded-graph)))
+                    (let ((sorted-libs (topological-sort dep-graph)))
+                      (letrec ((process-libs (lambda (libs global-export-maps compiled-bodies)
+                                               (if (null? libs)
+                                                   (cons global-export-maps compiled-bodies)
+                                                   (let ((lib (car libs)))
+                                                     (if (system-library? lib)
+                                                         (process-libs (cdr libs) global-export-maps compiled-bodies)
+                                                         (let ((entry (assoc lib loaded-graph)))
+                                                           (let ((exports (car (cdr entry)))
+                                                                 (imports (cadr (cdr entry)))
+                                                                 (includes (caddr (cdr entry)))
+                                                                 (begins (cadddr (cdr entry)))
+                                                                 (parent-dir (car (cddddr (cdr entry)))))
+                                                             (let ((body (append (inline-includes includes parent-dir) begins))
+                                                                   (prefix (library-name->prefix lib)))
+                                                               (let ((defined-vars (find-defined-variables body)))
+                                                                 (let ((local-rmap (make-renaming-map defined-vars prefix)))
+                                                                   (letrec ((build-exports (lambda (exps)
+                                                                                             (if (null? exps)
+                                                                                                 '()
+                                                                                                 (let ((e (car exps)))
+                                                                                                   (let ((match (assoc e local-rmap)))
+                                                                                                     (if match
+                                                                                                         (cons (cons e (cdr match)) (build-exports (cdr exps)))
+                                                                                                         (let ((imported-renames (gather-import-renames imports global-export-maps)))
+                                                                                                           (let ((imatch (assoc e imported-renames)))
+                                                                                                             (if imatch
+                                                                                                                 (cons (cons e (cdr imatch)) (build-exports (cdr exps)))
+                                                                                                                 (error 'export_not_defined_or_imported e lib)))))))))))
+                                                                     (let ((lib-exports (build-exports exports)))
+                                                                       (let ((import-renames (gather-import-renames imports global-export-maps)))
+                                                                         (let ((combined-rmap (append local-rmap import-renames)))
+                                                                           (let ((renamed-body (rename-expr-list body combined-rmap '())))
+                                                                             (process-libs (cdr libs)
+                                                                                           (cons (cons lib lib-exports) global-export-maps)
+                                                                                           (append compiled-bodies renamed-body))))))))))))))))))
+                        (let ((res (process-libs sorted-libs '() '())))
+                          (let ((global-export-maps (car res))
+                                (compiled-bodies (cdr res)))
+                            (let ((prog-renames (gather-import-renames prog-imports global-export-maps)))
+                              (let ((renamed-prog (rename-expr-list prog-body prog-renames '())))
+                                (append compiled-bodies renamed-prog)))))))))))
+            (error 'bundle-program_could_not_read_entry entry-file))))
 ))

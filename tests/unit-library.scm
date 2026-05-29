@@ -80,4 +80,11 @@
   ;; Quote preservation
   (assert-equal '(quote a) (rename-expr '(quote a) rmap '()) "rename-expr quote preservation"))
 
+;; 11. Test bundle-program
+(let ((bundled (bundle-program "tests/scratch-lib/main.scm" '("tests"))))
+  (assert-equal '((define (lib_scratch-lib_math_add x y) (+ x y))
+                  (display (lib_scratch-lib_math_add 10 20)))
+                bundled
+                "bundle-program multi-file modular link"))
+
 (display "All library parser and resolver unit tests passed!\n")
