@@ -137,7 +137,7 @@ run_test_case() {
     fi
     
     # Link with GCC
-    if ! gcc -Wall runtime/main.c "$s_file" -o "$bin_file" 2>> "$log_file"; then
+    if ! gcc -Wall -no-pie -rdynamic runtime/main.c "$s_file" -o "$bin_file" -ldl 2>> "$log_file"; then
         {
             echo "FAIL: $expr"
             echo "--- Linker Stderr ---"

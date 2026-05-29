@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <dlfcn.h>
 
 // Extern metadata and frame trackers
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
@@ -813,6 +814,28 @@ void scheme_collect_garbage_major() {
     scheme_collect_garbage_internal();
     
     gc_in_major_cycle = 0;
+}
+
+intptr_t scheme_execute_repl_so(const char* so_path) {
+    void* handle = dlopen(so_path, RTLD_NOW);
+    if (!handle) {
+        fprintf(stderr, "REPL Error: Failed to load shared library: %s\n", dlerror());
+        return 79;
+    }
+    
+    intptr_t (*entry)(void*, void*) = dlsym(handle, "scheme_entry");
+    if (!entry) {
+        fprintf(stderr, "REPL Error: Failed to find entry point: %s\n", dlerror());
+        dlclose(handle);
+        return 79;
+    }
+    
+    void* old_bottom = scheme_stack_bottom;
+    intptr_t val = entry(nursery_start, nursery_end);
+    scheme_stack_bottom = old_bottom;
+    
+    dlclose(handle);
+    return val;
 }
 
 int main() {
