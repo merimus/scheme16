@@ -8,7 +8,7 @@
     cons car cdr set-car!
 
     ;; Derived Procedures
-    not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv
+    not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv list?
     zero? positive? negative? odd? even? abs max min list list-tail list-ref
 
     ;; Derived Macros (standard syntax-rules templates)

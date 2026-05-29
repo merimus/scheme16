@@ -23,6 +23,9 @@ uint8_t* old_gen_active_end = NULL;
 uint8_t* old_gen_inactive_start = NULL;
 uint8_t* old_gen_inactive_end = NULL;
 
+int global_argc = 0;
+char** global_argv = NULL;
+
 // Global register variables for garbage collection/allocation tracking
 register uint8_t* r15 asm("r15");
 register uint8_t* r14 asm("r14");
@@ -342,6 +345,15 @@ intptr_t scheme_read_file(intptr_t filepath_str) {
         tail = next_pair;
     }
     fclose(f);
+    return head;
+}
+
+intptr_t scheme_command_line() {
+    intptr_t head = 19; // '()
+    for (int i = global_argc - 1; i >= 0; i--) {
+        intptr_t str_val = allocate_string(global_argv[i]);
+        head = allocate_pair(str_val, head);
+    }
     return head;
 }
 
@@ -866,7 +878,9 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
     return val;
 }
 
-int main() {
+int main(int argc, char** argv) {
+    global_argc = argc;
+    global_argv = argv;
     uint64_t nursery_size = 16384; // Default 16KB for general running
     char* env_size = getenv("SCHEME16_NURSERY_SIZE");
     if (env_size) {

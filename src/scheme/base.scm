@@ -3,6 +3,15 @@
 
 (define (eqv? x y) (eq? x y))
 
+(define (list? x)
+  (letrec ((loop (lambda (curr)
+                   (if (null? curr)
+                       #t
+                       (if (pair? curr)
+                           (loop (cdr curr))
+                           #f)))))
+    (loop x)))
+
 (define (equal? x y)
   (if (pair? x)
       (if (pair? y)

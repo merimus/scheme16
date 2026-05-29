@@ -294,18 +294,21 @@
                 (cons expr (extract-program-body (cdr exprs)))))))
 
     (define (primitive? sym)
-      (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string)))
+      (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line)))
 
     ;; Check if library is a standard system library
     (define (system-library? name)
       (if (null? name)
           #f
-          (let ((head (car name)))
-            (if (eq? head 'scheme)
-                (if (equal? name '(scheme base))
-                    #f
-                    #t)
-                #f))))
+          (if (equal? name '(scheme16 compat))
+              #t
+              (let ((head (car name)))
+                (if (eq? head 'scheme)
+                    (if (or (equal? name '(scheme base))
+                            (equal? name '(scheme cxr)))
+                        #f
+                        #t)
+                    #f)))))
 
     ;; Recursively load dependencies and build the parsed library graph
     (define (load-library-dependency-graph pending-libs load-paths loaded-graph)

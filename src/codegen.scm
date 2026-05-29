@@ -1,6 +1,6 @@
 (define-library (codegen)
   (export codegen)
-  (import (scheme base) (scheme write) (scheme cxr) (gauche base))
+  (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat))
   (begin
     (define (flat-map proc lst)
       (if (null? lst) '() (append (proc (car lst)) (flat-map proc (cdr lst)))))
@@ -78,6 +78,7 @@
           ((eq? (car expr) 'ReadFile) (fv (cadr expr)))
           ((eq? (car expr) 'StringAppend) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'CodeToString) (fv (cadr expr)))
+          ((eq? (car expr) 'CommandLine) '())
           ((eq? (car expr) 'TriggerStackmapDump) '())
           ((eq? (car expr) 'CollectGarbage) '())
           ((eq? (car expr) 'CallCC) (fv (cadr expr)))
@@ -362,6 +363,12 @@
             
             ((eq? (car expr) 'Gensym)
               (emit-c-call "scheme_gensym" port))
+             
+             ((eq? (car expr) 'CommandLine)
+              (let ((label (gensym)))
+                (let ((count (- (div-8 si) 1)))
+                  (set-car! stackmaps-box (cons (list label count) (car stackmaps-box))))
+                (emit-c-call-with-label "scheme_command_line" label port)))
              
              ((eq? (car expr) 'SymbolToString)
               (emit-expr (cadr expr) env si)

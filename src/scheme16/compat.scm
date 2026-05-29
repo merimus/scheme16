@@ -1,9 +1,10 @@
 (define-library (scheme16 compat)
-  (export string-ref-int code->string read-file)
+  (export string-ref-int code->string read-file gensym read-datum)
   (import (scheme base)
           (scheme file)
           (scheme read))
   (begin
+    (define read-datum read)
     (define (string-ref-int str idx)
       (char->integer (string-ref str idx)))
     (define (code->string code)
@@ -17,4 +18,10 @@
                                (if (eof-object? datum)
                                    '()
                                    (cons datum (loop)))))))
-              (loop))))))))
+              (loop))))))
+
+    (define gensym-counter (cons 0 '()))
+    (define (gensym)
+      (let ((c (car gensym-counter)))
+        (set-car! gensym-counter (+ c 1))
+        (string->symbol (string-append "g16_" (number->string c)))))))
