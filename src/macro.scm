@@ -1,5 +1,5 @@
 (define-library (macro)
-  (export macro-expand init-macro-env)
+  (export macro-expand init-macro-env reset-macro-env!)
   (import (scheme base) (scheme write) (scheme cxr) (gauche base))
   (begin
     (define hygiene-counter-box (cons 0 '()))
@@ -251,9 +251,9 @@
                               ((and (pair? trans-expr) (eq? (car trans-expr) 'syntax-rules))
                                (let ((literals (cadr trans-expr))
                                      (rules (cddr trans-expr)))
-                                 (let ((compiled (compile-syntax-rules literals rules)))
-                                   (set-car! global-macro-env-box (extend-env (car global-macro-env-box) keyword compiled))
-                                   '(void))))
+                                  (let ((compiled (compile-syntax-rules literals rules)))
+                                    (set-car! global-macro-env-box (extend-env (car global-macro-env-box) keyword compiled))
+                                    '(void))))
                               (else (error 'define-syntax_only_syntax_rules trans-expr)))))
 
                          ((eq? un-head 'let-syntax)
@@ -331,8 +331,12 @@
 
           (else expr)))
     (define global-macro-env-box (cons '() '()))
+    (define (reset-macro-env!)
+      (set-car! global-macro-env-box (init-macro-env)))
     (define (macro-expand ast)
       (reset-hygiene!)
-      (set-car! global-macro-env-box (init-macro-env))
+      (if (null? (car global-macro-env-box))
+          (reset-macro-env!)
+          #t)
       (let ((result (expand ast (car global-macro-env-box))))
         result))))

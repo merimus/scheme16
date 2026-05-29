@@ -189,7 +189,8 @@
             ((eq? (car expr) 'Display)
              (emit-expr (cadr expr) env si)
              (display "    movq %rax, %rdi\n" port)
-             (emit-c-call "scheme_display" port))
+             (emit-c-call "scheme_display" port)
+             (display "    movq $79, %rax\n" port))
 
             ((eq? (car expr) 'CurrentOutputPort)
              (display "    movq $47, %rax\n" port))
@@ -397,7 +398,8 @@
               (emit-expr (caddr expr) env (- si 8))
               (display "    movq %rax, %rsi\n" port)
               (display "    popq %rdi\n" port)
-              (emit-c-call "scheme_write_char_int" port))
+              (emit-c-call "scheme_write_char_int" port)
+              (display "    movq $79, %rax\n" port))
             
             ((eq? (car expr) 'TriggerStackmapDump)
              (let ((label (gensym)))

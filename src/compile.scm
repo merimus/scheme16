@@ -53,6 +53,7 @@
             (cons 'letrec (cons bindings body)))))))
 
 (define (main args)
+  (reset-macro-env!)
   (if (null? (cdr args))
       ;; Fallback to standard stdin compilation for backwards compatibility
       (let ((datum (read)))
@@ -62,9 +63,14 @@
       ;; Whole-Program Library Bundling Compilation
       (let ((entry-file (cadr args)))
         (let ((bundled (bundle-program entry-file '("src" "tests" "."))))
-          (let ((program-expr (bundle-forms->letrec bundled)))
-            (let ((ast (parse (macro-expand program-expr))))
-              (codegen ast (current-output-port))
-              (void)))))))
+          (letrec ((expand-list (lambda (lst)
+                                  (if (null? lst)
+                                      '()
+                                      (cons (macro-expand (car lst)) (expand-list (cdr lst)))))))
+            (let ((expanded-forms (expand-list bundled)))
+              (let ((program-expr (bundle-forms->letrec expanded-forms)))
+                (let ((ast (parse program-expr)))
+                  (codegen ast (current-output-port))
+                  (void)))))))))
 
 (main (command-line))

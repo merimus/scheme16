@@ -183,7 +183,10 @@
                       (if (pair? target)
                           (cons (car target) (find-defined-variables (cdr body)))
                           (cons target (find-defined-variables (cdr body)))))
-                    (find-defined-variables (cdr body)))
+                    (if (eq? (car expr) 'define-syntax)
+                        (let ((target (cadr expr)))
+                          (cons target (find-defined-variables (cdr body))))
+                        (find-defined-variables (cdr body))))
                 (find-defined-variables (cdr body))))))
 
     ;; Make a renaming map: alist of (var . lib_prefix_var)
@@ -290,13 +293,18 @@
                     (cons expr (extract-program-body (cdr exprs))))
                 (cons expr (extract-program-body (cdr exprs)))))))
 
+    (define (primitive? sym)
+      (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string)))
+
     ;; Check if library is a standard system library
     (define (system-library? name)
       (if (null? name)
           #f
           (let ((head (car name)))
             (if (eq? head 'scheme)
-                #t
+                (if (equal? name '(scheme base))
+                    #f
+                    #t)
                 #f))))
 
     ;; Recursively load dependencies and build the parsed library graph
@@ -379,11 +387,13 @@
                                                                                                    (let ((match (assoc e local-rmap)))
                                                                                                      (if match
                                                                                                          (cons (cons e (cdr match)) (build-exports (cdr exps)))
-                                                                                                         (let ((imported-renames (gather-import-renames imports global-export-maps)))
-                                                                                                           (let ((imatch (assoc e imported-renames)))
-                                                                                                             (if imatch
-                                                                                                                 (cons (cons e (cdr imatch)) (build-exports (cdr exps)))
-                                                                                                                 (error 'export_not_defined_or_imported e)))))))))))
+                                                                                                         (if (primitive? e)
+                                                                                                             (cons (cons e e) (build-exports (cdr exps)))
+                                                                                                             (let ((imported-renames (gather-import-renames imports global-export-maps)))
+                                                                                                               (let ((imatch (assoc e imported-renames)))
+                                                                                                                 (if imatch
+                                                                                                                     (cons (cons e (cdr imatch)) (build-exports (cdr exps)))
+                                                                                                                     (error 'export_not_defined_or_imported e))))))))))))
                                                                      (let ((lib-exports (build-exports exports)))
                                                                        (let ((import-renames (gather-import-renames imports global-export-maps)))
                                                                          (let ((combined-rmap (append local-rmap import-renames)))
