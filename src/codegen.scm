@@ -1064,7 +1064,8 @@
         (display "    pushq %rbp\n" port)
         (display "    movq %rsp, %rbp\n" port)
         (display "    subq $1024, %rsp\n" port)
-        (display "    movq %rbp, scheme_stack_bottom(%rip)\n" port) ; Record stack bottom in global
+        (display "    movq scheme_stack_bottom@GOTPCREL(%rip), %rax\n" port)
+        (display "    movq %rbp, (%rax)\n" port) ; Record stack bottom in global
         (display "    movq %rdi, %r15\n" port)
         (display "    movq %rsi, %r14\n" port) ; Record nursery limit in r14
         (display "    movq %rbp, %rdi\n" port)
