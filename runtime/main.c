@@ -33,6 +33,10 @@ register uint8_t* r14 asm("r14");
 char* dynamic_symbols[MAX_DYNAMIC_SYMBOLS];
 int dynamic_symbols_count = 0;
 
+#define MAX_DYNAMIC_SO 256
+uint64_t* dynamic_so_stackmaps[MAX_DYNAMIC_SO];
+int dynamic_so_count = 0;
+
 intptr_t get_symbol(const char* name) {
     extern const char* symbol_names[];
     int static_count = 0;
@@ -492,6 +496,18 @@ uint64_t get_stackmap_active_slots(void* ret_addr) {
             return scheme_stackmaps[1 + 2*i + 1];
         }
     }
+    
+    for (int j = 0; j < dynamic_so_count; j++) {
+        uint64_t* maps = dynamic_so_stackmaps[j];
+        uint64_t dynamic_count = maps[0];
+        for (uint64_t i = 0; i < dynamic_count; i++) {
+            void* addr = (void*)maps[1 + 2*i];
+            if (addr == ret_addr) {
+                return maps[1 + 2*i + 1];
+            }
+        }
+    }
+    
     return (uint64_t)-1; // Not found
 }
 
@@ -818,7 +834,7 @@ void scheme_collect_garbage_major() {
 }
 
 intptr_t scheme_execute_repl_so(const char* so_path) {
-    void* handle = dlopen(so_path, RTLD_NOW);
+    void* handle = dlopen(so_path, RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
         fprintf(stderr, "REPL Error: Failed to load shared library: %s\n", dlerror());
         return 79;
@@ -831,9 +847,20 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
         return 79;
     }
     
+    uint64_t* so_maps = (uint64_t*)dlsym(handle, "scheme_stackmaps");
+    int registered_index = -1;
+    if (so_maps && dynamic_so_count < MAX_DYNAMIC_SO) {
+        registered_index = dynamic_so_count;
+        dynamic_so_stackmaps[dynamic_so_count++] = so_maps;
+    }
+    
     void* old_bottom = scheme_stack_bottom;
     intptr_t val = entry(nursery_start, nursery_end);
     scheme_stack_bottom = old_bottom;
+    
+    if (registered_index != -1) {
+        dynamic_so_count--;
+    }
     
     dlclose(handle);
     return val;
