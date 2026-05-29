@@ -126,7 +126,7 @@
                         (map (lambda (b)
                                (if (and (list? b) (= (length b) 2) (symbol? (car b)))
                                    (list (car b) (parse (cadr b)))
-                                   (error 'parse_invalid_letrec_binding b)))
+                                   (error 'DEBUG_B (length b))))
                              bindings)
                         (parse-body body-exprs)))
                 (error 'parse_invalid_letrec_syntax datum)))

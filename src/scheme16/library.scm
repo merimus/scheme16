@@ -51,10 +51,10 @@
             (if (< slash-idx 0)
                 ""
                 (letrec ((substring (lambda (start end)
-                                      (if (>= start end)
-                                          ""
+                                      (if (< start end)
                                           (string-append (code->string (string-ref-int path start))
-                                                         (substring (+ start 1) end))))))
+                                                         (substring (+ start 1) end))
+                                          ""))))
                   (substring 0 (+ slash-idx 1))))))))
 
     ;; Convert library name (list of symbols) to file path part (e.g., (foo bar) -> "foo/bar")
@@ -131,16 +131,16 @@
 
     ;; Cycle-detecting topological sorter for dependencies
     (define (topological-sort graph)
-      (let ((visited '())  ; alist: (node . status) - 1: visiting, 2: visited
-            (result '()))  ; accumulated ordered nodes
+      (let ((visited-box (cons '() '()))  ; alist box: (node . status) - 1: visiting, 2: visited
+            (result-box (cons '() '())))  ; accumulated ordered nodes box
         (letrec ((visit (lambda (node)
-                          (let ((status (assoc node visited)))
+                          (let ((status (assoc node (car visited-box))))
                             (if status
                                 (if (= (cdr status) 1)
                                     (error 'circular_dependency_detected node)
                                     #t)
                                 (begin
-                                  (set! visited (cons (cons node 1) visited))
+                                  (set-car! visited-box (cons (cons node 1) (car visited-box)))
                                   (let ((entry (assoc node graph)))
                                     (if entry
                                         (letrec ((visit-list (lambda (lst)
@@ -151,16 +151,16 @@
                                                                      (visit-list (cdr lst)))))))
                                           (visit-list (cdr entry)))
                                         #t))
-                                  (set! visited (cons (cons node 2) (remove-from-alist node visited)))
-                                  (set! result (cons node result))))))))
+                                  (set-car! visited-box (cons (cons node 2) (remove-from-alist node (car visited-box))))
+                                  (set-car! result-box (cons node (car result-box)))))))))
           (letrec ((visit-all (lambda (lst)
                                 (if (null? lst)
                                     #t
                                     (begin
                                       (visit (car lst))
                                       (visit-all (cdr lst)))))))
-            (visit-all (map car graph))
-            (reverse result)))))
+            (visit-all (map (lambda (x) (car x)) graph))
+            (reverse (car result-box))))))
 
     ;; Convert library name to symbol prefix (e.g., (foo bar) -> lib_foo_bar_)
     (define (library-name->prefix name)
@@ -241,12 +241,12 @@
                                                                     (cons (list (car b) (rename-expr (cadr b) renaming-map env))
                                                                           (rename-bindings (cdr b-list))))))))
                                     (let ((new-bindings (rename-bindings bindings))
-                                          (new-env (append (map car bindings) env)))
+                                          (new-env (append (map (lambda (x) (car x)) bindings) env)))
                                       (cons 'let (cons new-bindings (rename-expr-list body renaming-map new-env))))))
                                 (if (eq? head 'letrec)
                                     (let ((bindings (cadr expr))
                                           (body (cddr expr)))
-                                      (let ((new-env (append (map car bindings) env)))
+                                      (let ((new-env (append (map (lambda (x) (car x)) bindings) env)))
                                         (letrec ((rename-rec-bindings (lambda (b-list)
                                                                         (if (null? b-list)
                                                                             '()
@@ -383,7 +383,7 @@
                                                                                                            (let ((imatch (assoc e imported-renames)))
                                                                                                              (if imatch
                                                                                                                  (cons (cons e (cdr imatch)) (build-exports (cdr exps)))
-                                                                                                                 (error 'export_not_defined_or_imported e lib)))))))))))
+                                                                                                                 (error 'export_not_defined_or_imported e)))))))))))
                                                                      (let ((lib-exports (build-exports exports)))
                                                                        (let ((import-renames (gather-import-renames imports global-export-maps)))
                                                                          (let ((combined-rmap (append local-rmap import-renames)))

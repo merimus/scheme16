@@ -45,12 +45,20 @@ def parse_sexprs(text):
             depth = 1
             idx += 1
             in_string = False
+            escape = False
             while depth > 0 and idx < len(text):
                 c = text[idx]
-                if c == '"' and text[idx-1] != '\\':
-                    in_string = not in_string
-                if not in_string:
-                    if c == '(':
+                if in_string:
+                    if escape:
+                        escape = False
+                    elif c == '\\':
+                        escape = True
+                    elif c == '"':
+                        in_string = False
+                else:
+                    if c == '"':
+                        in_string = True
+                    elif c == '(':
                         depth += 1
                     elif c == ')':
                         depth -= 1
@@ -58,13 +66,18 @@ def parse_sexprs(text):
             sexprs.append(text[start:idx])
         else:
             start = idx
-            in_string = char == '"'
-            if in_string:
+            if char == '"':
                 idx += 1
-                while idx < len(text):
-                    if text[idx] == '"' and text[idx-1] != '\\':
-                        idx += 1
-                        break
+                in_string = True
+                escape = False
+                while in_string and idx < len(text):
+                    c = text[idx]
+                    if escape:
+                        escape = False
+                    elif c == '\\':
+                        escape = True
+                    elif c == '"':
+                        in_string = False
                     idx += 1
             else:
                 while idx < len(text) and not text[idx].isspace() and text[idx] not in '()':
