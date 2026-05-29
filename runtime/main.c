@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <dlfcn.h>
+#include <unistd.h>
 
 // Extern metadata and frame trackers
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
@@ -867,6 +868,96 @@ int main() {
     if (!nursery_start || !old_gen_space1 || !old_gen_space2) {
         fprintf(stderr, "Runtime Error: Failed to allocate heap.\n");
         return 1;
+    }
+    
+    if (isatty(0)) {
+        printf("===============================================\n");
+        printf("       Scheme16 Native Self-Hosting REPL      \n");
+        printf("===============================================\n");
+        printf("Type Scheme expressions and press Enter.\n");
+        printf("Type ,q or ,exit to quit.\n\n");
+        
+        char input_buf[8192];
+        char self_path[1024];
+        ssize_t self_len = readlink("/proc/self/exe", self_path, sizeof(self_path) - 1);
+        if (self_len == -1) {
+            perror("Fatal: Failed to read /proc/self/exe");
+            return 1;
+        }
+        self_path[self_len] = '\0';
+        
+        while (1) {
+            printf("scheme16> ");
+            fflush(stdout);
+            
+            if (fgets(input_buf, sizeof(input_buf), stdin) == NULL) {
+                printf("\nGoodbye!\n");
+                break;
+            }
+            
+            // Strip trailing whitespace
+            int len = strlen(input_buf);
+            while (len > 0 && (input_buf[len - 1] == '\n' || input_buf[len - 1] == '\r' || input_buf[len - 1] == ' ')) {
+                input_buf[len - 1] = '\0';
+                len--;
+            }
+            
+            if (len == 0) continue;
+            
+            if (strcmp(input_buf, ",q") == 0 || strcmp(input_buf, ",exit") == 0) {
+                printf("Goodbye!\n");
+                break;
+            }
+            
+            // Write expression to input file
+            FILE* f = fopen("build/repl_input.scm", "w");
+            if (!f) {
+                perror("Error: Failed to open build/repl_input.scm");
+                continue;
+            }
+            fprintf(f, "%s\n", input_buf);
+            fclose(f);
+            
+            // Compile via current running executable
+            char compile_cmd[2048];
+            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_NURSERY_SIZE=16777216 %s < build/repl_input.scm > build/repl_tmp.s 2>/dev/null", self_path);
+            int status = system(compile_cmd);
+            if (status != 0) {
+                fprintf(stderr, "Error: Compilation failed.\n");
+                unlink("build/repl_input.scm");
+                continue;
+            }
+            
+            // Link to shared library
+            char gcc_cmd[2048];
+            snprintf(gcc_cmd, sizeof(gcc_cmd), "gcc -shared -fPIC -o build/repl_tmp.so build/repl_tmp.s 2>/dev/null");
+            status = system(gcc_cmd);
+            if (status != 0) {
+                fprintf(stderr, "Error: Linker failed.\n");
+                unlink("build/repl_input.scm");
+                unlink("build/repl_tmp.s");
+                continue;
+            }
+            
+            // Execute shared library
+            intptr_t res = scheme_execute_repl_so("build/repl_tmp.so");
+            
+            // Print result
+            if (res != 79) { // 79 is #<void>
+                print_value(res);
+                printf("\n");
+            }
+            
+            // Clean up temporary files
+            unlink("build/repl_input.scm");
+            unlink("build/repl_tmp.s");
+            unlink("build/repl_tmp.so");
+        }
+        
+        free(nursery_start);
+        free(old_gen_space1);
+        free(old_gen_space2);
+        return 0;
     }
     
     intptr_t val = scheme_entry(nursery_start, nursery_end);
