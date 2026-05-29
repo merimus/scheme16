@@ -961,10 +961,18 @@ int main(int argc, char** argv) {
             
             // Compile via current running executable
             char compile_cmd[2048];
-            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_NURSERY_SIZE=16777216 %s < build/repl_input.scm > build/repl_tmp.s 2>/dev/null", self_path);
+            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_NURSERY_SIZE=16777216 %s < build/repl_input.scm > build/repl_tmp.s 2>build/repl_err.log", self_path);
             int status = system(compile_cmd);
             if (status != 0) {
-                fprintf(stderr, "Error: Compilation failed.\n");
+                fprintf(stderr, "Error: Compilation failed:\n");
+                FILE* err_f = fopen("build/repl_err.log", "r");
+                if (err_f) {
+                    char err_line[256];
+                    while (fgets(err_line, sizeof(err_line), err_f)) {
+                        fprintf(stderr, "  %s", err_line);
+                    }
+                    fclose(err_f);
+                }
                 unlink("build/repl_input.scm");
                 continue;
             }
