@@ -22,6 +22,17 @@ def main():
     print("Starting Multi-Stage Self-Hosting Bootstrap Pipeline")
     print("====================================================")
     
+    # Create build directory if it doesn't exist
+    os.makedirs("build", exist_ok=True)
+    
+    # Bundle compiler components
+    print("\n[Preprocessing] Bundling compiler modules...")
+    run_cmd("python3 tools/bundle.py")
+    
+    # Expand compiler S-expressions
+    print("[Preprocessing] Expanding macros...")
+    run_cmd("gosh -Isrc tools/expand.scm < build/compiler-bundle.scm > build/compiler-expanded.scm")
+    
     # Stage 1: Compile compiler-expanded.scm using host gosh -> stage1.s -> stage1
     print("\n[Stage 1] Compiling compiler using host Gauche...")
     run_cmd("gosh -Isrc src/compile.scm < build/compiler-expanded.scm > build/stage1.s")

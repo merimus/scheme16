@@ -4,12 +4,18 @@ GOSH = gosh
 CC = gcc
 CFLAGS = -Wall
 
-.PHONY: all test clean
+.PHONY: all bootstrap test clean
 
-all: test
+all: bootstrap test
 
-test:
+bootstrap:
+	@python3 tools/bootstrap.py
+
+test: bootstrap
+	@echo "Running E2E tests on host compiler..."
 	@./tests/run-e2e.sh
+	@echo "Running E2E tests on native bootstrapped compiler..."
+	@./tests/run-e2e-bootstrapped.sh
 
 clean:
 	rm -rf build/
