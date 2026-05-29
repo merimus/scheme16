@@ -106,49 +106,108 @@ Active Stack Slots Count: 4
     "(code->string 97)|a"
 )
 
-echo "Starting Scheme16 Native Bootstrapped (Stage 3) End-to-End Test Suite..."
-echo "======================================================================="
+echo "Starting Scheme16 Parallel Bootstrapped (Stage 3) E2E Test Suite..."
+echo "================================================================"
+
+# Helper function to execute a single test case
+run_test_case() {
+    local i=$1
+    local test_case=$2
+    
+    local expr=$(echo "$test_case" | cut -d'|' -f1)
+    local expected=$(echo "$test_case" | cut -d'|' -f2-)
+    
+    local scm_file="build/temp_${i}.scm"
+    local s_file="build/temp_${i}.s"
+    local bin_file="build/temp_${i}_bin"
+    local log_file="build/temp_${i}.log"
+    
+    echo "$expr" > "$scm_file"
+    
+    # Compile using bootstrapped Stage 3 compiler
+    if ! SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 < "$scm_file" > "$s_file" 2> "$log_file"; then
+        {
+            echo "FAIL: $expr"
+            echo "--- Compiler Stderr ---"
+            cat "$log_file"
+            echo "-----------------------"
+        } > "$log_file"
+        rm -f "$scm_file" "$s_file"
+        return 1
+    fi
+    
+    # Link with GCC
+    if ! gcc -Wall runtime/main.c "$s_file" -o "$bin_file" 2>> "$log_file"; then
+        {
+            echo "FAIL: $expr"
+            echo "--- Linker Stderr ---"
+            cat "$log_file"
+            echo "---------------------"
+        } > "$log_file"
+        rm -f "$scm_file" "$s_file"
+        return 1
+    fi
+    
+    # Run native binary
+    local output
+    if ! output=$(echo "(1 . 2)" | SCHEME16_NURSERY_SIZE=16777216 "./$bin_file" 2>> "$log_file" | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/'); then
+        {
+            echo "FAIL: $expr"
+            echo "--- Runtime Stderr ---"
+            cat "$log_file"
+            echo "----------------------"
+        } > "$log_file"
+        rm -f "$scm_file" "$s_file" "$bin_file"
+        return 1
+    fi
+    
+    # Cleanup
+    rm -f "$scm_file" "$s_file" "$bin_file"
+    
+    if [ "$output" = "$expected" ]; then
+        echo "PASS: $expr" > "$log_file"
+        return 0
+    else
+        {
+            echo "FAIL: $expr"
+            echo "--- Expected ---"
+            echo "$expected"
+            echo "--- Got ---"
+            echo "$output"
+            echo "----------------"
+        } > "$log_file"
+        return 1
+    fi
+}
+
+export -f run_test_case
 
 passed=0
 failed=0
+log_files=()
 
-for test_case in "${TEST_CASES[@]}"; do
-    expr=$(echo "$test_case" | cut -d'|' -f1)
-    expected=$(echo "$test_case" | cut -d'|' -f2-)
-    
-    echo -n "Testing: $expr ... "
-    
-    # 1. Write input case
-    echo "$expr" > build/temp.scm
-    
-    # 2. Run the native bootstrapped stage3 compiler to produce assembly
-    SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 < build/temp.scm > build/temp.s
-    
-    # 3. Link assembly with C runtime to build native executable
-    gcc -Wall runtime/main.c build/temp.s -o build/temp_bin
-    
-    # 4. Execute, normalize hexadecimal return addresses, and capture output
-    output=$(echo "(1 . 2)" | SCHEME16_NURSERY_SIZE=16777216 ./build/temp_bin | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/')
-    
-    # 5. Assert correct output
-    if [ "$output" = "$expected" ]; then
-        echo "PASS"
-        passed=$((passed + 1))
-    else
-        echo "FAIL"
-        echo "--- Expected ---"
-        echo "$expected"
-        echo "--- Got ---"
-        echo "$output"
-        echo "----------------"
-        failed=$((failed + 1))
-    fi
+# Launch all tests in parallel
+for i in "${!TEST_CASES[@]}"; do
+    run_test_case "$i" "${TEST_CASES[$i]}" &
+    log_files+=("build/temp_${i}.log")
 done
 
-# Cleanup temporary build artifacts
-rm -f build/temp.scm build/temp.s build/temp_bin
+# Wait for all tests to complete
+wait
 
-echo "======================================================================="
+# Process results sequentially to maintain stable output ordering
+for log in "${log_files[@]}"; do
+    if grep -q "^PASS:" "$log"; then
+        cat "$log"
+        passed=$((passed + 1))
+    else
+        cat "$log"
+        failed=$((failed + 1))
+    fi
+    rm -f "$log"
+done
+
+echo "================================================================"
 echo "Test Summary: $passed passed, $failed failed."
 
 if [ $failed -gt 0 ]; then
