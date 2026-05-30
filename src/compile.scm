@@ -5,6 +5,7 @@
         (scheme16 library)
         (macro)
         (parse)
+        (simplify)
         (codegen)
         (scheme16 compat)
         (scheme process-context))
@@ -59,7 +60,7 @@
   (if (null? (cdr args))
       ;; Fallback to standard stdin compilation for backwards compatibility
       (let ((datum (read-datum)))
-        (let ((ast (parse (macro-expand datum))))
+        (let ((ast (simplify-ast (parse (macro-expand datum)))))
           (codegen ast (current-output-port))
           (void)))
       ;; Whole-Program Library Bundling Compilation
@@ -71,7 +72,7 @@
                                       (cons (macro-expand (car lst)) (expand-list (cdr lst)))))))
             (let ((expanded-forms (expand-list bundled)))
               (let ((program-expr (bundle-forms->letrec expanded-forms)))
-                (let ((ast (parse program-expr)))
+                (let ((ast (simplify-ast (parse program-expr))))
                   (codegen ast (current-output-port))
                   (void)))))))))
 
