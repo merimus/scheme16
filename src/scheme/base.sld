@@ -11,6 +11,8 @@
     not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv list?
     zero? positive? negative? odd? even? abs max min list list-tail list-ref write newline
     cadr cddr caddr cdddr cadddr
+    open-input-file open-output-file close-port close-input-port close-output-port
+    read-char write-char port? eof-object? current-input-port current-output-port
 
     ;; Derived Macros (standard syntax-rules templates)
     cond case when unless and or)

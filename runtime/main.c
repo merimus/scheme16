@@ -121,6 +121,43 @@ intptr_t allocate_string(const char* str) {
     return (intptr_t)res_payload | 1;
 }
 
+intptr_t global_stdin_port = 47;  // #f
+intptr_t global_stdout_port = 47; // #f
+
+intptr_t scheme_current_input_port() {
+    return global_stdin_port;
+}
+
+intptr_t scheme_current_output_port() {
+    return global_stdout_port;
+}
+
+intptr_t allocate_port(FILE* fp, intptr_t name) {
+    uint8_t* free_ptr = r15;
+    if (free_ptr + 24 > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        if (free_ptr + 24 > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow allocating Port after GC!\n");
+            exit(1);
+        }
+    }
+    *(uint64_t*)free_ptr = (16ULL << 3) | 7; // size = 16 bytes, type = 7
+    *(FILE**)(free_ptr + 8) = fp;
+    *(intptr_t*)(free_ptr + 16) = name;
+    uint8_t* res_payload = free_ptr + 8;
+    r15 = free_ptr + 24;
+    return (intptr_t)res_payload | 1;
+}
+
+void scheme_init_ports() {
+    intptr_t stdin_name = allocate_string("<stdin>");
+    intptr_t stdout_name = allocate_string("<stdout>");
+    global_stdin_port = allocate_port(stdin, stdin_name);
+    global_stdout_port = allocate_port(stdout, stdout_name);
+}
+
+
 intptr_t scheme_string_append(intptr_t str1_val, intptr_t str2_val) {
     const char* str1 = (const char*)(str1_val - 1);
     const char* str2 = (const char*)(str2_val - 1);
@@ -490,6 +527,77 @@ intptr_t scheme_write_char_int(intptr_t code) {
     return 47; // #f
 }
 
+intptr_t scheme_open_input_file(intptr_t path_str) {
+    if ((path_str & 7) != 1) return 47; // #f
+    uint64_t* hdr = (uint64_t*)((uint8_t*)(path_str - 1) - 8);
+    if ((*hdr & 7) != 2) return 47; // #f
+    const char* path = (const char*)(path_str - 1);
+    FILE* fp = fopen(path, "r");
+    if (!fp) return 47; // #f
+    return allocate_port(fp, path_str);
+}
+
+intptr_t scheme_open_output_file(intptr_t path_str) {
+    if ((path_str & 7) != 1) return 47; // #f
+    uint64_t* hdr = (uint64_t*)((uint8_t*)(path_str - 1) - 8);
+    if ((*hdr & 7) != 2) return 47; // #f
+    const char* path = (const char*)(path_str - 1);
+    FILE* fp = fopen(path, "w");
+    if (!fp) return 47; // #f
+    return allocate_port(fp, path_str);
+}
+
+intptr_t scheme_close_port(intptr_t port_val) {
+    if ((port_val & 7) != 1) return 79; // #<void>
+    uint64_t* hdr = (uint64_t*)((uint8_t*)(port_val - 1) - 8);
+    if ((*hdr & 7) != 7) return 79; // #<void>
+    FILE** fp_ptr = (FILE**)(port_val - 1);
+    if (*fp_ptr) {
+        fclose(*fp_ptr);
+        *fp_ptr = NULL;
+    }
+    return 79;
+}
+
+intptr_t scheme_is_port(intptr_t val) {
+    if ((val & 7) != 1) return 47; // #f
+    uint64_t* hdr = (uint64_t*)((uint8_t*)(val - 1) - 8);
+    if ((*hdr & 7) == 7) {
+        return 111; // #t
+    }
+    return 47; // #f
+}
+
+intptr_t scheme_is_eof_object(intptr_t val) {
+    if (val == 63) {
+        return 111; // #t
+    }
+    return 47; // #f
+}
+
+intptr_t scheme_read_char(intptr_t port_val) {
+    if ((port_val & 7) != 1) return 63; // EOF
+    uint64_t* hdr = (uint64_t*)((uint8_t*)(port_val - 1) - 8);
+    if ((*hdr & 7) != 7) return 63; // EOF
+    FILE** fp_ptr = (FILE**)(port_val - 1);
+    if (!*fp_ptr) return 63; // EOF
+    int c = fgetc(*fp_ptr);
+    if (c == EOF) return 63; // EOF
+    return (intptr_t)(c << 3);
+}
+
+intptr_t scheme_write_char(intptr_t code, intptr_t port_val) {
+    if ((port_val & 7) != 1) return 47; // #f
+    uint64_t* hdr = (uint64_t*)((uint8_t*)(port_val - 1) - 8);
+    if ((*hdr & 7) != 7) return 47; // #f
+    FILE** fp_ptr = (FILE**)(port_val - 1);
+    if (!*fp_ptr) return 47; // #f
+    char c = (char)(code >> 3);
+    fputc(c, *fp_ptr);
+    return 79; // #<void>
+}
+
+
 void print_value(intptr_t val);
 
 intptr_t scheme_string_equal(intptr_t s1, intptr_t s2) {
@@ -817,6 +925,17 @@ void scheme_collect_garbage_internal() {
         scheme_current_handler = forward(scheme_current_handler);
     }
 
+    // Forward standard input/output ports
+    extern intptr_t global_stdin_port;
+    extern intptr_t global_stdout_port;
+    if (is_heap_ptr(global_stdin_port)) {
+        global_stdin_port = forward(global_stdin_port);
+    }
+    if (is_heap_ptr(global_stdout_port)) {
+        global_stdout_port = forward(global_stdout_port);
+    }
+
+
     void* rbp_val;
     asm("movq %%rbp, %0" : "=r"(rbp_val));
     
@@ -930,7 +1049,11 @@ void scheme_collect_garbage_internal() {
             for (uint64_t i = 0; i < element_count; i++) {
                 payload[i] = forward(payload[i]);
             }
+        } else if (type == 7) {
+            // Port: forward filename (payload[1]), skip raw FILE* (payload[0])
+            payload[1] = forward(payload[1]);
         }
+
         
         uint64_t skip_size = payload_size;
         if (type == 5) {

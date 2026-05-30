@@ -15,11 +15,11 @@
          (let ((tag (car ast)))
            (cond
              ;; Immediate values (leaf nodes)
-             ((memq tag '(Int Flonum Bool LitStr Var Null LitSym Void CommandLine CurrentOutputPort Gensym TriggerStackmapDump CollectGarbage ReadDatum))
+             ((memq tag '(Int Flonum Bool LitStr Var Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump CollectGarbage ReadDatum))
               ast)
              
              ;; Unary operations
-             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger))
+             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP))
               (list tag (simplify-ast (cadr ast))))
              
              ;; Binary operations

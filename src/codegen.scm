@@ -67,6 +67,13 @@
           ((eq? (car expr) 'Error) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'Display) (fv (cadr expr)))
           ((eq? (car expr) 'CurrentOutputPort) '())
+          ((eq? (car expr) 'CurrentInputPort) '())
+          ((eq? (car expr) 'OpenInputFile) (fv (cadr expr)))
+          ((eq? (car expr) 'OpenOutputFile) (fv (cadr expr)))
+          ((eq? (car expr) 'ClosePort) (fv (cadr expr)))
+          ((eq? (car expr) 'ReadChar) (fv (cadr expr)))
+          ((eq? (car expr) 'PortP) (fv (cadr expr)))
+          ((eq? (car expr) 'EofObjectP) (fv (cadr expr)))
           ((eq? (car expr) 'SymbolToString) (fv (cadr expr)))
           ((eq? (car expr) 'StringToSymbol) (fv (cadr expr)))
           ((eq? (car expr) 'StringLength) (fv (cadr expr)))
@@ -189,12 +196,13 @@
                                             (eq? (car expr) 'Null)
                                             (eq? (car expr) 'Void)
                                             (eq? (car expr) 'CurrentOutputPort)
+                                            (eq? (car expr) 'CurrentInputPort)
                                             (eq? (car expr) 'Gensym)
                                             (eq? (car expr) 'CommandLine)
                                             (eq? (car expr) 'ReadDatum))
                                         si)
                                        
-                                       ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile))
+                                       ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP))
                                         (max-stack-depth (cadr expr) si))
                                        
                                        ((memq (car expr) '(Plus Minus Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater MakeVector MakeBytevector VectorRef StringAppend ReadFile CodeToString))
@@ -457,8 +465,48 @@
              (emit-c-call "scheme_display" port)
              (display "    movq $79, %rax\n" port))
 
-            ((eq? (car expr) 'CurrentOutputPort)
-             (display "    movq $47, %rax\n" port))
+             ((eq? (car expr) 'CurrentOutputPort)
+              (emit-c-call "scheme_current_output_port" port))
+             
+             ((eq? (car expr) 'CurrentInputPort)
+              (emit-c-call "scheme_current_input_port" port))
+
+             ((eq? (car expr) 'OpenInputFile)
+              (emit-expr (cadr expr) env si)
+              (display "    movq %rax, %rdi\n" port)
+              (let ((label (gensym)))
+                (let ((count (- (div-8 si) 1)))
+                  (set-car! stackmaps-box (cons (list label count (car current-frame-size-in-words-box) 0) (car stackmaps-box))))
+                (emit-c-call-with-label "scheme_open_input_file" label port)))
+
+             ((eq? (car expr) 'OpenOutputFile)
+              (emit-expr (cadr expr) env si)
+              (display "    movq %rax, %rdi\n" port)
+              (let ((label (gensym)))
+                (let ((count (- (div-8 si) 1)))
+                  (set-car! stackmaps-box (cons (list label count (car current-frame-size-in-words-box) 0) (car stackmaps-box))))
+                (emit-c-call-with-label "scheme_open_output_file" label port)))
+
+             ((eq? (car expr) 'ClosePort)
+              (emit-expr (cadr expr) env si)
+              (display "    movq %rax, %rdi\n" port)
+              (emit-c-call "scheme_close_port" port))
+
+             ((eq? (car expr) 'ReadChar)
+              (emit-expr (cadr expr) env si)
+              (display "    movq %rax, %rdi\n" port)
+              (emit-c-call "scheme_read_char" port))
+
+             ((eq? (car expr) 'PortP)
+              (emit-expr (cadr expr) env si)
+              (display "    movq %rax, %rdi\n" port)
+              (emit-c-call "scheme_is_port" port))
+
+             ((eq? (car expr) 'EofObjectP)
+              (emit-expr (cadr expr) env si)
+              (display "    movq %rax, %rdi\n" port)
+              (emit-c-call "scheme_is_eof_object" port))
+
             
             ((eq? (car expr) 'Var)
              (let ((sym (cadr expr)))
@@ -677,7 +725,7 @@
               (emit-expr (caddr expr) env (- si 8))
               (display "    movq %rax, %rsi\n" port)
               (display "    popq %rdi\n" port)
-              (emit-c-call "scheme_write_char_int" port)
+              (emit-c-call "scheme_write_char" port)
               (display "    movq $79, %rax\n" port))
             
             ((eq? (car expr) 'TriggerStackmapDump)
@@ -1434,6 +1482,7 @@
           (display "    movq %rbp, (%rax)\n" port) ; Record stack bottom in global
           (display "    movq %rdi, %r15\n" port)
           (display "    movq %rsi, %r14\n" port) ; Record nursery limit in r14
+          (emit-c-call "scheme_init_ports" port)
           (display "    movq %rbp, %rdi\n" port)
           (display "    subq $" port)
           (display frame-size port)
