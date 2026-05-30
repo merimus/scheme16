@@ -308,7 +308,7 @@
                     (cons expr (extract-program-body (cdr exprs))))
                 (cons expr (extract-program-body (cdr exprs)))))))
 
-    (define (primitive? sym)
+    (define (library-primitive? sym)
       (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line)))
 
     ;; Check if library is a standard system library
@@ -405,7 +405,7 @@
                                                                                                    (let ((match (assoc e local-rmap)))
                                                                                                      (if match
                                                                                                          (cons (cons e (cdr match)) (build-exports (cdr exps)))
-                                                                                                         (if (primitive? e)
+                                                                                                         (if (library-primitive? e)
                                                                                                              (cons (cons e e) (build-exports (cdr exps)))
                                                                                                              (let ((imported-renames (gather-import-renames imports global-export-maps)))
                                                                                                                (let ((imatch (assoc e imported-renames)))

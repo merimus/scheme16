@@ -85,6 +85,22 @@ def parse_sexprs(text):
             sexprs.append(text[start:idx])
     return sexprs
 
+def get_compile_sexprs(filepath):
+    with open(filepath, 'r') as f:
+        content = f.read()
+    sexprs = parse_sexprs(content)
+    filtered = []
+    for s in sexprs:
+        s_strip = s.strip()
+        if s_strip.startswith('(import '):
+            continue
+        if s_strip.startswith('(define (append '):
+            continue
+        if s_strip.startswith('(define (reverse '):
+            continue
+        filtered.append(s_strip)
+    return "\n\n".join(filtered)
+
 def main():
     os.makedirs('build', exist_ok=True)
     
@@ -92,8 +108,9 @@ def main():
     parse_body = extract_begin_body('src/parse.scm')
     codegen_body = extract_begin_body('src/codegen.scm')
     library_body = extract_begin_body('src/scheme16/library.scm')
+    compile_body = get_compile_sexprs('src/compile.scm')
     
-    combined = f"{macro_body}\n\n{parse_body}\n\n{codegen_body}\n\n{library_body}"
+    combined = f"{macro_body}\n\n{parse_body}\n\n{codegen_body}\n\n{library_body}\n\n{compile_body}"
     sexprs = parse_sexprs(combined)
     
     bindings = [
@@ -158,11 +175,6 @@ def main():
             body_exprs.append(s)
         else:
             body_exprs.append(s)
-
-    body_exprs.append("""(let ((datum (read-datum)))
-  (let ((ast (parse (macro-expand datum))))
-    (codegen ast (current-output-port))
-    (void)))""")
 
     # Format bindings
     formatted_bindings = "\n  ".join(bindings)

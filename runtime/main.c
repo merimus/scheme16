@@ -987,7 +987,7 @@ int main(int argc, char** argv) {
     }
     
 #ifndef STANDALONE
-    if (isatty(0)) {
+    if (isatty(0) && argc == 1) {
         printf("===============================================\n");
         printf("       Scheme16 Native Self-Hosting REPL      \n");
         printf("===============================================\n");

@@ -18,7 +18,7 @@ for b in "${BENCHMARKS[@]}"; do
     echo -n "Running benchmark: $b ... "
     
     # 1. Compile to assembly
-    ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
+    SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
     
     # 2. Link with runtime
     gcc -Wall -no-pie -rdynamic -DSTANDALONE runtime/main.c "build/$b.s" -o "build/$b" -ldl
