@@ -3,7 +3,7 @@
   (import (scheme base) (scheme cxr))
   (begin
     (define (parse-primitive? sym)
-      (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> flonum? integer->flonum)))
+      (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> flonum? integer->flonum)))
     
     (define (all-symbols? lst)
       (cond
@@ -83,6 +83,10 @@
             (if (= (length datum) 3)
                 (list 'SetCar (parse (cadr datum)) (parse (caddr datum)))
                 (error 'parse_set-car!_expects_2_args datum)))
+           ((eq? (car datum) 'set-cdr!)
+            (if (= (length datum) 3)
+                (list 'SetCdr (parse (cadr datum)) (parse (caddr datum)))
+                (error 'parse_set-cdr!_expects_2_args datum)))
            ((eq? (car datum) 'trigger-stackmap-dump)
             (if (= (length datum) 1)
                 (list 'TriggerStackmapDump)

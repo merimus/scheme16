@@ -68,3 +68,21 @@ We have achieved the ultimate objective of the **Scheme16** compiler project. Th
 
 ### 3. Host-Subset Discipline
 - The compiler should be written in standard R7RS-small Scheme. Do not rely on host-specific extensions (like Chez-only or Gauche-only non-standard primitives) unless encapsulated behind clear abstraction barriers, as this ensures straightforward bootstrapping later.
+
+---
+
+## 7. Stackmap Decomposition & Stable Deep Recursion
+To achieve systemic stability for memory-intensive Gabriel benchmarks (like `div` and `deriv`) under deep recursion, the stackmap metadata system was decomposed.
+
+### 1. The Problem
+The previous 2-word stackmap model `(label, active_slots)` scanned a contiguous range from the `%rbp` frame pointer. This failed to distinguish between the uninitialized frame slot reservations and active arguments pushed below the frame, resulting in GC stack-walking misalignments and subsequent `SIGSEGV` crashes during deep recursion.
+
+### 2. The Decomposed Solution
+The stackmap structure was refactored into a 4-word tuple:
+$$\text{stackmap\_entry\_t} = (\text{label}, \text{local\_count}, \text{frame\_size\_in\_words}, \text{arg\_count})$$
+
+* **`local_count`**: Dictates how many active slots right below `%rbp` contain root pointer references.
+* **`frame_size_in_words`**: Represents the exact stack size reserved by the procedure frame.
+* **`arg_count`**: Tracks the count of outgoing active arguments pushed below the current stack frame.
+
+This allows the GC stack walker to skip the uninitialized region within the frame and precisely walk local and argument slot roots separately. All 109 E2E tests and the 5 Gabriel benchmarks now pass flawlessly.

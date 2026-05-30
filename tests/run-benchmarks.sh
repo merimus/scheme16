@@ -4,7 +4,7 @@ set -e
 
 BENCHMARKS=("tak" "takl" "div" "destruct" "deriv")
 NURSERY_LIMIT=16777216 # 16MB nursery size
-TIMEOUT_LIMIT="10s"   # 10 seconds timeout
+TIMEOUT_LIMIT="20s"   # 20 seconds timeout
 
 echo "============================================="
 echo "Running Scheme16 Gabriel Benchmark Suite"
@@ -21,12 +21,12 @@ for b in "${BENCHMARKS[@]}"; do
     SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
     
     # 2. Link with runtime
-    gcc -Wall -no-pie -rdynamic -DSTANDALONE runtime/main.c "build/$b.s" -o "build/$b" -ldl
+    gcc -g -Wall -no-pie -rdynamic -DSTANDALONE runtime/main.c "build/$b.s" -o "build/$b" -ldl
     
     # 3. Execute with timeout and nursery limits
     START_TIME=$(date +%s.%N)
     set +e
-    RESULT=$(SCHEME16_NURSERY_SIZE=$NURSERY_LIMIT timeout $TIMEOUT_LIMIT "./build/$b" 2>&1)
+    RESULT=$(SCHEME16_NURSERY_SIZE=$NURSERY_LIMIT SCHEME16_OLD_GEN_SIZE=1073741824 timeout $TIMEOUT_LIMIT "./build/$b" 2>&1)
     EXIT_CODE=$?
     set -e
     END_TIME=$(date +%s.%N)

@@ -575,27 +575,34 @@ void print_value(intptr_t val) {
     }
 }
 
-uint64_t get_stackmap_active_slots(void* ret_addr) {
+typedef struct {
+    void* label;
+    uint64_t local_count;
+    uint64_t frame_size_in_words;
+    uint64_t arg_count;
+} stackmap_entry_t;
+
+stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
     uint64_t map_count = scheme_stackmaps[0];
+    stackmap_entry_t* entries = (stackmap_entry_t*)&scheme_stackmaps[1];
     for (uint64_t i = 0; i < map_count; i++) {
-        void* addr = (void*)scheme_stackmaps[1 + 2*i];
-        if (addr == ret_addr) {
-            return scheme_stackmaps[1 + 2*i + 1];
+        if (entries[i].label == ret_addr) {
+            return &entries[i];
         }
     }
     
     for (int j = 0; j < dynamic_so_count; j++) {
         uint64_t* maps = dynamic_so_stackmaps[j];
         uint64_t dynamic_count = maps[0];
+        stackmap_entry_t* d_entries = (stackmap_entry_t*)&maps[1];
         for (uint64_t i = 0; i < dynamic_count; i++) {
-            void* addr = (void*)maps[1 + 2*i];
-            if (addr == ret_addr) {
-                return maps[1 + 2*i + 1];
+            if (d_entries[i].label == ret_addr) {
+                return &d_entries[i];
             }
         }
     }
     
-    return (uint64_t)-1; // Not found
+    return NULL; // Not found
 }
 
 void scheme_trigger_stackmap_dump() {
@@ -609,17 +616,27 @@ void scheme_trigger_stackmap_dump() {
     
     while (curr != NULL) {
         void* ret_addr = callee_frame[1];
-        uint64_t active_slots = get_stackmap_active_slots(ret_addr);
+        stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
         
-        if (active_slots != (uint64_t)-1) {
+        if (sm != NULL) {
             printf("Frame Safe Point RetAddr: %p\n", ret_addr);
-            printf("Active Stack Slots Count: %ld\n", active_slots);
+            printf("Active Local Slots Count: %ld, FrameSize: %ld, ArgSlots: %ld\n",
+                   (long)sm->local_count, (long)sm->frame_size_in_words, (long)sm->arg_count);
             
-            for (uint64_t j = 0; j < active_slots; j++) {
+            for (uint64_t j = 0; j < sm->local_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 intptr_t val = *slot_ptr;
                 if ((val & 7) == 1) {
-                    printf("  Slot [-%ld] ROOT Pointer: ", j + 1);
+                    printf("  Local Slot [-%ld] ROOT Pointer: ", j + 1);
+                    print_value(val);
+                    printf("\n");
+                }
+            }
+            for (uint64_t j = 0; j < sm->arg_count; j++) {
+                intptr_t* slot_ptr = (intptr_t*)curr - sm->frame_size_in_words - 1 - j;
+                intptr_t val = *slot_ptr;
+                if ((val & 7) == 1) {
+                    printf("  Arg Slot [-%ld] ROOT Pointer: ", sm->frame_size_in_words + 1 + j);
                     print_value(val);
                     printf("\n");
                 }
@@ -635,6 +652,7 @@ void scheme_trigger_stackmap_dump() {
     printf("--- Stackmap Dump End ---\n\n");
 }
 
+int gc_verbose = -1;
 int gc_in_major_cycle = 0;
 void scheme_collect_garbage_major();
 
@@ -684,7 +702,9 @@ intptr_t forward(intptr_t val) {
         target_addr[i] = ((uint8_t*)old_hdr_ptr)[i];
     }
     old_gen_active_free += (payload_size + 8);
-    fprintf(stderr, "[GC] Promoted object from %p to %p, New Free=%p\n", old_ptr, target_addr, old_gen_active_free);
+    if (gc_verbose == 1) {
+        fprintf(stderr, "[GC] Promoted object from %p to %p, New Free=%p\n", old_ptr, target_addr, old_gen_active_free);
+    }
     
     // New payload pointer
     intptr_t new_val = ((intptr_t)(target_addr + 8)) | 1;
@@ -785,6 +805,9 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
 }
 
 void scheme_collect_garbage_internal() {
+    if (gc_verbose == -1) {
+        gc_verbose = getenv("SCHEME16_GC_VERBOSE") ? 1 : 0;
+    }
     fprintf(stderr, "[GC] Collection cycle started (Major=%d). Active Old Gen Free/End: %p/%p\n",
             gc_in_major_cycle, old_gen_active_free, old_gen_active_end);
 
@@ -805,15 +828,38 @@ void scheme_collect_garbage_internal() {
     
     while (curr != NULL) {
         void* ret_addr = callee_frame[1];
-        uint64_t active_slots = get_stackmap_active_slots(ret_addr);
+        stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
         
-        if (active_slots != (uint64_t)-1) {
-            for (uint64_t j = 0; j < active_slots; j++) {
+        if (sm != NULL) {
+            if (gc_verbose == 1) {
+                printf("[GC Trace] Frame RBP: %p, RetAddr: %p, LocalSlots: %ld, FrameSize: %ld, ArgSlots: %ld\n",
+                       curr, ret_addr, (long)sm->local_count, (long)sm->frame_size_in_words, (long)sm->arg_count);
+            }
+            // 1. Scan active local slots
+            for (uint64_t j = 0; j < sm->local_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 intptr_t val = *slot_ptr;
+                if (gc_verbose == 1) {
+                    printf("  Local Slot %ld (%p): val=%ld (0x%lx) (is_heap=%d)\n", (long)j, slot_ptr, (long)val, (unsigned long)val, is_heap_ptr(val));
+                }
                 if (is_heap_ptr(val)) {
                     *slot_ptr = forward(val);
                 }
+            }
+            // 2. Scan pushed argument slots
+            for (uint64_t j = 0; j < sm->arg_count; j++) {
+                intptr_t* slot_ptr = (intptr_t*)curr - sm->frame_size_in_words - 1 - j;
+                intptr_t val = *slot_ptr;
+                if (gc_verbose == 1) {
+                    printf("  Arg Slot %ld (%p): val=%ld (0x%lx) (is_heap=%d)\n", (long)j, slot_ptr, (long)val, (unsigned long)val, is_heap_ptr(val));
+                }
+                if (is_heap_ptr(val)) {
+                    *slot_ptr = forward(val);
+                }
+            }
+        } else {
+            if (gc_verbose == 1) {
+                printf("[GC Trace] Frame RBP: %p, RetAddr: %p (No stackmap registered)\n", curr, ret_addr);
             }
         }
         
@@ -851,14 +897,24 @@ void scheme_collect_garbage_internal() {
             intptr_t stack_offset = stack_buf - (uint8_t*)scheme_rsp;
             
             void** w_curr = (void**)scheme_rbp;
+            
             while (w_curr != NULL && w_curr < (void**)scheme_stack_bottom) {
                 void** curr_copied = (void**)((uint8_t*)w_curr + stack_offset);
                 void* ret_addr = curr_copied[1];
                 
-                uint64_t active_slots = get_stackmap_active_slots(ret_addr);
-                if (active_slots != (uint64_t)-1) {
-                    for (uint64_t j = 0; j < active_slots; j++) {
+                stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
+                if (sm != NULL) {
+                    // 1. Scan active local slots
+                    for (uint64_t j = 0; j < sm->local_count; j++) {
                         intptr_t* slot_ptr = (intptr_t*)curr_copied - 1 - j;
+                        intptr_t val = *slot_ptr;
+                        if (is_heap_ptr(val)) {
+                            *slot_ptr = forward(val);
+                        }
+                    }
+                    // 2. Scan pushed argument slots
+                    for (uint64_t j = 0; j < sm->arg_count; j++) {
+                        intptr_t* slot_ptr = (intptr_t*)curr_copied - sm->frame_size_in_words - 1 - j;
                         intptr_t val = *slot_ptr;
                         if (is_heap_ptr(val)) {
                             *slot_ptr = forward(val);
@@ -954,6 +1010,7 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
 }
 
 int main(int argc, char** argv) {
+    setbuf(stdout, NULL);
     global_argc = argc;
     global_argv = argv;
     uint64_t nursery_size = 16384; // Default 16KB for general running

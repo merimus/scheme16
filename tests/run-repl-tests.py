@@ -57,11 +57,15 @@ def run_all_tests():
     attrs[3] = attrs[3] & ~termios.ECHO
     termios.tcsetattr(s, termios.TCSANOW, attrs)
     
+    env = os.environ.copy()
+    env["SCHEME16_NURSERY_SIZE"] = "16777216"
+    env["SCHEME16_OLD_GEN_SIZE"] = "134217728"
     p = subprocess.Popen(
-        ["./build/stage3"],
+        ["timeout", "10s", "./build/stage3"],
         stdin=s,
         stdout=s,
         stderr=s,
+        env=env,
         close_fds=True
     )
     os.close(s)
