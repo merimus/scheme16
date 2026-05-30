@@ -37,7 +37,7 @@ scheme16/
 ---
 
 ## 4. Completed Actions
-Steps 1 through 7 have been fully implemented and verified using a strict TDD loop:
+Steps 1 through 11 have been fully implemented and verified using a strict TDD loop:
 - [x] **Step 1: The Minimalist Integers**: Tagged fixnums code generation, printing, and linking.
 - [x] **Step 2: Unary and Binary Primitives**: Primitive procedures (`add1`, `sub1`, `+`, `-`).
 - [x] **Step 3: Local Variables & `let` bindings**: Nested scopes, variable renaming (alpha-conversion), and stack-slot offset resolution.
@@ -48,11 +48,12 @@ Steps 1 through 7 have been fully implemented and verified using a strict TDD lo
 - [x] **Step 8: Hygienic Macro Expansion**: Hygienic S-expression expansion, Explicit Renaming (ER) runtime compilation, and R7RS `syntax-rules` templates support. Fully validated by 46 E2E tests.
 - [x] **Step 9: Self-Hosting & Bootstrapping**: Expose primitives & predicates, implement a recursive C-based S-expression reader primitive `(read-datum)` in the runtime, adapt the compiler to the supported subset, implement AMD64 16-byte System V stack alignment, precise safe point stackmap return labels, first-class `void` primitive support, and successfully execute the 3-stage bootstrapping pipeline to achieve deterministic binary equivalence (`stage2 == stage3`).
 - [x] **Step 10: Two-Space Generational GC & Major GC**: Designed and implemented copying Cheney Old Gen spaces, Nursery promotion (minor collection), space-swapping Major GC collections (programmatic and promotion-triggered), precise dynamic symbol table scaling, and complete stackmap root validation.
+- [x] **Step 11: AMD64 System V Register-Passing ABI**: Replaced the legacy stack-based calling convention with the high-performance System V ABI register-passing convention (%rdi–%r9). Corrected recursive argument clobbering in entry prologues and continuation/exception parameter routing, achieving outstanding native execution speeds and deterministic stage equivalence.
 
 ---
 
 ## 5. Project Success: Self-Hosting & Precise Generational GC Achieved!
-We have achieved the ultimate objective of the **Scheme16** compiler project. The compiler is fully self-hosting, compiling itself to produce mathematically identical stage 2 and stage 3 binaries under the System V AMD64 ABI with a precise, generational, moving Cheney garbage collector with Major GC reclaiming and statically compiled stackmaps. All 77 E2E integration tests are passing perfectly.
+We have achieved the ultimate objective of the **Scheme16** compiler project. The compiler is fully self-hosting, compiling itself to produce mathematically identical stage 2 and stage 3 binaries under the System V AMD64 ABI with a precise, generational, moving Cheney garbage collector with Major GC reclaiming and statically compiled stackmaps. All 109 E2E integration tests are passing perfectly.
 
 
 ---
