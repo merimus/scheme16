@@ -193,3 +193,38 @@
     ((case key-expr clause1 clause2 ...)
      (let ((atom-key key-expr))
        (case atom-key clause1 clause2 ...)))))
+
+(define-syntax do
+  (syntax-rules ()
+    ((do bindings test-and-exprs command ...)
+     (%do-helper () () () bindings test-and-exprs (command ...)))))
+
+(define-syntax %do-helper
+  (syntax-rules ()
+    ((%do-helper (v-acc ...) (i-acc ...) (s-acc ...)
+                 ((v i s) rest ...)
+                 test-and-exprs
+                 commands)
+     (%do-helper (v-acc ... v) (i-acc ... i) (s-acc ... s)
+                 (rest ...)
+                 test-and-exprs
+                 commands))
+    ((%do-helper (v-acc ...) (i-acc ...) (s-acc ...)
+                 ((v i) rest ...)
+                 test-and-exprs
+                 commands)
+     (%do-helper (v-acc ... v) (i-acc ... i) (s-acc ... v)
+                 (rest ...)
+                 test-and-exprs
+                 commands))
+    ((%do-helper (v ...) (i ...) (s ...)
+                 ()
+                 (test expr ...)
+                 (command ...))
+     (letrec ((loop (lambda (v ...)
+                      (if test
+                          (begin #f expr ...)
+                          (begin
+                            command ...
+                            (loop s ...))))))
+       (loop i ...)))))

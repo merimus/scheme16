@@ -8,6 +8,7 @@
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
 extern uint64_t scheme_stackmaps[];
 void* scheme_stack_bottom = NULL;
+void scheme_collect_garbage(void);
 
 // Generational Heap structures (Nursery + Two-space Old Generation)
 uint8_t* nursery_start = NULL;
@@ -192,6 +193,72 @@ intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {
     return (intptr_t)res_payload | 1;
 }
 
+intptr_t allocate_flonum(double val) {
+    uint8_t* free_ptr = r15;
+    if (free_ptr + 16 > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        if (free_ptr + 16 > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow allocating flonum after GC!\n");
+            exit(1);
+        }
+    }
+    *(uint64_t*)free_ptr = (8ULL << 3) | 6; // size = 8 bytes, type = 6
+    *(double*)(free_ptr + 8) = val;
+    uint8_t* res_payload = free_ptr + 8;
+    r15 = free_ptr + 16;
+    return (intptr_t)res_payload | 1;
+}
+
+intptr_t scheme_quotient(intptr_t x, intptr_t y) {
+    long a = x >> 3;
+    long b = y >> 3;
+    if (b == 0) {
+        fprintf(stderr, "Error: division by zero in quotient\n");
+        exit(1);
+    }
+    return (intptr_t)((a / b) << 3);
+}
+
+intptr_t scheme_remainder(intptr_t x, intptr_t y) {
+    long a = x >> 3;
+    long b = y >> 3;
+    if (b == 0) {
+        fprintf(stderr, "Error: division by zero in remainder\n");
+        exit(1);
+    }
+    return (intptr_t)((a % b) << 3);
+}
+
+intptr_t scheme_modulo(intptr_t x, intptr_t y) {
+    long a = x >> 3;
+    long b = y >> 3;
+    if (b == 0) {
+        fprintf(stderr, "Error: division by zero in modulo\n");
+        exit(1);
+    }
+    long r = a % b;
+    if (r != 0 && ((a < 0) ^ (b < 0))) {
+        r += b;
+    }
+    return (intptr_t)(r << 3);
+}
+
+intptr_t scheme_flonum_p(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint8_t* ptr = (uint8_t*)(x - 1);
+        uint64_t header = *(uint64_t*)(ptr - 8);
+        if ((header & 7) == 6) {
+            return 0x6F; // #t
+        }
+    }
+    return 0x2F; // #f
+}
+
+intptr_t scheme_integer_to_flonum(intptr_t x) {
+    long val = x >> 3;
+    return allocate_flonum((double)val);
+}
 
 intptr_t parse_datum(FILE* stream) {
     int c = next_char(stream);
@@ -306,10 +373,15 @@ intptr_t parse_datum(FILE* stream) {
     }
     buf[len] = '\0';
     
-    char* endptr;
-    long val = strtol(buf, &endptr, 10);
-    if (*endptr == '\0') {
+    char* endptr_long;
+    long val = strtol(buf, &endptr_long, 10);
+    if (*endptr_long == '\0') {
         return (intptr_t)(val << 3);
+    }
+    char* endptr_double;
+    double fval = strtod(buf, &endptr_double);
+    if (*endptr_double == '\0') {
+        return allocate_flonum(fval);
     }
     return get_symbol(buf);
 }
@@ -480,6 +552,9 @@ void print_value(intptr_t val) {
                 if (i < payload_size - 1) printf(" ");
             }
             printf(")");
+        } else if (type == 6) {
+            double* ptr = (double*)(val - 1);
+            printf("%g", *ptr);
         } else {
             printf("#<procedure>");
         }

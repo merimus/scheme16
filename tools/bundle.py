@@ -120,7 +120,9 @@ def main():
         "(cddar (lambda (x) (cdr (cdr (car x)))))",
         "(cdddr (lambda (x) (cdr (cdr (cdr x)))))",
         "(cadddr (lambda (x) (car (cdr (cdr (cdr x))))))",
-        "(cddddr (lambda (x) (cdr (cdr (cdr (cdr x))))))"
+        "(cddddr (lambda (x) (cdr (cdr (cdr (cdr x))))))",
+        "(exact? (lambda (x) (integer? x)))",
+        "(real? (lambda (x) (or (integer? x) (flonum? x))))"
     ]
     body_exprs = []
     
