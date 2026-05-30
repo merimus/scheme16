@@ -5,11 +5,11 @@
     error call/cc raise collect-garbage vector? vector-length vector-ref
     vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref
     bytevector-u8-set! make-bytevector read-file string-append code->string
-    cons car cdr set-car!
+    cons car cdr set-car! display
 
     ;; Derived Procedures
     not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv list?
-    zero? positive? negative? odd? even? abs max min list list-tail list-ref
+    zero? positive? negative? odd? even? abs max min list list-tail list-ref write newline
 
     ;; Derived Macros (standard syntax-rules templates)
     cond case when unless and or)

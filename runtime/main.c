@@ -986,6 +986,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     
+#ifndef STANDALONE
     if (isatty(0)) {
         printf("===============================================\n");
         printf("       Scheme16 Native Self-Hosting REPL      \n");
@@ -1083,6 +1084,7 @@ int main(int argc, char** argv) {
         free(old_gen_space2);
         return 0;
     }
+#endif
     
     intptr_t val = scheme_entry(nursery_start, nursery_end);
     if (val != 79) {

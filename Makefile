@@ -4,7 +4,7 @@ GOSH = gosh
 CC = gcc
 CFLAGS = -Wall
 
-.PHONY: all bootstrap test clean
+.PHONY: all bootstrap test benchmark clean
 
 all: bootstrap test
 
@@ -18,6 +18,9 @@ test: bootstrap
 	@./tests/run-e2e-bootstrapped.sh
 	@echo "Running E2E tests on native JIT REPL..."
 	@python3 tests/run-repl-tests.py
+
+benchmark: bootstrap
+	@./tests/run-benchmarks.sh
 
 clean:
 	rm -rf build/

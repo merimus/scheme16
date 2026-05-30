@@ -47,6 +47,12 @@
                       (rev (cdr l) (cons (car l) acc))))))
     (rev lst '())))
 
+(define (cadr x) (car (cdr x)))
+(define (cddr x) (cdr (cdr x)))
+(define (caddr x) (car (cdr (cdr x))))
+(define (cdddr x) (cdr (cdr (cdr x))))
+(define (cadddr x) (car (cdr (cdr (cdr x)))))
+
 (define (append lst1 lst2)
   (if (null? lst1)
       lst2
@@ -228,3 +234,8 @@
                             command ...
                             (loop s ...))))))
        (loop i ...)))))
+
+(define (write x) (display x))
+(define (newline) (write-char-int 10 (current-output-port)))
+
+
