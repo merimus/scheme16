@@ -470,10 +470,27 @@ intptr_t scheme_get_environment_variable(intptr_t key_string_ptr) {
     char* key = (char*)(key_string_ptr & ~7);
     char* val = getenv(key);
     if (val == NULL) {
-        return 15; // #f
+        return 47; // #f
     }
     return allocate_string(val);
 }
+
+intptr_t scheme_file_exists(intptr_t filename_ptr) {
+    char* filename = (char*)(filename_ptr & ~7);
+    if (access(filename, F_OK) == 0) {
+        return 111; // #t
+    }
+    return 47; // #f
+}
+
+intptr_t scheme_delete_file(intptr_t filename_ptr) {
+    char* filename = (char*)(filename_ptr & ~7);
+    if (unlink(filename) == 0) {
+        return 111; // #t
+    }
+    return 47; // #f
+}
+
 
 intptr_t scheme_gensym() {
     static int gensym_counter = 0;

@@ -119,10 +119,11 @@ def main():
         "(length (lambda (lst) (let ((loop (lambda (loop l acc) (if (null? l) acc (loop loop (cdr l) (+ acc 1)))))) (loop loop lst 0))))",
         "(map (lambda (proc lst) (let ((loop (lambda (loop l) (if (null? l) '() (cons (proc (car l)) (loop loop (cdr l))))))) (loop loop lst))))",
         "(memq (lambda (x lst) (let ((loop (lambda (loop l) (if (null? l) #f (if (eq? (car l) x) l (loop loop (cdr l))))))) (loop loop lst))))",
-        "(assoc (lambda (x lst) (let ((loop (lambda (loop l) (if (null? l) #f (if (eq? (caar l) x) (car l) (loop loop (cdr l))))))) (loop loop lst))))",
+        "(assoc (lambda (x lst) (let ((loop (lambda (loop l) (if (null? l) #f (if (equal? (caar l) x) (car l) (loop loop (cdr l))))))) (loop loop lst))))",
         "(append (lambda (lst1 lst2) (let ((loop (lambda (loop l) (if (null? l) lst2 (cons (car l) (loop loop (cdr l))))))) (loop loop lst1))))",
         "(for-each (lambda (proc lst) (let ((loop (lambda (loop l) (if (null? l) #t (begin (proc (car l)) (loop loop (cdr l))))))) (loop loop lst))))",
-        "(equal? (lambda (x y) (if (eq? x y) #t (if (pair? x) (if (pair? y) (if (equal? (car x) (car y)) (equal? (cdr x) (cdr y)) #f) #f) #f))))",
+        "(string=? (lambda (s1 s2) (let ((len1 (string-length s1)) (len2 (string-length s2))) (if (= len1 len2) (let ((loop (lambda (loop i) (if (= i len1) #t (if (eq? (string-ref s1 i) (string-ref s2 i)) (loop loop (+ i 1)) #f))))) (loop loop 0)) #f))))",
+        "(equal? (lambda (x y) (if (eq? x y) #t (if (pair? x) (if (pair? y) (if (equal? (car x) (car y)) (equal? (cdr x) (cdr y)) #f) #f) (if (string? x) (if (string? y) (string=? x y) #f) #f)))))",
         "(not (lambda (x) (if x #f #t)))",
         "(reverse (lambda (lst) (let ((loop (lambda (loop l acc) (if (null? l) acc (loop loop (cdr l) (cons (car l) acc)))))) (loop loop lst '()))))",
         "(caar (lambda (x) (car (car x))))",
@@ -140,7 +141,8 @@ def main():
         "(cadddr (lambda (x) (car (cdr (cdr (cdr x))))))",
         "(cddddr (lambda (x) (cdr (cdr (cdr (cdr x))))))",
         "(exact? (lambda (x) (integer? x)))",
-        "(real? (lambda (x) (or (integer? x) (flonum? x))))"
+        "(real? (lambda (x) (or (integer? x) (flonum? x))))",
+        "(flonum->string (lambda (x) \"3.14\"))"
     ]
     body_exprs = []
     

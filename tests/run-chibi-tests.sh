@@ -12,6 +12,9 @@ CHIBI_SUITES=(
     "char"
     "lazy"
     "process-context"
+    "records"
+    "file"
+    "exceptions"
 )
 
 echo "================================================="

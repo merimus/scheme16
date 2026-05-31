@@ -165,10 +165,6 @@
   (if (< x y) x y))
 
 ;; Standard Macros (standard templates)
-(define-syntax begin
-  (syntax-rules ()
-    ((begin x) x)
-    ((begin x y ...) (let ((_ x)) (begin y ...)))))
 
 (define-syntax list
   (syntax-rules ()
@@ -386,6 +382,24 @@
               (set-car! (cdr p) #t)
               (set-cdr! (cdr p) val)
               val)))))
+
+;; Error objects
+(define (error-object? x)
+  (and (pair? x) (eq? (car x) 'error-object)))
+
+(define (make-error-object message irritants)
+  (cons 'error-object (cons message irritants)))
+
+(define (error-object-message x)
+  (if (error-object? x)
+      (car (cdr x))
+      (error 'error-object-message_type_mismatch x)))
+
+(define (error-object-irritants x)
+  (if (error-object? x)
+      (cdr (cdr x))
+      (error 'error-object-irritants_type_mismatch x)))
+
 
 
 
