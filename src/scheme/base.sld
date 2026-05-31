@@ -13,6 +13,7 @@
     cadr cddr caddr cdddr cadddr
     open-input-file open-output-file close-port close-input-port close-output-port
     read-char write-char port? eof-object? current-input-port current-output-port
+    vector->list list->vector vector-copy vector-fill! string->list list->string string-copy
 
     ;; Derived Macros (standard syntax-rules templates)
     cond case when unless and or)

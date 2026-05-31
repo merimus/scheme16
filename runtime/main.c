@@ -788,6 +788,9 @@ uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
     if (type == 5) { // Bytevector: align size to 8-byte boundary
         return (payload_size + 7) & ~7;
     }
+    if (type == 3) { // Continuation: size is in words, convert to bytes
+        return payload_size * 8;
+    }
     return payload_size;
 }
 
@@ -1064,10 +1067,7 @@ void scheme_collect_garbage_internal() {
         }
 
         
-        uint64_t skip_size = payload_size;
-        if (type == 5) {
-            skip_size = (payload_size + 7) & ~7;
-        }
+        uint64_t skip_size = get_object_alloc_size(type, payload_size);
         scan += (skip_size + 8);
     }
     

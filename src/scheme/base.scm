@@ -1,7 +1,14 @@
 ;; Standard helper definitions
 (define (not x) (if x #f #t))
 
-(define (eqv? x y) (eq? x y))
+(define (eqv? x y)
+  (if (eq? x y)
+      #t
+      (if (flonum? x)
+          (if (flonum? y)
+              (fl= x y)
+              #f)
+          #f)))
 
 (define (list? x)
   (letrec ((loop (lambda (curr)
@@ -254,6 +261,64 @@
 
 (define (write x) (display x))
 (define (newline) (write-char-int 10 (current-output-port)))
+
+;; List-Vector utilities
+(define (vector->list vec)
+  (let ((len (vector-length vec)))
+    (letrec ((loop (lambda (i acc)
+                     (if (< i 0)
+                         acc
+                         (loop (- i 1) (cons (vector-ref vec i) acc))))))
+      (loop (- len 1) '()))))
+
+(define (list->vector lst)
+  (let* ((len (length lst))
+         (vec (make-vector len #f)))
+    (letrec ((loop (lambda (i curr)
+                     (if (null? curr)
+                         vec
+                         (begin
+                           (vector-set! vec i (car curr))
+                           (loop (+ i 1) (cdr curr)))))))
+      (loop 0 lst))))
+
+(define (vector-fill! vec fill)
+  (let ((len (vector-length vec)))
+    (letrec ((loop (lambda (i)
+                     (if (= i len)
+                         vec
+                         (begin
+                           (vector-set! vec i fill)
+                           (loop (+ i 1)))))))
+      (loop 0))))
+
+(define (vector-copy vec)
+  (let* ((len (vector-length vec))
+         (new-vec (make-vector len #f)))
+    (letrec ((loop (lambda (i)
+                     (if (= i len)
+                         new-vec
+                         (begin
+                           (vector-set! new-vec i (vector-ref vec i))
+                           (loop (+ i 1)))))))
+      (loop 0))))
+
+;; List-String utilities
+(define (string->list str)
+  (let ((len (string-length str)))
+    (letrec ((loop (lambda (i acc)
+                     (if (< i 0)
+                         acc
+                         (loop (- i 1) (cons (string-ref str i) acc))))))
+      (loop (- len 1) '()))))
+
+(define (list->string lst)
+  (if (null? lst)
+      ""
+      (string-append (code->string (car lst)) (list->string (cdr lst)))))
+
+(define (string-copy str)
+  (string-append str ""))
 
 
 
