@@ -121,6 +121,21 @@
                   (append content (inline-includes (cdr filenames) library-dir))
                   (error 'inline-includes_could_not_read_file fullpath))))))
 
+    ;; Recursively preprocess include forms at the top level of programs
+    (define (preprocess-program-includes body parent-dir)
+      (if (null? body)
+          '()
+          (let ((form (car body)))
+            (if (and (pair? form) (eq? (car form) 'include) (= (length form) 2) (string? (cadr form)))
+                (let ((fullpath (string-append parent-dir (cadr form))))
+                  (let ((content (read-file fullpath)))
+                    (if content
+                        (append (preprocess-program-includes content parent-dir)
+                                (preprocess-program-includes (cdr body) parent-dir))
+                        (error 'preprocess-program-includes_could_not_read_file fullpath))))
+                (cons form (preprocess-program-includes (cdr body) parent-dir))))))
+
+
     ;; Helper: remove key from association list
     (define (remove-from-alist key alist)
       (if (null? alist)
@@ -423,7 +438,8 @@
                           (let ((global-export-maps (car res))
                                 (compiled-bodies (cdr res)))
                             (let ((prog-renames (gather-import-renames prog-imports global-export-maps)))
-                              (let ((renamed-prog (rename-expr-list prog-body prog-renames '())))
-                                (append compiled-bodies renamed-prog)))))))))))
+                              (let ((preprocessed-prog (preprocess-program-includes prog-body (directory-part entry-file))))
+                                (let ((renamed-prog (rename-expr-list preprocessed-prog prog-renames '())))
+                                  (append compiled-bodies renamed-prog))))))))))))
             (error 'bundle-program_could_not_read_entry entry-file))))
 ))

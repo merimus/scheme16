@@ -12,6 +12,19 @@
                            #f)))))
     (loop x)))
 
+(define (string=? s1 s2)
+  (let ((len1 (string-length s1))
+        (len2 (string-length s2)))
+    (if (= len1 len2)
+        (letrec ((loop (lambda (i)
+                         (if (= i len1)
+                             #t
+                             (if (eq? (string-ref s1 i) (string-ref s2 i))
+                                 (loop (+ i 1))
+                                 #f)))))
+          (loop 0))
+        #f)))
+
 (define (equal? x y)
   (if (pair? x)
       (if (pair? y)
@@ -19,7 +32,11 @@
               (equal? (cdr x) (cdr y))
               #f)
           #f)
-      (eqv? x y)))
+      (if (string? x)
+          (if (string? y)
+              (string=? x y)
+              #f)
+          (eqv? x y))))
 
 ;; List Utilities
 (define (map proc lst)

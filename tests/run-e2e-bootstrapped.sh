@@ -143,7 +143,7 @@ run_test_case() {
     echo "$expr" > "$scm_file"
     
     # Compile using bootstrapped Stage 3 compiler
-    if ! SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 < "$scm_file" > "$s_file" 2> "$log_file"; then
+    if ! SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 < "$scm_file" > "$s_file" 2> "$log_file"; then
         {
             echo "FAIL: $expr"
             echo "--- Compiler Stderr ---"

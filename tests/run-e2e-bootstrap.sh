@@ -133,7 +133,7 @@ for test_case in "${TEST_CASES[@]}"; do
     echo "$expr" > build/temp.scm
     
     # 2. Run the Bootstrapped Stage 3 compiler to produce assembly
-    SCHEME16_NURSERY_SIZE=16777216 ./build/stage3 < build/temp.scm > build/temp.s
+    SCHEME16_OLD_GEN_SIZE=16777216 SCHEME16_NURSERY_SIZE=16777216 ./build/stage3 < build/temp.scm > build/temp.s
     
     # 3. Link assembly with C runtime to build native executable
     gcc -Wall runtime/main.c build/temp.s -o build/temp_bin
