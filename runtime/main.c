@@ -784,6 +784,13 @@ int is_heap_ptr(intptr_t val) {
     return (val & 7) == 1;
 }
 
+uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
+    if (type == 5) { // Bytevector: align size to 8-byte boundary
+        return (payload_size + 7) & ~7;
+    }
+    return payload_size;
+}
+
 intptr_t forward(intptr_t val) {
     if (!is_heap_ptr(val)) return val;
     
@@ -797,19 +804,21 @@ intptr_t forward(intptr_t val) {
     }
     
     uint64_t payload_size = header >> 3;
+    uint64_t type = header & 7;
+    uint64_t alloc_size = get_object_alloc_size(type, payload_size);
     
-    if (old_gen_active_free + payload_size + 8 > old_gen_active_end) {
+    if (old_gen_active_free + alloc_size + 8 > old_gen_active_end) {
         fprintf(stderr, "Fatal Error: Out of memory (Old Gen space exhausted). Free=%p, End=%p, SizeNeeded=%ld\n",
-                old_gen_active_free, old_gen_active_end, (long)(payload_size + 8));
+                old_gen_active_free, old_gen_active_end, (long)(alloc_size + 8));
         exit(1);
     }
     
-    // Copy header + payload to Old Gen
+    // Copy header + payload (up to alloc_size) to Old Gen
     uint8_t* target_addr = old_gen_active_free;
-    for (uint64_t i = 0; i < payload_size + 8; i++) {
+    for (uint64_t i = 0; i < alloc_size + 8; i++) {
         target_addr[i] = ((uint8_t*)old_hdr_ptr)[i];
     }
-    old_gen_active_free += (payload_size + 8);
+    old_gen_active_free += (alloc_size + 8);
     if (gc_verbose == 1) {
         fprintf(stderr, "[GC] Promoted object from %p to %p, New Free=%p\n", old_ptr, target_addr, old_gen_active_free);
     }

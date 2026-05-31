@@ -1,0 +1,51 @@
+(import (scheme base))
+
+(define (make-list size)
+  (if (= size 0)
+      '()
+      (cons size (make-list (- size 1)))))
+
+(define (check-bytevector bv expected-val expected-len)
+  (let ((actual-len (bytevector-length bv)))
+    (if (= actual-len expected-len)
+        (letrec ((loop (lambda (i)
+                         (if (= i actual-len)
+                             #t
+                             (if (= (bytevector-u8-ref bv i) expected-val)
+                                 (loop (+ i 1))
+                                 (begin
+                                   (display "  ERROR: Bytevector mismatch at index ") (display i) (newline)
+                                   #f))))))
+          (loop 0))
+        (begin
+          (display "  ERROR: Length mismatch! Expected ") (display expected-len) (display ", got ") (display actual-len) (newline)
+          #f))))
+
+(define (stress-gc iterations)
+  (let ((bv1 (make-bytevector 1 65))   ; 1 byte  (unaligned)
+        (bv2 (make-bytevector 2 66))   ; 2 bytes (unaligned)
+        (bv3 (make-bytevector 3 67))   ; 3 bytes (unaligned)
+        (bv5 (make-bytevector 5 68))   ; 5 bytes (unaligned)
+        (bv7 (make-bytevector 7 69))   ; 7 bytes (unaligned)
+        (bv8 (make-bytevector 8 70))   ; 8 bytes (aligned)
+        (bv9 (make-bytevector 9 71)))  ; 9 bytes (unaligned)
+    (letrec ((loop (lambda (n)
+                     (if (= n 0)
+                         #t
+                         (let ((garbage (make-list 100))) ; Force continuous allocations and collections
+                           (loop (- n 1)))))))
+      (display "Running allocations to trigger GC...\n")
+      (loop iterations)
+      (display "Verifying bytevector survival and data integrity post-GC...\n")
+      (let ((ok1 (check-bytevector bv1 65 1))
+            (ok2 (check-bytevector bv2 66 2))
+            (ok3 (check-bytevector bv3 67 3))
+            (ok5 (check-bytevector bv5 68 5))
+            (ok7 (check-bytevector bv7 69 7))
+            (ok8 (check-bytevector bv8 70 8))
+            (ok9 (check-bytevector bv9 71 9)))
+        (if (and ok1 (and ok2 (and ok3 (and ok5 (and ok7 (and ok8 ok9))))))
+            (display "Bytevector GC Stress Test: PASSED!\n")
+            (display "Bytevector GC Stress Test: FAILED!\n"))))))
+
+(stress-gc 1000)
