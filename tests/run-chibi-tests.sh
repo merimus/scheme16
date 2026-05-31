@@ -15,6 +15,8 @@ CHIBI_SUITES=(
     "records"
     "file"
     "exceptions"
+    "read"
+    "write"
 )
 
 echo "================================================="

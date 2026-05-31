@@ -334,14 +334,16 @@
               #t
               (let ((head (car name)))
                 (if (eq? head 'scheme)
-                     (if (or (equal? name '(scheme base))
-                             (equal? name '(scheme cxr))
-                             (equal? name '(scheme file))
-                             (equal? name '(scheme char))
-                             (equal? name '(scheme lazy))
-                             (equal? name '(scheme process-context)))
-                         #f
-                         #t)
+                      (if (or (equal? name '(scheme base))
+                              (equal? name '(scheme cxr))
+                              (equal? name '(scheme file))
+                              (equal? name '(scheme char))
+                              (equal? name '(scheme lazy))
+                              (equal? name '(scheme process-context))
+                              (equal? name '(scheme read))
+                              (equal? name '(scheme write)))
+                          #f
+                          #t)
                     #f)))))
 
     ;; Recursively load dependencies and build the parsed library graph
