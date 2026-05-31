@@ -9,6 +9,9 @@ CHIBI_SUITES=(
     "equivalence"
     "numeric"
     "vectors-strings"
+    "char"
+    "lazy"
+    "process-context"
 )
 
 echo "================================================="
@@ -22,7 +25,7 @@ for suite in "${CHIBI_SUITES[@]}"; do
     # Link using GCC
     gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_host" "build/chibi_${suite}_host.s" runtime/main.c -ldl
     # Run and verify
-    "build/chibi_${suite}_host" < /dev/null
+    SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_host" < /dev/null
 done
 
 echo "================================================="
@@ -36,7 +39,7 @@ for suite in "${CHIBI_SUITES[@]}"; do
     # Link using GCC
     gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_stage3" "build/chibi_${suite}_stage3.s" runtime/main.c -ldl
     # Run and verify
-    "build/chibi_${suite}_stage3" < /dev/null
+    SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_stage3" < /dev/null
 done
 
 echo "================================================="

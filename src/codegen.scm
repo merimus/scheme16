@@ -100,6 +100,7 @@
           ((eq? (car expr) 'FlLess) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'FlGreater) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'CommandLine) '())
+          ((eq? (car expr) 'GetEnvironmentVariable) (fv (cadr expr)))
           ((eq? (car expr) 'TriggerStackmapDump) '())
           ((eq? (car expr) 'CollectGarbage) '())
           ((eq? (car expr) 'CallCC) (fv (cadr expr)))
@@ -205,7 +206,7 @@
                                             (eq? (car expr) 'ReadDatum))
                                         si)
                                        
-                                       ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP))
+                                       ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable))
                                         (max-stack-depth (cadr expr) si))
                                        
                                        ((memq (car expr) '(Plus Minus Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString))
@@ -692,6 +693,14 @@
                 (let ((count (- (div-8 si) 1)))
                   (set-car! stackmaps-box (cons (list label count (car current-frame-size-in-words-box) 0) (car stackmaps-box))))
                 (emit-c-call-with-label "scheme_command_line" label port)))
+             
+             ((eq? (car expr) 'GetEnvironmentVariable)
+              (emit-expr (cadr expr) env si)
+              (display "    movq %rax, %rdi\n" port)
+              (let ((label (gensym)))
+                (let ((count (- (div-8 si) 1)))
+                  (set-car! stackmaps-box (cons (list label count (car current-frame-size-in-words-box) 0) (car stackmaps-box))))
+                (emit-c-call-with-label "scheme_get_environment_variable" label port)))
              
              ((eq? (car expr) 'SymbolToString)
               (emit-expr (cadr expr) env si)

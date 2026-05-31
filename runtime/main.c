@@ -466,6 +466,15 @@ intptr_t scheme_command_line() {
     return head;
 }
 
+intptr_t scheme_get_environment_variable(intptr_t key_string_ptr) {
+    char* key = (char*)(key_string_ptr & ~7);
+    char* val = getenv(key);
+    if (val == NULL) {
+        return 15; // #f
+    }
+    return allocate_string(val);
+}
+
 intptr_t scheme_gensym() {
     static int gensym_counter = 0;
     char buf[64];

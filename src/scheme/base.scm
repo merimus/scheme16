@@ -259,6 +259,9 @@
                             (loop s ...))))))
        (loop i ...)))))
 
+(define (<= x y) (or (< x y) (= x y)))
+(define (>= x y) (or (> x y) (= x y)))
+
 (define (write x) (display x))
 (define (newline) (write-char-int 10 (current-output-port)))
 
@@ -319,6 +322,71 @@
 
 (define (string-copy str)
   (string-append str ""))
+
+;; ASCII Character operations
+(define (char? x) (and (integer? x) (>= x 0) (<= x 127)))
+
+(define (char=? x y) (= x y))
+(define (char<? x y) (< x y))
+(define (char>? x y) (> x y))
+(define (char<=? x y) (<= x y))
+(define (char>=? x y) (>= x y))
+
+(define (char-alphabetic? c)
+  (or (and (>= c 65) (<= c 90))
+      (and (>= c 97) (<= c 122))))
+
+(define (char-numeric? c)
+  (and (>= c 48) (<= c 57)))
+
+(define (char-whitespace? c)
+  (or (= c 32)  ; space
+      (= c 9)   ; tab
+      (= c 10)  ; newline
+      (= c 13)  ; carriage return
+      (= c 12))) ; page
+
+(define (char-upper-case? c)
+  (and (>= c 65) (<= c 90)))
+
+(define (char-lower-case? c)
+  (and (>= c 97) (<= c 122)))
+
+(define (char-upcase c)
+  (if (and (>= c 97) (<= c 122))
+      (- c 32)
+      c))
+
+(define (char-downcase c)
+  (if (and (>= c 65) (<= c 90))
+      (+ c 32)
+      c))
+
+(define (char-ci=? x y) (= (char-downcase x) (char-downcase y)))
+(define (char-ci<? x y) (< (char-downcase x) (char-downcase y)))
+(define (char-ci>? x y) (> (char-downcase x) (char-downcase y)))
+(define (char-ci<=? x y) (<= (char-downcase x) (char-downcase y)))
+(define (char-ci>=? x y) (>= (char-downcase x) (char-downcase y)))
+
+;; Lazy promises
+(define (promise? x)
+  (and (pair? x) (eq? (car x) 'promise)))
+
+(define (make-promise forced? thunk-or-val)
+  (cons 'promise (cons forced? thunk-or-val)))
+
+(define (force p)
+  (if (not (promise? p))
+      p
+      (let ((forced? (car (cdr p)))
+            (thunk-or-val (cdr (cdr p))))
+        (if forced?
+            thunk-or-val
+            (let ((val (thunk-or-val)))
+              (set-car! (cdr p) #t)
+              (set-cdr! (cdr p) val)
+              val)))))
+
 
 
 
