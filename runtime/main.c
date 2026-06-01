@@ -8,6 +8,7 @@
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
 extern uint64_t scheme_stackmaps[];
 void* scheme_stack_bottom = NULL;
+intptr_t scheme_entry_frame_size = 0;
 void scheme_collect_garbage(void);
 
 // Generational Heap structures (Nursery + Two-space Old Generation)
@@ -297,6 +298,57 @@ intptr_t scheme_integer_to_flonum(intptr_t x) {
     return allocate_flonum((double)val);
 }
 
+intptr_t list_to_vector(intptr_t list_val) {
+    intptr_t len = 0;
+    intptr_t curr = list_val;
+    while (curr != 19) {
+        if ((curr & 7) != 1) {
+            fprintf(stderr, "Parser Error: Invalid list structure in vector conversion\n");
+            exit(1);
+        }
+        intptr_t* pair = (intptr_t*)(curr - 1);
+        len++;
+        curr = pair[1];
+    }
+    intptr_t vec = scheme_make_vector(len << 3, 47);
+    intptr_t* payload = (intptr_t*)(vec & ~7);
+    curr = list_val;
+    for (intptr_t i = 0; i < len; i++) {
+        intptr_t* pair = (intptr_t*)(curr - 1);
+        payload[i] = pair[0];
+        curr = pair[1];
+    }
+    return vec;
+}
+
+intptr_t list_to_bytevector(intptr_t list_val) {
+    intptr_t len = 0;
+    intptr_t curr = list_val;
+    while (curr != 19) {
+        if ((curr & 7) != 1) {
+            fprintf(stderr, "Parser Error: Invalid list structure in bytevector conversion\n");
+            exit(1);
+        }
+        intptr_t* pair = (intptr_t*)(curr - 1);
+        len++;
+        curr = pair[1];
+    }
+    intptr_t bv = scheme_make_bytevector(len << 3, 0);
+    uint8_t* payload = (uint8_t*)(bv & ~7);
+    curr = list_val;
+    for (intptr_t i = 0; i < len; i++) {
+        intptr_t* pair = (intptr_t*)(curr - 1);
+        intptr_t item = pair[0];
+        if ((item & 7) != 0) {
+            fprintf(stderr, "Parser Error: Bytevector element must be an integer\n");
+            exit(1);
+        }
+        payload[i] = (uint8_t)(item >> 3);
+        curr = pair[1];
+    }
+    return bv;
+}
+
 intptr_t parse_datum(FILE* stream) {
     int c = next_char(stream);
     if (c == EOF) return 63;
@@ -339,6 +391,60 @@ intptr_t parse_datum(FILE* stream) {
         int c2 = getc(stream);
         if (c2 == 't') return 111;
         if (c2 == 'f') return 47;
+        if (c2 == '(') {
+            int c3 = next_char(stream);
+            if (c3 == ')') {
+                return scheme_make_vector(0, 47);
+            }
+            ungetc(c3, stream);
+            intptr_t head = 19;
+            intptr_t tail = 19;
+            intptr_t car_val = parse_datum(stream);
+            head = allocate_pair(car_val, 19);
+            tail = head;
+            while (1) {
+                int c4 = next_char(stream);
+                if (c4 == ')') {
+                    break;
+                }
+                ungetc(c4, stream);
+                intptr_t next_val = parse_datum(stream);
+                intptr_t next_pair = allocate_pair(next_val, 19);
+                intptr_t* tail_pair = (intptr_t*)(tail - 1);
+                tail_pair[1] = next_pair;
+                tail = next_pair;
+            }
+            return list_to_vector(head);
+        }
+        if (c2 == 'u') {
+            int c3 = getc(stream);
+            int c4 = getc(stream);
+            if (c3 == '8' && c4 == '(') {
+                int c5 = next_char(stream);
+                if (c5 == ')') {
+                    return scheme_make_bytevector(0, 0);
+                }
+                ungetc(c5, stream);
+                intptr_t head = 19;
+                intptr_t tail = 19;
+                intptr_t car_val = parse_datum(stream);
+                head = allocate_pair(car_val, 19);
+                tail = head;
+                while (1) {
+                    int c6 = next_char(stream);
+                    if (c6 == ')') {
+                        break;
+                    }
+                    ungetc(c6, stream);
+                    intptr_t next_val = parse_datum(stream);
+                    intptr_t next_pair = allocate_pair(next_val, 19);
+                    intptr_t* tail_pair = (intptr_t*)(tail - 1);
+                    tail_pair[1] = next_pair;
+                    tail = next_pair;
+                }
+                return list_to_bytevector(head);
+            }
+        }
         fprintf(stderr, "Parser Error: Invalid immediate prefix #%c\n", c2);
         exit(1);
     }
@@ -989,15 +1095,17 @@ void scheme_collect_garbage_internal() {
         
         if (sm != NULL) {
             if (gc_verbose == 1) {
-                printf("[GC Trace] Frame RBP: %p, RetAddr: %p, LocalSlots: %ld, FrameSize: %ld, ArgSlots: %ld\n",
+                fprintf(stderr, "[GC Trace] Frame RBP: %p, RetAddr: %p, LocalSlots: %ld, FrameSize: %ld, ArgSlots: %ld\n",
                        curr, ret_addr, (long)sm->local_count, (long)sm->frame_size_in_words, (long)sm->arg_count);
+                fflush(stderr);
             }
             // 1. Scan active local slots
             for (uint64_t j = 0; j < sm->local_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 intptr_t val = *slot_ptr;
                 if (gc_verbose == 1) {
-                    printf("  Local Slot %ld (%p): val=%ld (0x%lx) (is_heap=%d)\n", (long)j, slot_ptr, (long)val, (unsigned long)val, is_heap_ptr(val));
+                    fprintf(stderr, "  Local Slot %ld (%p): val=%ld (0x%lx) (is_heap=%d)\n", (long)j, slot_ptr, (long)val, (unsigned long)val, is_heap_ptr(val));
+                    fflush(stderr);
                 }
                 if (is_heap_ptr(val)) {
                     *slot_ptr = forward(val);
@@ -1008,7 +1116,8 @@ void scheme_collect_garbage_internal() {
                 intptr_t* slot_ptr = (intptr_t*)curr - sm->frame_size_in_words - 1 - j;
                 intptr_t val = *slot_ptr;
                 if (gc_verbose == 1) {
-                    printf("  Arg Slot %ld (%p): val=%ld (0x%lx) (is_heap=%d)\n", (long)j, slot_ptr, (long)val, (unsigned long)val, is_heap_ptr(val));
+                    fprintf(stderr, "  Arg Slot %ld (%p): val=%ld (0x%lx) (is_heap=%d)\n", (long)j, slot_ptr, (long)val, (unsigned long)val, is_heap_ptr(val));
+                    fflush(stderr);
                 }
                 if (is_heap_ptr(val)) {
                     *slot_ptr = forward(val);
@@ -1016,11 +1125,24 @@ void scheme_collect_garbage_internal() {
             }
         } else {
             if (gc_verbose == 1) {
-                printf("[GC Trace] Frame RBP: %p, RetAddr: %p (No stackmap registered)\n", curr, ret_addr);
+                fprintf(stderr, "[GC Trace] Frame RBP: %p, RetAddr: %p (No stackmap registered)\n", curr, ret_addr);
+                fflush(stderr);
             }
         }
         
         if (curr == scheme_stack_bottom) {
+            extern intptr_t scheme_entry_frame_size;
+            if (gc_verbose == 1) {
+                fprintf(stderr, "[GC Trace] Entry Frame RBP: %p, Scanning %ld slots\n", curr, (long)scheme_entry_frame_size);
+                fflush(stderr);
+            }
+            for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
+                intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
+                intptr_t val = *slot_ptr;
+                if (is_heap_ptr(val)) {
+                    *slot_ptr = forward(val);
+                }
+            }
             break;
         }
         callee_frame = curr;

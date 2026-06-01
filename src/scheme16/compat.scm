@@ -14,15 +14,14 @@
     (define (code->string code)
       (string (integer->char code)))
     (define (read-file filepath)
-      (guard (ex (else #f))
-        (with-input-from-file filepath
-          (lambda ()
-            (letrec ((loop (lambda ()
-                             (let ((datum (read)))
-                               (if (eof-object? datum)
-                                   '()
-                                   (cons datum (loop)))))))
-              (loop))))))
+      (with-input-from-file filepath
+        (lambda ()
+          (letrec ((loop (lambda ()
+                           (let ((datum (read)))
+                             (if (eof-object? datum)
+                                 '()
+                                 (cons datum (loop)))))))
+            (loop)))))
 
     (define gensym-counter (cons 0 '()))
     (define (gensym)
