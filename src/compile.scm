@@ -7,6 +7,7 @@
         (macro)
         (parse)
         (simplify)
+        (analysis)
         (codegen)
         (scheme16 compat)
         (scheme process-context))
@@ -159,7 +160,7 @@
   (if (null? (cdr args))
       ;; Fallback to standard stdin compilation for backwards compatibility
       (let ((datum (read-datum)))
-        (let ((ast (simplify-ast (parse (macro-expand datum)))))
+        (let ((ast (analyze-ast (simplify-ast (parse (macro-expand datum))))))
           (codegen ast (current-output-port))
           (void)))
       ;; Whole-Program Library Bundling Compilation
@@ -178,7 +179,7 @@
                   (let ((out-parsed (open-output-file "build/parsed-ast.scm")))
                     (write-sexpr parsed out-parsed)
                     (close-port out-parsed))
-                  (let ((ast (simplify-ast parsed)))
+                  (let ((ast (analyze-ast (simplify-ast parsed))))
                     (let ((out-ast (open-output-file "build/ast.scm")))
                       (write-sexpr ast out-ast)
                       (close-port out-ast))
