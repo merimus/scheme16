@@ -2,7 +2,9 @@
   (export emit-insn
           emit-instructions
           peephole-optimize
-          peephole-optimize-fixed-point)
+          peephole-optimize-fixed-point
+          emit-boolean-convert
+          emit-closure-call)
   (import (scheme base) (scheme write) (scheme cxr))
   (begin
     (define (emit-operand op port)
@@ -136,4 +138,18 @@
         (if (equal? opt insns)
             opt
             (peephole-optimize-fixed-point opt))))
+
+    (define (emit-boolean-convert port)
+      (emit-instructions '((sete %al)
+                           (movzbq %al %rax)
+                           (shlq (imm 6) %rax)
+                           (addq (imm 47) %rax))
+                         port))
+
+    (define (mul8 x) (let ((x2 (+ x x))) (let ((x4 (+ x2 x2))) (+ x4 x4))))
+
+    (define (emit-closure-call num-args port)
+      (emit-instructions (list (list 'movq (list 'imm (mul8 num-args)) '%rax)
+                               '(raw "    call *-1(%r10)\n"))
+                         port))
   ))
