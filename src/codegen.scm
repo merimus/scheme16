@@ -1,6 +1,6 @@
 (define-library (codegen)
   (export codegen)
-  (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat) (analysis) (codegen arithmetic))
+  (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat) (analysis) (codegen dsl) (codegen arithmetic))
   (begin
     (define (codegen-flat-map proc lst)
       (if (null? lst) '() (append (proc (car lst)) (codegen-flat-map proc (cdr lst)))))
@@ -64,8 +64,6 @@
                                                                       (loop loop (+ i 1)))
                                                                     #f))))
                                                     (loop loop 0)))))
-                  (mul8 (lambda (x) (let ((x2 (+ x x))) (let ((x4 (+ x2 x2))) (+ x4 x4)))))
-                  (mul256 (lambda (x) (let ((x8 (mul8 x))) (let ((x64 (mul8 x8))) (let ((x128 (+ x64 x64))) (+ x128 x128))))))
                   (div-8 (lambda (val) (quotient (if (< val 0) (- 0 val) val) 8)))
                  (calculate-stackmap-local-count (lambda ()
                                                    (car current-frame-size-in-words-box)))
