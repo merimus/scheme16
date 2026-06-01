@@ -4,7 +4,7 @@
           emit-lambda
           emit-lambda-rest
           emit-app)
-  (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat) (codegen dsl) (codegen arithmetic))
+  (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat) (codegen dsl) (codegen arithmetic) (codegen stackmap))
   (begin
     (define (emit-c-call func-name port)
       (display "    movq %rsp, %r12\n" port)
@@ -30,18 +30,7 @@
         ((memq (car lst) (cdr lst)) (remove-duplicates (cdr lst)))
         (else (cons (car lst) (remove-duplicates (cdr lst))))))
 
-    (define (div-8 val)
-      (quotient (if (< val 0) (- 0 val) val) 8))
 
-    (define (calculate-stackmap-local-count current-frame-size-in-words-box)
-      (car current-frame-size-in-words-box))
-
-    (define (calculate-stackmap-arg-count si excess-args current-frame-size-in-words-box)
-      (let* ((F (car current-frame-size-in-words-box))
-             (occupied (- (div-8 si) 1))
-             (outer-args (- occupied F)))
-        (+ (if (< 0 outer-args) outer-args 0)
-           excess-args)))
 
     (define (emit-clear-slots start-si count port)
       (letrec ((loop (lambda (loop i current-si)

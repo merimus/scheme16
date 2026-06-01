@@ -23,7 +23,12 @@
             (if (not (null? (cdddr op)))
                 (begin
                   (display "," port)
-                  (display (cadddr op) port))
+                  (display (car (cdddr op)) port)
+                  (if (not (null? (cdr (cdddr op))))
+                      (begin
+                        (display "," port)
+                        (display (cadr (cdddr op)) port))
+                      #f))
                 #f)
             (display ")" port))
            (else

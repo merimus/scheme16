@@ -109,13 +109,15 @@ def main():
     simplify_body = extract_begin_body('src/simplify.scm')
     analysis_body = extract_begin_body('src/analysis.scm')
     codegen_dsl_body = extract_begin_body('src/codegen/dsl.scm')
+    codegen_stackmap_body = extract_begin_body('src/codegen/stackmap.scm')
     codegen_arithmetic_body = extract_begin_body('src/codegen/arithmetic.scm')
     codegen_closure_body = extract_begin_body('src/codegen/closure.scm')
+    codegen_memory_body = extract_begin_body('src/codegen/memory.scm')
     codegen_body = extract_begin_body('src/codegen.scm')
     library_body = extract_begin_body('src/scheme16/library.scm')
     compile_body = get_compile_sexprs('src/compile.scm')
     
-    combined = f"{macro_body}\n\n{parse_body}\n\n{simplify_body}\n\n{analysis_body}\n\n{codegen_dsl_body}\n\n{codegen_arithmetic_body}\n\n{codegen_closure_body}\n\n{codegen_body}\n\n{library_body}\n\n{compile_body}"
+    combined = f"{macro_body}\n\n{parse_body}\n\n{simplify_body}\n\n{analysis_body}\n\n{codegen_dsl_body}\n\n{codegen_stackmap_body}\n\n{codegen_arithmetic_body}\n\n{codegen_closure_body}\n\n{codegen_memory_body}\n\n{codegen_body}\n\n{library_body}\n\n{compile_body}"
     sexprs = parse_sexprs(combined)
     
     bindings = [
