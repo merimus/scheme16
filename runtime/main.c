@@ -79,6 +79,11 @@ void initialize_symbol_hash_table() {
     hash_table_initialized = 1;
 }
 
+void scheme_arity_error(intptr_t expected, intptr_t got) {
+    fprintf(stderr, "Runtime Error: Arity mismatch. Expected at least %ld, got %ld.\n", expected, got);
+    exit(1);
+}
+
 intptr_t get_symbol(const char* name) {
     if (!hash_table_initialized) {
         initialize_symbol_hash_table();

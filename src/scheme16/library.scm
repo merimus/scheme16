@@ -5,8 +5,6 @@
           find-library-file
           parse-library-definition
           inline-includes
-          string=?
-          append
           topological-sort
           library-name->prefix
           find-defined-variables
@@ -19,7 +17,7 @@
           (scheme16 compat))
   (begin
     ;; Helper: string equality
-    (define (string=? s1 s2)
+    (define (lib-string=? s1 s2)
       (let ((len1 (string-length s1))
             (len2 (string-length s2)))
         (if (= len1 len2)
@@ -33,10 +31,10 @@
             #f)))
 
     ;; Helper: list append
-    (define (append l1 l2)
+    (define (lib-append l1 l2)
       (if (null? l1)
           l2
-          (cons (car l1) (append (cdr l1) l2))))
+          (cons (car l1) (lib-append (cdr l1) l2))))
 
     ;; Extract directory part from a file path (e.g., "dir/sub/file.scm" -> "dir/sub/")
     (define (directory-part path)
@@ -77,7 +75,7 @@
                               (if (null? paths)
                                   #f
                                   (let ((path (car paths)))
-                                    (let ((base-path (if (string=? path "") rel-path (string-append path (string-append "/" rel-path)))))
+                                    (let ((base-path (if (lib-string=? path "") rel-path (string-append path (string-append "/" rel-path)))))
                                       (let ((sld-path (string-append base-path ".sld")))
                                         (if (read-file sld-path)
                                             sld-path
@@ -98,15 +96,15 @@
                                         (if (null? lst)
                                             (list name exports imports includes begins)
                                             (let ((decl (car lst)))
-                                              (if (eq? (car decl) 'export)
-                                                  (parse-decls (cdr lst) (append exports (cdr decl)) imports includes begins)
-                                                  (if (eq? (car decl) 'import)
-                                                      (parse-decls (cdr lst) exports (append imports (cdr decl)) includes begins)
-                                                      (if (eq? (car decl) 'include)
-                                                          (parse-decls (cdr lst) exports imports (append includes (cdr decl)) begins)
-                                                          (if (eq? (car decl) 'begin)
-                                                              (parse-decls (cdr lst) exports imports includes (append begins (cdr decl)))
-                                                              (parse-decls (cdr lst) exports imports includes begins))))))))))
+                                               (if (eq? (car decl) 'export)
+                                                   (parse-decls (cdr lst) (lib-append exports (cdr decl)) imports includes begins)
+                                                   (if (eq? (car decl) 'import)
+                                                       (parse-decls (cdr lst) exports (lib-append imports (cdr decl)) includes begins)
+                                                       (if (eq? (car decl) 'include)
+                                                           (parse-decls (cdr lst) exports imports (lib-append includes (cdr decl)) begins)
+                                                           (if (eq? (car decl) 'begin)
+                                                               (parse-decls (cdr lst) exports imports includes (lib-append begins (cdr decl)))
+                                                               (parse-decls (cdr lst) exports imports includes begins))))))))))
                   (parse-decls decls '() '() '() '())))
               #f)
           #f))
@@ -118,7 +116,7 @@
           (let ((fullpath (string-append library-dir (car filenames))))
             (let ((content (read-file fullpath)))
               (if content
-                  (append content (inline-includes (cdr filenames) library-dir))
+                  (lib-append content (inline-includes (cdr filenames) library-dir))
                   (error 'inline-includes_could_not_read_file fullpath))))))
 
     ;; Recursively preprocess include forms at the top level of programs
@@ -130,8 +128,8 @@
                 (let ((fullpath (string-append parent-dir (cadr form))))
                   (let ((content (read-file fullpath)))
                     (if content
-                        (append (preprocess-program-includes content parent-dir)
-                                (preprocess-program-includes (cdr body) parent-dir))
+                        (lib-append (preprocess-program-includes content parent-dir)
+                                    (preprocess-program-includes (cdr body) parent-dir))
                         (error 'preprocess-program-includes_could_not_read_file fullpath))))
                 (cons form (preprocess-program-includes (cdr body) parent-dir))))))
 
@@ -240,14 +238,14 @@
                                     (args (cdr target))
                                     (body (cddr expr)))
                                 (let ((new-f (rename-expr f renaming-map env))
-                                      (new-env (append (extract-params args) env)))
+                                      (new-env (lib-append (extract-params args) env)))
                                   (cons 'define (cons (cons new-f args) (rename-expr-list body renaming-map new-env)))))
                               (let ((val (caddr expr)))
                                 (cons 'define (cons (rename-expr target renaming-map env) (cons (rename-expr val renaming-map env) '()))))))
                         (if (eq? head 'lambda)
                             (let ((params (cadr expr))
                                   (body (cddr expr)))
-                                (let ((new-env (append (extract-params params) env)))
+                                (let ((new-env (lib-append (extract-params params) env)))
                                   (cons 'lambda (cons params (rename-expr-list body renaming-map new-env)))))
                             (if (eq? head 'let)
                                 (if (symbol? (cadr expr))
@@ -262,7 +260,7 @@
                                                                         (cons (list (car b) (rename-expr (cadr b) renaming-map env))
                                                                               (rename-bindings (cdr b-list))))))))
                                         (let ((new-bindings (rename-bindings bindings))
-                                              (new-env (cons name (append (map (lambda (x) (car x)) bindings) env))))
+                                              (new-env (cons name (lib-append (map (lambda (x) (car x)) bindings) env))))
                                           (cons 'let (cons name (cons new-bindings (rename-expr-list body renaming-map new-env)))))))
                                     ;; Standard let
                                     (let ((bindings (cadr expr))
@@ -274,12 +272,12 @@
                                                                         (cons (list (car b) (rename-expr (cadr b) renaming-map env))
                                                                               (rename-bindings (cdr b-list))))))))
                                         (let ((new-bindings (rename-bindings bindings))
-                                              (new-env (append (map (lambda (x) (car x)) bindings) env)))
+                                              (new-env (lib-append (map (lambda (x) (car x)) bindings) env)))
                                           (cons 'let (cons new-bindings (rename-expr-list body renaming-map new-env)))))))
                                 (if (eq? head 'letrec)
                                     (let ((bindings (cadr expr))
                                           (body (cddr expr)))
-                                      (let ((new-env (append (map (lambda (x) (car x)) bindings) env)))
+                                      (let ((new-env (lib-append (map (lambda (x) (car x)) bindings) env)))
                                         (letrec ((rename-rec-bindings (lambda (b-list)
                                                                         (if (null? b-list)
                                                                             '()
@@ -308,7 +306,7 @@
           (let ((expr (car exprs)))
             (if (pair? expr)
                 (if (eq? (car expr) 'import)
-                    (append (cdr expr) (extract-program-imports (cdr exprs)))
+                    (lib-append (cdr expr) (extract-program-imports (cdr exprs)))
                     (extract-program-imports (cdr exprs)))
                 (extract-program-imports (cdr exprs))))))
 
@@ -371,7 +369,7 @@
                                             (begins (car (cddddr parsed)))
                                             (parent-dir (directory-part file)))
                                         (let ((lib-entry (list exports imports includes begins parent-dir)))
-                                          (load-library-dependency-graph (append imports (cdr pending-libs))
+                                          (load-library-dependency-graph (lib-append imports (cdr pending-libs))
                                                                          load-paths
                                                                          (cons (cons lib-name lib-entry) loaded-graph))))
                                       (error 'parse-library-definition_failed file)))
@@ -385,7 +383,7 @@
           (let ((lib (car imports)))
             (let ((entry (assoc lib global-export-maps)))
               (if entry
-                  (append (cdr entry) (gather-import-renames (cdr imports) global-export-maps))
+                  (lib-append (cdr entry) (gather-import-renames (cdr imports) global-export-maps))
                   (gather-import-renames (cdr imports) global-export-maps))))))
 
     ;; Main Whole-Program S-expression Library Bundler/Linker
@@ -415,7 +413,7 @@
                                                                  (includes (caddr (cdr entry)))
                                                                  (begins (cadddr (cdr entry)))
                                                                  (parent-dir (car (cddddr (cdr entry)))))
-                                                             (let ((body (append (inline-includes includes parent-dir) begins))
+                                                             (let ((body (lib-append (inline-includes includes parent-dir) begins))
                                                                    (prefix (library-name->prefix lib)))
                                                                (let ((defined-vars (find-defined-variables body)))
                                                                  (let ((local-rmap (make-renaming-map defined-vars prefix)))
@@ -435,17 +433,17 @@
                                                                                                                      (error 'export_not_defined_or_imported e))))))))))))
                                                                      (let ((lib-exports (build-exports exports)))
                                                                        (let ((import-renames (gather-import-renames imports global-export-maps)))
-                                                                         (let ((combined-rmap (append local-rmap import-renames)))
+                                                                         (let ((combined-rmap (lib-append local-rmap import-renames)))
                                                                            (let ((renamed-body (rename-expr-list body combined-rmap '())))
                                                                              (process-libs (cdr libs)
                                                                                            (cons (cons lib lib-exports) global-export-maps)
-                                                                                           (append compiled-bodies renamed-body))))))))))))))))))
+                                                                                           (lib-append compiled-bodies renamed-body))))))))))))))))))
                         (let ((res (process-libs sorted-libs '() '())))
                           (let ((global-export-maps (car res))
                                 (compiled-bodies (cdr res)))
                             (let ((prog-renames (gather-import-renames prog-imports global-export-maps)))
                               (let ((preprocessed-prog (preprocess-program-includes prog-body (directory-part entry-file))))
                                 (let ((renamed-prog (rename-expr-list preprocessed-prog prog-renames '())))
-                                  (append compiled-bodies renamed-prog))))))))))))
+                                  (lib-append compiled-bodies renamed-prog))))))))))))
             (error 'bundle-program_could_not_read_entry entry-file))))
 ))

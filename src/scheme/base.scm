@@ -413,3 +413,49 @@
              ((= len 4) (consumer (car vals) (cadr vals) (caddr vals) (cadddr vals)))
              (else (error 'call-with-values_too_many_values vals)))))
         (consumer res))))
+
+(define *active-wind-handlers* '())
+
+(define (dynamic-wind before thunk after)
+  (before)
+  (set! *active-wind-handlers* (cons (cons before after) *active-wind-handlers*))
+  (let ((res (thunk)))
+    (set! *active-wind-handlers* (cdr *active-wind-handlers*))
+    (after)
+    res))
+
+(define %primitive-call/cc %primitive-call/cc)
+
+(define (call/cc receiver)
+  (let ((captured-winds *active-wind-handlers*))
+    (%primitive-call/cc
+      (lambda (k)
+        (receiver
+          (lambda (val)
+            (letrec ((rewind (lambda (current target)
+                               (cond
+                                 ((eq? current target) #f)
+                                 ((null? current)
+                                  (rewind '() (cdr target))
+                                  ((car (car target))))
+                                 ((memq (car current) target)
+                                  (rewind current (cdr target))
+                                  ((car (car target))))
+                                 (else
+                                  ((cdr (car current)))
+                                  (rewind (cdr current) target))))))
+              (rewind *active-wind-handlers* captured-winds)
+              (set! *active-wind-handlers* captured-winds)
+              (k val))))))))
+
+(define call-with-current-continuation call/cc)
+
+(define (make-parameter init . opt)
+  (let ((converter (if (null? opt) (lambda (x) x) (car opt))))
+    (let ((cell (cons (converter init) '())))
+      (lambda val
+        (if (null? val)
+            (car cell)
+            (let ((new-val (converter (car val))))
+              (set-car! cell new-val)
+              new-val))))))

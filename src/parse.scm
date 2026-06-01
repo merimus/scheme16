@@ -3,7 +3,7 @@
   (import (scheme base) (scheme cxr))
   (begin
     (define (parse-primitive? sym)
-      (memq sym '(add1 sub1 + - let letrec if begin = < > cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char read-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> flonum? integer->flonum open-input-file open-output-file close-port close-input-port close-output-port port? eof-object? current-input-port)))
+      (memq sym '(add1 sub1 + - let letrec if begin = < > cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char read-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> flonum? integer->flonum open-input-file open-output-file close-port close-input-port close-output-port port? eof-object? current-input-port %primitive-call/cc set!)))
 
     
     (define (all-symbols? lst)
@@ -11,6 +11,27 @@
         ((null? lst) #t)
         ((symbol? (car lst)) (all-symbols? (cdr lst)))
         (else #f)))
+    
+    (define (parse-lambda-args args)
+      (cond
+        ((symbol? args)
+         (list 'rest '() args))
+        ((null? args)
+         (list 'normal '()))
+        ((pair? args)
+         (letrec ((loop (lambda (lst fixed)
+                          (cond
+                            ((null? lst)
+                             (list 'normal (reverse fixed)))
+                            ((symbol? lst)
+                             (list 'rest (reverse fixed) lst))
+                            ((and (pair? lst) (symbol? (car lst)))
+                             (loop (cdr lst) (cons (car lst) fixed)))
+                            (else
+                             (error 'parse_invalid_lambda_arg_list args))))))
+           (loop args '())))
+        (else
+         (error 'parse_invalid_lambda_arg_list args))))
     
     (define (parse-quote datum)
       (cond
@@ -208,11 +229,11 @@
                 (error 'parse_if_expects_3_args datum)))
            ((eq? (car datum) 'lambda)
             (if (not (< (length datum) 3))
-                (let ((args (cadr datum))
+                (let ((parsed-args (parse-lambda-args (cadr datum)))
                       (body-exprs (cddr datum)))
-                  (if (and (list? args) (all-symbols? args))
-                      (list 'Lambda args (parse-body body-exprs))
-                      (error 'parse_invalid_lambda_arg_list args)))
+                  (if (eq? (car parsed-args) 'normal)
+                      (list 'Lambda (cadr parsed-args) (parse-body body-exprs))
+                      (list 'LambdaRest (cadr parsed-args) (caddr parsed-args) (parse-body body-exprs))))
                 (error 'parse_invalid_lambda_syntax datum)))
            ((eq? (car datum) 'eq?)
             (if (= (length datum) 3)
@@ -378,10 +399,14 @@
             (if (= (length datum) 2)
                 (list 'CharToInteger (parse (cadr datum)))
                 (error 'parse_integer->char_expects_1_arg datum)))
-           ((or (eq? (car datum) 'call/cc) (eq? (car datum) 'call-with-current-continuation))
+           ((or (eq? (car datum) 'call/cc) (eq? (car datum) 'call-with-current-continuation) (eq? (car datum) '%primitive-call/cc))
             (if (= (length datum) 2)
                 (list 'CallCC (parse (cadr datum)))
                 (error 'parse_call/cc_expects_1_arg datum)))
+           ((eq? (car datum) 'set!)
+            (if (= (length datum) 3)
+                (list 'SetVar (cadr datum) (parse (caddr datum)))
+                (error 'parse_set!_expects_2_args datum)))
            ((eq? (car datum) 'with-exception-handler)
             (if (= (length datum) 3)
                 (list 'WithExceptionHandler (parse (cadr datum)) (parse (caddr datum)))

@@ -18,6 +18,7 @@ CHIBI_SUITES=(
     "read"
     "write"
     "values"
+    "parameters"
 )
 
 echo "================================================="

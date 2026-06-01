@@ -20,9 +20,10 @@
     values call-with-values
     command-line get-environment-variable
     error-object? error-object-message error-object-irritants make-error-object
+    dynamic-wind make-parameter
 
     ;; Derived Macros (standard syntax-rules templates)
-    cond case when unless and or define-record-type let-values let*-values)
+    cond case when unless and or define-record-type let-values let*-values parameterize)
   (import)
   (begin
     (define-syntax delay
@@ -97,5 +98,22 @@
         ((values x)
          x)
         ((values x y ...)
-         (cons (string->symbol "values-tuple") (list x y ...))))))
+         (cons (string->symbol "values-tuple") (list x y ...)))))
+
+    (define-syntax parameterize
+      (syntax-rules ()
+        ((parameterize () body1 body2 ...)
+         (let () body1 body2 ...))
+        ((parameterize ((param val) rest ...) body1 body2 ...)
+         (let ((p param)
+               (v val))
+           (let ((prev #f))
+             (dynamic-wind
+               (lambda ()
+                 (set! prev (p))
+                 (p v))
+               (lambda ()
+                 (parameterize (rest ...) body1 body2 ...))
+               (lambda ()
+                 (p prev)))))))))
   (include "base.scm"))

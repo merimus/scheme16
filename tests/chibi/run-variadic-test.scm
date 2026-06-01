@@ -1,0 +1,11 @@
+(import (scheme base) (scheme write))
+
+(let ((f (lambda (x y . z)
+           (display x)
+           (display " ")
+           (display y)
+           (display " ")
+           (display z)
+           (newline))))
+  (f 1 2)
+  (f 10 20 30 40 50))
