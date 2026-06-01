@@ -20,6 +20,11 @@
             (display (cadr op) port)
             (display "(" port)
             (display (caddr op) port)
+            (if (not (null? (cdddr op)))
+                (begin
+                  (display "," port)
+                  (display (cadddr op) port))
+                #f)
             (display ")" port))
            (else
             (error "Unknown operand list structure" op))))

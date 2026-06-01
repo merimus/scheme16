@@ -151,10 +151,10 @@
              (eq? (car expr) 'ReadDatum))
          si)
         
-        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile))
+        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display))
          (max-stack-depth (cadr expr) si))
         
-        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString))
+        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr))
          (let ((depth1 (max-stack-depth (cadr expr) si))
                (depth2 (max-stack-depth (caddr expr) (- si 8))))
            (if (< depth1 depth2) depth1 depth2)))
