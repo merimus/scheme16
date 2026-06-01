@@ -42,28 +42,73 @@ int dynamic_symbols_count = 0;
 uint64_t* dynamic_so_stackmaps[MAX_DYNAMIC_SO];
 int dynamic_so_count = 0;
 
-intptr_t get_symbol(const char* name) {
+typedef struct symbol_entry {
+    const char* name;
+    intptr_t symbol_val;
+    struct symbol_entry* next;
+} symbol_entry_t;
+
+#define HASH_TABLE_SIZE 131072
+symbol_entry_t* symbol_hash_table[HASH_TABLE_SIZE];
+static int hash_table_initialized = 0;
+int static_symbol_count = 0;
+
+uint32_t djb2_hash(const char* str) {
+    uint32_t hash = 5381;
+    int c;
+    while ((c = (unsigned char)*str++)) {
+        hash = ((hash << 5) + hash) + c;
+    }
+    return hash;
+}
+
+void initialize_symbol_hash_table() {
     extern const char* symbol_names[];
-    int static_count = 0;
     for (int i = 0; symbol_names[i] != NULL; i++) {
-        if (strcmp(symbol_names[i], name) == 0) {
-            return (intptr_t)((i << 8) | 0x1F);
-        }
-        static_count++;
+        intptr_t val = (intptr_t)((i << 8) | 0x1F);
+        const char* name = symbol_names[i];
+        uint32_t h = djb2_hash(name) & (HASH_TABLE_SIZE - 1);
+        
+        symbol_entry_t* entry = malloc(sizeof(symbol_entry_t));
+        entry->name = name;
+        entry->symbol_val = val;
+        entry->next = symbol_hash_table[h];
+        symbol_hash_table[h] = entry;
+        static_symbol_count++;
     }
-    for (int i = 0; i < dynamic_symbols_count; i++) {
-        if (strcmp(dynamic_symbols[i], name) == 0) {
-            return (intptr_t)(((static_count + i) << 8) | 0x1F);
-        }
+    hash_table_initialized = 1;
+}
+
+intptr_t get_symbol(const char* name) {
+    if (!hash_table_initialized) {
+        initialize_symbol_hash_table();
     }
+    
+    uint32_t h = djb2_hash(name) & (HASH_TABLE_SIZE - 1);
+    symbol_entry_t* curr = symbol_hash_table[h];
+    while (curr != NULL) {
+        if (strcmp(curr->name, name) == 0) {
+            return curr->symbol_val;
+        }
+        curr = curr->next;
+    }
+    
     if (dynamic_symbols_count >= MAX_DYNAMIC_SYMBOLS) {
         fprintf(stderr, "Fatal: Dynamic symbol table overflow!\n");
         exit(1);
     }
-    dynamic_symbols[dynamic_symbols_count] = strdup(name);
-    intptr_t res = (intptr_t)(((static_count + dynamic_symbols_count) << 8) | 0x1F);
+    char* name_copy = strdup(name);
+    dynamic_symbols[dynamic_symbols_count] = name_copy;
+    intptr_t val = (intptr_t)(((static_symbol_count + dynamic_symbols_count) << 8) | 0x1F);
     dynamic_symbols_count++;
-    return res;
+    
+    symbol_entry_t* entry = malloc(sizeof(symbol_entry_t));
+    entry->name = name_copy;
+    entry->symbol_val = val;
+    entry->next = symbol_hash_table[h];
+    symbol_hash_table[h] = entry;
+    
+    return val;
 }
 
 intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
