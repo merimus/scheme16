@@ -400,7 +400,16 @@
       (cdr (cdr x))
       (error 'error-object-irritants_type_mismatch x)))
 
-
-
-
-
+(define (call-with-values producer consumer)
+  (let ((res (producer)))
+    (if (and (pair? res) (eq? (car res) 'values-tuple))
+        (let ((vals (cdr res)))
+          (let ((len (length vals)))
+            (cond
+             ((= len 0) (consumer))
+             ((= len 1) (consumer (car vals)))
+             ((= len 2) (consumer (car vals) (cadr vals)))
+             ((= len 3) (consumer (car vals) (cadr vals) (caddr vals)))
+             ((= len 4) (consumer (car vals) (cadr vals) (caddr vals) (cadddr vals)))
+             (else (error 'call-with-values_too_many_values vals)))))
+        (consumer res))))

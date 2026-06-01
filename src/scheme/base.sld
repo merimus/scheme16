@@ -17,11 +17,12 @@
     char? char=? char<? char>? char<=? char>=? char-alphabetic? char-numeric? char-whitespace?
     char-upper-case? char-lower-case? char-upcase char-downcase char-ci=? char-ci<? char-ci>? char-ci<=? char-ci>=?
     promise? make-promise force delay delay-force
+    values call-with-values
     command-line get-environment-variable
     error-object? error-object-message error-object-irritants make-error-object
 
     ;; Derived Macros (standard syntax-rules templates)
-    cond case when unless and or define-record-type)
+    cond case when unless and or define-record-type let-values let*-values)
   (import)
   (begin
     (define-syntax delay
@@ -71,5 +72,30 @@
                   (eq? (cadr x) 'type)))
            (define (constructor field ...)
              (cons 'record (cons 'type (list (cons 'field field) ...))))
-           (%define-record-fields type predicate field-spec ...))))))
+           (%define-record-fields type predicate field-spec ...)))))
+
+    (define-syntax let-values
+      (syntax-rules ()
+        ((let-values () body1 body2 ...)
+         (let () body1 body2 ...))
+        ((let-values (((var ...) expr)) body1 body2 ...)
+         (call-with-values (lambda () expr)
+           (lambda (var ...) body1 body2 ...)))))
+
+    (define-syntax let*-values
+      (syntax-rules ()
+        ((let*-values () body1 body2 ...)
+         (let () body1 body2 ...))
+        ((let*-values (((var ...) expr) rest ...) body1 body2 ...)
+         (let-values (((var ...) expr))
+           (let*-values (rest ...) body1 body2 ...)))))
+
+    (define-syntax values
+      (syntax-rules ()
+        ((values)
+         (list (string->symbol "values-tuple")))
+        ((values x)
+         x)
+        ((values x y ...)
+         (cons (string->symbol "values-tuple") (list x y ...))))))
   (include "base.scm"))
