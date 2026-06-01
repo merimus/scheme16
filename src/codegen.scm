@@ -198,6 +198,12 @@
              ((eq? (car expr) 'FlGreater)
               (emit-fl-greater (cadr expr) (caddr expr) env si port emit-expr))
 
+             ((eq? (car expr) 'FlLessEqual)
+              (emit-fl-less-equal (cadr expr) (caddr expr) env si port emit-expr))
+
+             ((eq? (car expr) 'FlGreaterEqual)
+              (emit-fl-greater-equal (cadr expr) (caddr expr) env si port emit-expr))
+
             ((eq? (car expr) 'Display)
               (emit-expr (cadr expr) env si)
               (emit-instructions (list '(movq %rax %rdi)) port)

@@ -18,7 +18,9 @@
           emit-fl-greater
           emit-times
           emit-less-equal
-          emit-greater-equal)
+          emit-greater-equal
+          emit-fl-less-equal
+          emit-fl-greater-equal)
   (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat) (codegen dsl))
   (begin
 
@@ -501,6 +503,70 @@
          (display "    movsd -1(%rbx), %xmm1\n" port)
          (display "    ucomisd %xmm1, %xmm0\n" port)
          (display "    seta %al\n" port)
+         (display "    movzbq %al, %rax\n" port)
+         (display "    shlq $6, %rax\n" port)
+         (display "    addq $47, %rax\n" port))))
+
+    (define (emit-fl-less-equal left right env si port emit-expr)
+      (cond
+        ((and (eq? (car right) 'Var)
+              (let ((b (assoc (cadr right) env)))
+                (and b (eq? (cadr b) 'stack))))
+         (let* ((b (assoc (cadr right) env))
+                (offset (caddr b)))
+           (emit-expr left env si)
+           (emit-instructions (peephole-optimize-fixed-point
+                               (list (list 'movq (list 'offset offset '%rbp) '%rbx)
+                                     '(movsd (offset -1 %rax) %xmm0)
+                                     '(movsd (offset -1 %rbx) %xmm1)
+                                     '(ucomisd %xmm1 %xmm0)
+                                     '(setbe %al)
+                                     '(movzbq %al %rax)
+                                     '(shlq (imm 6) %rax)
+                                     '(addq (imm 47) %rax)))
+                              port)))
+        (else
+         (emit-expr left env si)
+         (display "    pushq %rax\n" port)
+         (emit-expr right env (- si 8))
+         (display "    movq %rax, %rbx\n" port)
+         (display "    popq %rax\n" port)
+         (display "    movsd -1(%rax), %xmm0\n" port)
+         (display "    movsd -1(%rbx), %xmm1\n" port)
+         (display "    ucomisd %xmm1, %xmm0\n" port)
+         (display "    setbe %al\n" port)
+         (display "    movzbq %al, %rax\n" port)
+         (display "    shlq $6, %rax\n" port)
+         (display "    addq $47, %rax\n" port))))
+
+    (define (emit-fl-greater-equal left right env si port emit-expr)
+      (cond
+        ((and (eq? (car right) 'Var)
+              (let ((b (assoc (cadr right) env)))
+                (and b (eq? (cadr b) 'stack))))
+         (let* ((b (assoc (cadr right) env))
+                (offset (caddr b)))
+           (emit-expr left env si)
+           (emit-instructions (peephole-optimize-fixed-point
+                               (list (list 'movq (list 'offset offset '%rbp) '%rbx)
+                                     '(movsd (offset -1 %rax) %xmm0)
+                                     '(movsd (offset -1 %rbx) %xmm1)
+                                     '(ucomisd %xmm1 %xmm0)
+                                     '(setae %al)
+                                     '(movzbq %al %rax)
+                                     '(shlq (imm 6) %rax)
+                                     '(addq (imm 47) %rax)))
+                              port)))
+        (else
+         (emit-expr left env si)
+         (display "    pushq %rax\n" port)
+         (emit-expr right env (- si 8))
+         (display "    movq %rax, %rbx\n" port)
+         (display "    popq %rax\n" port)
+         (display "    movsd -1(%rax), %xmm0\n" port)
+         (display "    movsd -1(%rbx), %xmm1\n" port)
+         (display "    ucomisd %xmm1, %xmm0\n" port)
+         (display "    setae %al\n" port)
          (display "    movzbq %al, %rax\n" port)
          (display "    shlq $6, %rax\n" port)
          (display "    addq $47, %rax\n" port))))

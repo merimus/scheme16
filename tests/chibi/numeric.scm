@@ -58,5 +58,11 @@
 (test-assert "fl< not less" (not (fl< 2.5 1.5)))
 (test-assert "fl> greater" (fl> 2.5 1.5))
 (test-assert "fl> not greater" (not (fl> 1.5 2.5)))
+(test-assert "fl<= less or equal" (fl<= 1.5 1.5))
+(test-assert "fl<= less or equal 2" (fl<= 1.5 2.5))
+(test-assert "fl<= not less or equal" (not (fl<= 2.5 1.5)))
+(test-assert "fl>= greater or equal" (fl>= 1.5 1.5))
+(test-assert "fl>= greater or equal 2" (fl>= 2.5 1.5))
+(test-assert "fl>= not greater or equal" (not (fl>= 1.5 2.5)))
 
 (test-end "numerical operations")

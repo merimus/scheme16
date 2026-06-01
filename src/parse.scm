@@ -3,7 +3,7 @@
   (import (scheme base) (scheme cxr))
   (begin
     (define (parse-primitive? sym)
-      (memq sym '(add1 sub1 + - * <= >= let letrec if begin = < > cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char read-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> flonum? integer->flonum open-input-file open-output-file close-port close-input-port close-output-port port? eof-object? current-input-port %primitive-call/cc set!)))
+      (memq sym '(add1 sub1 + - * <= >= let letrec if begin = < > cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char read-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum open-input-file open-output-file close-port close-input-port close-output-port port? eof-object? current-input-port %primitive-call/cc set!)))
 
     
     (define (all-symbols? lst)
@@ -195,6 +195,14 @@
             (if (= (length datum) 3)
                 (list 'FlGreater (parse (cadr datum)) (parse (caddr datum)))
                 (error 'parse_fl>_expects_2_args datum)))
+           ((eq? (car datum) 'fl<=)
+            (if (= (length datum) 3)
+                (list 'FlLessEqual (parse (cadr datum)) (parse (caddr datum)))
+                (error 'parse_fl<=_expects_2_args datum)))
+           ((eq? (car datum) 'fl>=)
+            (if (= (length datum) 3)
+                (list 'FlGreaterEqual (parse (cadr datum)) (parse (caddr datum)))
+                (error 'parse_fl>=_expects_2_args datum)))
            ((eq? (car datum) 'command-line)
             (if (= (length datum) 1)
                 (list 'CommandLine)

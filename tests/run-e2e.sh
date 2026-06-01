@@ -120,6 +120,12 @@ Active Local Slots Count: 6, FrameSize: 6, ArgSlots: 0
     "(fl= 1.5 2.5)|#f"
     "(fl< 1.5 2.5)|#t"
     "(fl> 2.5 1.5)|#t"
+    "(fl<= 1.5 1.5)|#t"
+    "(fl<= 1.5 2.5)|#t"
+    "(fl<= 2.5 1.5)|#f"
+    "(fl>= 1.5 1.5)|#t"
+    "(fl>= 2.5 1.5)|#t"
+    "(fl>= 1.5 2.5)|#f"
     "(do ((i 0 (+ i 1)) (sum 0 (+ sum i))) ((= i 5) sum))|10"
     "(do ((i 1 (+ i 1))) ((> i 3) 'done))|done"
 )

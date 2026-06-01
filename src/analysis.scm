@@ -79,6 +79,8 @@
           ((eq? (car expr) 'FlEqual) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'FlLess) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'FlGreater) (append (fv (cadr expr)) (fv (caddr expr))))
+          ((eq? (car expr) 'FlLessEqual) (append (fv (cadr expr)) (fv (caddr expr))))
+          ((eq? (car expr) 'FlGreaterEqual) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'CommandLine) '())
           ((eq? (car expr) 'GetEnvironmentVariable) (fv (cadr expr)))
           ((eq? (car expr) 'FileExists) (fv (cadr expr)))
@@ -154,7 +156,7 @@
         ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display))
          (max-stack-depth (cadr expr) si))
         
-        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr))
+        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr))
          (let ((depth1 (max-stack-depth (cadr expr) si))
                (depth2 (max-stack-depth (caddr expr) (- si 8))))
            (if (< depth1 depth2) depth1 depth2)))
@@ -230,7 +232,7 @@
               (list tag (analyze-rec (cadr ast) bound)))
 
              ;; Binary
-             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater Eq Error StringRefInt WriteCharInt VectorRef MakeVector MakeBytevector WithExceptionHandler))
+             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef MakeVector MakeBytevector WithExceptionHandler))
               (list tag (analyze-rec (cadr ast) bound) (analyze-rec (caddr ast) bound)))
 
              ;; Ternary
