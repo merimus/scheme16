@@ -100,7 +100,7 @@
                               (cond
              ((eq? (car expr) 'Int)
               (let ((val (cadr expr)))
-                (emit-instructions (list (list 'movq (list 'imm (mul8 val)) '%rax)) port)))
+                (emit-instructions (list (list 'movq (list 'imm (* val 8)) '%rax)) port)))
              
              ((eq? (car expr) 'Bool)
               (let ((val (cadr expr)))
@@ -285,6 +285,15 @@
             
             ((eq? (car expr) 'Greater)
              (emit-greater (cadr expr) (caddr expr) env si port emit-expr))
+
+            ((eq? (car expr) 'Times)
+             (emit-times (cadr expr) (caddr expr) env si port emit-expr))
+
+            ((eq? (car expr) 'LessEqual)
+             (emit-less-equal (cadr expr) (caddr expr) env si port emit-expr))
+
+            ((eq? (car expr) 'GreaterEqual)
+             (emit-greater-equal (cadr expr) (caddr expr) env si port emit-expr))
             
             ((eq? (car expr) 'Cons)
              (emit-cons expr env si port emit-expr ctx))
@@ -748,7 +757,7 @@
                            (lbl (cadr pair)))
                        (display "    .balign 8\n" port)
                        (display "    .quad " port)
-                       (display (+ (mul8 (round-up-8 (string-length val))) 2) port)
+                       (display (+ (* (round-up-8 (string-length val)) 8) 2) port)
                        (display "\n" port)
                        (display lbl port)
                        (display ":\n" port)

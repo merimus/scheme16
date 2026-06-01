@@ -16,7 +16,7 @@
           emit-make-bytevector)
   (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat) (codegen dsl) (codegen stackmap))
   (begin
-    (define (mul8 x) (let ((x2 (+ x x))) (let ((x4 (+ x2 x2))) (+ x4 x4))))
+    
     
     (define (emit-c-call func-name port)
       (display "    movq %rsp, %r12\n" port)

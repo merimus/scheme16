@@ -4,6 +4,7 @@
           peephole-optimize
           peephole-optimize-fixed-point
           emit-boolean-convert
+          emit-boolean-convert-from-al
           emit-closure-call)
   (import (scheme base) (scheme write) (scheme cxr))
   (begin
@@ -139,6 +140,12 @@
             opt
             (peephole-optimize-fixed-point opt))))
 
+    (define (emit-boolean-convert-from-al port)
+      (emit-instructions '((movzbq %al %rax)
+                           (shlq (imm 6) %rax)
+                           (addq (imm 47) %rax))
+                         port))
+
     (define (emit-boolean-convert port)
       (emit-instructions '((sete %al)
                            (movzbq %al %rax)
@@ -146,10 +153,8 @@
                            (addq (imm 47) %rax))
                          port))
 
-    (define (mul8 x) (let ((x2 (+ x x))) (let ((x4 (+ x2 x2))) (+ x4 x4))))
-
     (define (emit-closure-call num-args port)
-      (emit-instructions (list (list 'movq (list 'imm (mul8 num-args)) '%rax)
+      (emit-instructions (list (list 'movq (list 'imm (* num-args 8)) '%rax)
                                '(raw "    call *-1(%r10)\n"))
                          port))
   ))

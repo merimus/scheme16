@@ -255,8 +255,7 @@
                             (loop s ...))))))
        (loop i ...)))))
 
-(define (<= x y) (or (< x y) (= x y)))
-(define (>= x y) (or (> x y) (= x y)))
+
 
 (define (write x) (display x))
 (define (newline) (write-char-int 10 (current-output-port)))
