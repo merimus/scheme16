@@ -9,6 +9,8 @@
       (cond
         ((symbol? op)
          (display op port))
+        ((string? op)
+         (display op port))
         ((integer? op)
          (display op port))
         ((and (list? op) (not (null? op)))
