@@ -1703,7 +1703,7 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
 }
 
 int main(int argc, char** argv) {
-    setbuf(stdout, NULL);
+    // setbuf(stdout, NULL);
     global_argc = argc;
     global_argv = argv;
     uint64_t nursery_size = 16384; // Default 16KB for general running
