@@ -19,6 +19,10 @@ CHIBI_SUITES=(
     "write"
     "values"
     "parameters"
+    "case-lambda"
+    "inexact"
+    "complex"
+    "time"
 )
 
 echo "================================================="
@@ -30,7 +34,7 @@ for suite in "${CHIBI_SUITES[@]}"; do
     # Compile using host compiler
     gosh -I src src/compile.scm "tests/chibi/run-$suite.scm" > "build/chibi_${suite}_host.s"
     # Link using GCC
-    gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_host" "build/chibi_${suite}_host.s" runtime/main.c -ldl
+    gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_host" "build/chibi_${suite}_host.s" runtime/main.c -ldl -lm
     # Run and verify
     SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_host" < /dev/null
 done
@@ -44,7 +48,7 @@ for suite in "${CHIBI_SUITES[@]}"; do
     # Compile using Stage 3 bootstrapped compiler
     SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/chibi/run-$suite.scm" > "build/chibi_${suite}_stage3.s"
     # Link using GCC
-    gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_stage3" "build/chibi_${suite}_stage3.s" runtime/main.c -ldl
+    gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_stage3" "build/chibi_${suite}_stage3.s" runtime/main.c -ldl -lm
     # Run and verify
     SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_stage3" < /dev/null
 done

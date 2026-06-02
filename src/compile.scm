@@ -10,6 +10,7 @@
         (analysis)
         (codegen)
         (scheme16 compat)
+        (scheme inexact)
         (scheme process-context))
 
 (define (void) #f)

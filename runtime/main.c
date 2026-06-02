@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <dlfcn.h>
 #include <unistd.h>
+#include <math.h>
+#include <time.h>
 
 // Extern metadata and frame trackers
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
@@ -298,6 +300,23 @@ intptr_t allocate_flonum(double val) {
     return (intptr_t)res_payload | 1;
 }
 
+intptr_t scheme_current_second(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return allocate_flonum(0.0);
+    }
+    return allocate_flonum(ts.tv_sec + (double)ts.tv_nsec / 1000000000.0);
+}
+
+intptr_t scheme_current_jiffy(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    int64_t jiffies = (int64_t)ts.tv_sec * 1000000 + (int64_t)ts.tv_nsec / 1000;
+    return (jiffies << 4);
+}
+
 intptr_t allocate_rational(intptr_t num, intptr_t den) {
     uint8_t* free_ptr = r15;
     if (free_ptr + 24 > r14) {
@@ -447,6 +466,165 @@ intptr_t scheme_modulo(intptr_t x, intptr_t y) {
         r += b;
     }
     return (intptr_t)(r << 3);
+}
+
+intptr_t scheme_sin(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return allocate_flonum(sin(val));
+        }
+    }
+    fprintf(stderr, "Error: sin expects flonum\n");
+    exit(1);
+}
+
+intptr_t scheme_cos(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return allocate_flonum(cos(val));
+        }
+    }
+    fprintf(stderr, "Error: cos expects flonum\n");
+    exit(1);
+}
+
+intptr_t scheme_tan(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return allocate_flonum(tan(val));
+        }
+    }
+    fprintf(stderr, "Error: tan expects flonum\n");
+    exit(1);
+}
+
+intptr_t scheme_asin(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return allocate_flonum(asin(val));
+        }
+    }
+    fprintf(stderr, "Error: asin expects flonum\n");
+    exit(1);
+}
+
+intptr_t scheme_acos(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return allocate_flonum(acos(val));
+        }
+    }
+    fprintf(stderr, "Error: acos expects flonum\n");
+    exit(1);
+}
+
+intptr_t scheme_atan(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return allocate_flonum(atan(val));
+        }
+    }
+    fprintf(stderr, "Error: atan expects flonum\n");
+    exit(1);
+}
+
+intptr_t scheme_atan2(intptr_t y, intptr_t x) {
+    double dy = 0.0;
+    double dx = 0.0;
+    if ((y & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(y - 1) - 8);
+        if ((header & 15) == 6) dy = *(double*)(y - 1);
+    } else if ((y & 7) == 0) {
+        dy = (double)(y >> 3);
+    }
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) dx = *(double*)(x - 1);
+    } else if ((x & 7) == 0) {
+        dx = (double)(x >> 3);
+    }
+    return allocate_flonum(atan2(dy, dx));
+}
+
+intptr_t scheme_log(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return allocate_flonum(log(val));
+        }
+    }
+    fprintf(stderr, "Error: log expects flonum\n");
+    exit(1);
+}
+
+intptr_t scheme_exp(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return allocate_flonum(exp(val));
+        }
+    }
+    fprintf(stderr, "Error: exp expects flonum\n");
+    exit(1);
+}
+
+intptr_t scheme_sqrt(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return allocate_flonum(sqrt(val));
+        }
+    }
+    fprintf(stderr, "Error: sqrt expects flonum\n");
+    exit(1);
+}
+
+intptr_t scheme_nan_p(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return isnan(val) ? 0x6F : 0x2F;
+        }
+    }
+    return 0x2F;
+}
+
+intptr_t scheme_infinite_p(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return isinf(val) ? 0x6F : 0x2F;
+        }
+    }
+    return 0x2F;
+}
+
+intptr_t scheme_finite_p(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return isfinite(val) ? 0x6F : 0x2F;
+        }
+    }
+    return 0x6F; // Exact integers are finite
 }
 
 intptr_t scheme_flonum_p(intptr_t x) {
@@ -716,6 +894,16 @@ intptr_t parse_datum(FILE* stream) {
     }
     buf[len] = '\0';
     
+    if (strcmp(buf, "+nan.0") == 0 || strcmp(buf, "-nan.0") == 0 || strcmp(buf, "nan.0") == 0) {
+        return allocate_flonum(NAN);
+    }
+    if (strcmp(buf, "+inf.0") == 0 || strcmp(buf, "inf.0") == 0) {
+        return allocate_flonum(INFINITY);
+    }
+    if (strcmp(buf, "-inf.0") == 0) {
+        return allocate_flonum(-INFINITY);
+    }
+
     char* endptr_long;
     long val = strtol(buf, &endptr_long, 10);
     if (*endptr_long == '\0') {

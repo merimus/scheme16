@@ -63,6 +63,8 @@
           ((eq? (car expr) 'Gensym) '())
           ((eq? (car expr) 'Void) '())
           ((eq? (car expr) 'ReadDatum) '())
+          ((eq? (car expr) 'CurrentSecond) '())
+          ((eq? (car expr) 'CurrentJiffy) '())
           ((eq? (car expr) 'ReadFile) (fv (cadr expr)))
           ((eq? (car expr) 'StringAppend) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'CodeToString) (fv (cadr expr)))
@@ -74,7 +76,8 @@
           ((eq? (car expr) 'IntegerToFlonum) (fv (cadr expr)))
           ((eq? (car expr) 'MakeRational) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'MakeRectangular) (append (fv (cadr expr)) (fv (caddr expr))))
-          ((memq (car expr) '(RationalP RealP ComplexP Numerator Denominator RealPart ImagPart FlonumToInteger)) (fv (cadr expr)))
+          ((memq (car expr) '(RationalP RealP ComplexP Numerator Denominator RealPart ImagPart FlonumToInteger Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP)) (fv (cadr expr)))
+          ((eq? (car expr) 'Atan2) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'FlPlus) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'FlMinus) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'FlTimes) (append (fv (cadr expr)) (fv (caddr expr))))
@@ -153,13 +156,15 @@
              (eq? (car expr) 'CurrentInputPort)
              (eq? (car expr) 'Gensym)
              (eq? (car expr) 'CommandLine)
-             (eq? (car expr) 'ReadDatum))
+             (eq? (car expr) 'ReadDatum)
+             (eq? (car expr) 'CurrentSecond)
+             (eq? (car expr) 'CurrentJiffy))
          si)
         
-        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart))
+        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP))
          (max-stack-depth (cadr expr) si))
         
-        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr MakeRational MakeRectangular))
+        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr MakeRational MakeRectangular Atan2))
          (let ((depth1 (max-stack-depth (cadr expr) si))
                (depth2 (max-stack-depth (caddr expr) (- si 8))))
            (if (< depth1 depth2) depth1 depth2)))
@@ -227,15 +232,15 @@
          (let ((tag (car ast)))
            (cond
              ;; Leaves
-             ((memq tag '(Int Flonum Bool LitStr Var Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump CollectGarbage ReadDatum))
+             ((memq tag '(Int Flonum Bool LitStr Var Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump CollectGarbage ReadDatum CurrentSecond CurrentJiffy))
               ast)
 
              ;; Unary
-             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart))
+             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP))
               (list tag (analyze-rec (cadr ast) bound)))
 
              ;; Binary
-             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef MakeVector MakeBytevector WithExceptionHandler MakeRational MakeRectangular))
+             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef MakeVector MakeBytevector WithExceptionHandler MakeRational MakeRectangular Atan2))
               (list tag (analyze-rec (cadr ast) bound) (analyze-rec (caddr ast) bound)))
 
              ;; Ternary

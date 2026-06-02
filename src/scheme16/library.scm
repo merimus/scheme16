@@ -404,7 +404,7 @@
                 (cons expr (extract-program-body (cdr exprs)))))))
 
     (define (library-primitive? sym)
-      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file open-input-file open-output-file close-port close-input-port close-output-port read-char port? eof-object? current-input-port current-output-port fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum make-rational make-rectangular real-part imag-part numerator denominator rational? complex? real? flonum->integer cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else =>)))
+      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file open-input-file open-output-file close-port close-input-port close-output-port read-char port? eof-object? current-input-port current-output-port fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum make-rational make-rectangular real-part imag-part numerator denominator rational? complex? real? flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else =>)))
 
     ;; Check if library is a standard system library
     (define (system-library? name)
@@ -421,7 +421,11 @@
                               (equal? name '(scheme lazy))
                               (equal? name '(scheme process-context))
                               (equal? name '(scheme read))
-                              (equal? name '(scheme write)))
+                              (equal? name '(scheme write))
+                              (equal? name '(scheme case-lambda))
+                              (equal? name '(scheme inexact))
+                              (equal? name '(scheme complex))
+                              (equal? name '(scheme time)))
                           #f
                           #t)
                     #f)))))

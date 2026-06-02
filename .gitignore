@@ -13,3 +13,13 @@ stage3
 .DS_Store
 *~
 *.swp
+
+# Profiling data
+perf.data
+perf.data.old
+
+# Reference documents
+r7rs.pdf
+
+# Scratch and debugging scripts
+scratch/

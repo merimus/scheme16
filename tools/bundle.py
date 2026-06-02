@@ -158,7 +158,9 @@ def main():
         "(<= (lambda (a b) (%bin<= a b)))",
         "(>= (lambda (a b) (%bin>= a b)))",
         "(vector->list (lambda (vec) (let ((len (vector-length vec))) (letrec ((loop (lambda (i acc vec) (if (< i 0) acc (loop (- i 1) (cons (vector-ref vec i) acc) vec))))) (loop (- len 1) '() vec)))))",
-        "(list->vector (lambda (lst) (let ((len (length lst))) (let ((vec (make-vector len #f))) (letrec ((loop (lambda (i curr vec) (if (null? curr) vec (begin (vector-set! vec i (car curr)) (loop (+ i 1) (cdr curr) vec)))))) (loop 0 lst vec))))))"
+        "(list->vector (lambda (lst) (let ((len (length lst))) (let ((vec (make-vector len #f))) (letrec ((loop (lambda (i curr vec) (if (null? curr) vec (begin (vector-set! vec i (car curr)) (loop (+ i 1) (cdr curr) vec)))))) (loop 0 lst vec))))))",
+        "(nan? (lambda (x) (%nan? x)))",
+        "(infinite? (lambda (x) (%infinite? x)))"
     ]
     body_exprs = []
     
