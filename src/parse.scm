@@ -3,7 +3,7 @@
   (import (scheme base) (scheme cxr))
   (begin
     (define (parse-primitive? sym)
-      (memq sym '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char read-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum open-input-file open-output-file close-port close-input-port close-output-port port? eof-object? current-input-port %primitive-call/cc set! allocate-rational allocate-complex real-part imag-part numerator denominator rational? complex? real? flonum->integer)))
+      (memq sym '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char read-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum open-input-file open-output-file close-port close-input-port close-output-port port? eof-object? current-input-port %primitive-call/cc set! allocate-rational allocate-complex real-part imag-part numerator denominator rational? complex? real? flonum->integer quasiquote unquote unquote-splicing)))
 
     
     (define (all-symbols? lst)
@@ -41,6 +41,28 @@
          (list 'Cons (parse-quote (car datum)) (parse-quote (cdr datum))))
         (else (parse datum))))
 
+    (define (parse-quasiquote datum depth)
+      (cond
+        ((null? datum) (list 'Null))
+        ((pair? datum)
+         (cond
+           ((eq? (car datum) 'quasiquote)
+            (list 'Cons (list 'LitSym 'quasiquote) (parse-quasiquote (cdr datum) (+ depth 1))))
+           ((eq? (car datum) 'unquote)
+            (if (= depth 0)
+                (parse (cadr datum))
+                (list 'Cons (list 'LitSym 'unquote) (parse-quasiquote (cdr datum) (- depth 1)))))
+           ((and (pair? (car datum)) (eq? (caar datum) 'unquote-splicing))
+            (if (= depth 0)
+                (list 'App (list 'Var 'append) (list (parse (cadar datum)) (parse-quasiquote (cdr datum) depth)))
+                (list 'Cons (parse-quasiquote (car datum) depth) (parse-quasiquote (cdr datum) depth))))
+           (else
+            (list 'Cons (parse-quasiquote (car datum) depth) (parse-quasiquote (cdr datum) depth)))))
+        ((vector? datum)
+         (list 'App (list 'Var 'list->vector) (list (parse-quasiquote (vector->list datum) depth))))
+        ((symbol? datum) (list 'LitSym datum))
+        (else (parse datum))))
+
     (define (make-cons-list lst)
       (if (null? lst)
           ''()
@@ -56,6 +78,8 @@
 
     (define (parse datum)
       (cond
+        ((vector? datum)
+         (list 'App (list 'Var 'list->vector) (list (parse-quote (vector->list datum)))))
         ((and (integer? datum) (exact? datum)) (list 'Int datum))
         ((real? datum) (list 'Flonum datum))
         ((boolean? datum) (list 'Bool datum))
@@ -482,6 +506,14 @@
             (if (= (length datum) 2)
                 (parse-quote (cadr datum))
                 (error 'parse_quote_expects_1_arg datum)))
+           ((eq? (car datum) 'quasiquote)
+            (if (= (length datum) 2)
+                (parse-quasiquote (cadr datum) 0)
+                (error 'parse_quasiquote_expects_1_arg datum)))
+           ((eq? (car datum) 'unquote)
+            (error 'parse_unquote_outside_quasiquote datum))
+           ((eq? (car datum) 'unquote-splicing)
+            (error 'parse_unquote-splicing_outside_quasiquote datum))
            (else
             ;; Procedure application
             (list 'App (parse (car datum)) (map parse (cdr datum))))))

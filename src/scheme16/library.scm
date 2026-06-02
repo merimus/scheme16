@@ -225,6 +225,31 @@
               (list params)
               (cons (car params) (extract-params (cdr params))))))
 
+    ;; Rename a quasiquoted expression recursively based on renaming-map and environment.
+    ;; Only expressions inside unquote or unquote-splicing at depth 0 are renamed.
+    (define (rename-quasiquote datum renaming-map env depth)
+      (cond
+        ((pair? datum)
+         (cond
+           ((eq? (car datum) 'quasiquote)
+            (cons 'quasiquote (rename-quasiquote (cdr datum) renaming-map env (+ depth 1))))
+           ((eq? (car datum) 'unquote)
+            (if (= depth 0)
+                (cons 'unquote (rename-expr-list (cdr datum) renaming-map env))
+                (cons 'unquote (rename-quasiquote (cdr datum) renaming-map env (- depth 1)))))
+           ((and (pair? (car datum)) (eq? (caar datum) 'unquote-splicing))
+            (if (= depth 0)
+                (cons (cons 'unquote-splicing (rename-expr-list (cdar datum) renaming-map env))
+                      (rename-quasiquote (cdr datum) renaming-map env depth))
+                (cons (rename-quasiquote (car datum) renaming-map env depth)
+                      (rename-quasiquote (cdr datum) renaming-map env depth))))
+           (else
+            (cons (rename-quasiquote (car datum) renaming-map env depth)
+                  (rename-quasiquote (cdr datum) renaming-map env depth)))))
+        ((vector? datum)
+         (list->vector (rename-quasiquote (vector->list datum) renaming-map env depth)))
+        (else datum)))
+
     ;; Rename an expression recursively based on renaming-map and local environment
     (define (rename-expr expr renaming-map env)
       (if (symbol? expr)
@@ -238,7 +263,9 @@
               (let ((head (car expr)))
                 (if (eq? head 'quote)
                     expr
-                    (if (eq? head 'define)
+                    (if (eq? head 'quasiquote)
+                        (cons 'quasiquote (rename-quasiquote (cdr expr) renaming-map env 0))
+                        (if (eq? head 'define)
                         (let ((target (cadr expr)))
                           (if (pair? target)
                               (let ((f (car target))
@@ -294,8 +321,10 @@
                                           (let ((new-bindings (rename-rec-bindings bindings)))
                                             (cons 'letrec (cons new-bindings (rename-expr-list body renaming-map new-env)))))))
                                     (cons (rename-expr (car expr) renaming-map env)
-                                          (rename-expr-list (cdr expr) renaming-map env))))))))
-              expr)))
+                                          (rename-expr-list (cdr expr) renaming-map env)))))))))
+              (if (vector? expr)
+                  (list->vector (rename-expr-list (vector->list expr) renaming-map env))
+                  expr))))
 
     ;; Rename a list of expressions
     (define (rename-expr-list lst renaming-map env)
@@ -329,7 +358,7 @@
                 (cons expr (extract-program-body (cdr exprs)))))))
 
     (define (library-primitive? sym)
-      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file open-input-file open-output-file close-port close-input-port close-output-port read-char port? eof-object? current-input-port current-output-port fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum make-rational make-rectangular real-part imag-part numerator denominator rational? complex? real? flonum->integer cond and or let* guard define-record-type let-values let*-values parameterize case when unless)))
+      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file open-input-file open-output-file close-port close-input-port close-output-port read-char port? eof-object? current-input-port current-output-port fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum make-rational make-rectangular real-part imag-part numerator denominator rational? complex? real? flonum->integer cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector)))
 
     ;; Check if library is a standard system library
     (define (system-library? name)

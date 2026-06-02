@@ -317,7 +317,21 @@
           (if (string? y)
               (string=? x y)
               #f)
-          (eqv? x y))))
+          (if (vector? x)
+              (if (vector? y)
+                  (let ((len1 (vector-length x))
+                        (len2 (vector-length y)))
+                    (if (= len1 len2)
+                        (letrec ((loop (lambda (i)
+                                         (if (= i len1)
+                                             #t
+                                             (if (equal? (vector-ref x i) (vector-ref y i))
+                                                 (loop (+ i 1))
+                                                 #f)))))
+                          (loop 0))
+                        #f))
+                  #f)
+              (eqv? x y)))))
 
 ;; List Utilities
 (define (map proc lst)

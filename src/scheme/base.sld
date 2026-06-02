@@ -23,7 +23,7 @@
     dynamic-wind make-parameter
 
     ;; Derived Macros (standard syntax-rules templates)
-    cond case when unless and or define-record-type let-values let*-values parameterize)
+    cond case when unless and or define-record-type let-values let*-values parameterize quasiquote unquote unquote-splicing)
   (import)
   (begin
     (define-syntax delay

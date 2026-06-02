@@ -134,6 +134,9 @@
                      (cons 'let-syntax 'core-keyword)
                      (cons 'letrec-syntax 'core-keyword)
                      (cons 'quote 'core-keyword)
+                     (cons 'quasiquote 'core-keyword)
+                     (cons 'unquote 'core-keyword)
+                     (cons 'unquote-splicing 'core-keyword)
                      (cons 'begin 'core-keyword))))
         (let ((cond-macro (compile-syntax-rules '(else)
                              '(((cond (else result1 result2 ...))
@@ -233,6 +236,30 @@
               (cdr cell)
               (let ((cell2 (assoc (un-rename sym) env)))
                 (if cell2 (cdr cell2) #f)))))
+    (define (expand-quasiquote expr env depth)
+      (cond
+        ((null? expr) '())
+        ((pair? expr)
+         (cond
+           ((eq? (car expr) 'quasiquote)
+            (cons 'quasiquote (expand-quasiquote (cdr expr) env (+ depth 1))))
+           ((eq? (car expr) 'unquote)
+            (if (= depth 0)
+                (cons 'unquote (map (lambda (e) (expand e env)) (cdr expr)))
+                (cons 'unquote (expand-quasiquote (cdr expr) env (- depth 1)))))
+           ((and (pair? (car expr)) (eq? (caar expr) 'unquote-splicing))
+            (if (= depth 0)
+                (cons (cons 'unquote-splicing (map (lambda (e) (expand e env)) (cdar expr)))
+                      (expand-quasiquote (cdr expr) env depth))
+                (cons (expand-quasiquote (car expr) env depth)
+                      (expand-quasiquote (cdr expr) env depth))))
+           (else
+            (cons (expand-quasiquote (car expr) env depth)
+                  (expand-quasiquote (cdr expr) env depth)))))
+        ((vector? expr)
+         (list->vector (expand-quasiquote (vector->list expr) env depth)))
+        (else expr)))
+
     (define (expand expr env) (cond
           ((symbol? expr)
            (let ((val (lookup-env env expr)))
@@ -360,7 +387,16 @@
                           ((eq? un-head 'quote)
                            (cons 'quote (cdr expr)))
 
-                         (else (error 'macro-expand_unknown_keyword head)))))
+                          ((eq? un-head 'quasiquote)
+                           (cons 'quasiquote (expand-quasiquote (cdr expr) env 0)))
+
+                          ((eq? un-head 'unquote)
+                           (cons 'unquote (map (lambda (e) (expand e env)) (cdr expr))))
+
+                          ((eq? un-head 'unquote-splicing)
+                           (cons 'unquote-splicing (map (lambda (e) (expand e env)) (cdr expr))))
+
+                          (else (error 'macro-expand_unknown_keyword head)))))
 
                     ((procedure? resolved)
                      (let* ((rename-table-box (cons '() '()))

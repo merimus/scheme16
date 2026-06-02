@@ -61,4 +61,23 @@
                     (even? (- n 1))))))
       (even? 88)))
 
+(test-equal "quasiquote list simple" '(list 3 4) `(list ,(+ 1 2) 4))
+(let ((name 'a))
+  (test-equal "quasiquote unquote symbol" '(list a (quote a)) `(list ,name ',name)))
+(test-equal "quasiquote unquote-splicing" '(a 3 4 5 6 b) `(a ,(+ 1 2) ,@(map abs '(4 -5 6)) b))
+
+(let ((square (lambda (x) (* x x))))
+  (test-equal "quasiquote vector" #(10 5 4 16 9 8) `#(10 5 ,(square 2) ,@(map square '(4 3)) 8)))
+
+(let ((foo (lambda (x y) (list 'foo x y))))
+  (test-equal "quasiquote nested 1" '(a `(b ,(+ 1 2) ,(foo 4 d) e) f)
+      `(a `(b ,(+ 1 2) ,(foo ,(+ 1 3) d) e) f)))
+
+(let ((name1 'x)
+      (name2 'y))
+   (test-equal "quasiquote nested 2" '(a `(b ,x ,'y d) e) `(a `(b ,,name1 ,',name2 d) e)))
+
+(test-equal "quasiquote explicit 1" '(list 3 4) (quasiquote (list (unquote (+ 1 2)) 4)))
+(test-equal "quasiquote explicit 2" `(list ,(+ 1 2) 4) (quasiquote (list (unquote (+ 1 2)) 4)))
+
 (test-end "4.2 Derived expression types")

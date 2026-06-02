@@ -678,6 +678,26 @@ intptr_t parse_datum(FILE* stream) {
         return allocate_pair(quote_sym, allocate_pair(quoted, 19));
     }
     
+    if (c == '`') {
+        intptr_t quasiquoted = parse_datum(stream);
+        intptr_t quasiquote_sym = get_symbol("quasiquote");
+        return allocate_pair(quasiquote_sym, allocate_pair(quasiquoted, 19));
+    }
+    
+    if (c == ',') {
+        int next_c = getc(stream);
+        if (next_c == '@') {
+            intptr_t unquoted = parse_datum(stream);
+            intptr_t unquote_splicing_sym = get_symbol("unquote-splicing");
+            return allocate_pair(unquote_splicing_sym, allocate_pair(unquoted, 19));
+        } else {
+            ungetc(next_c, stream);
+            intptr_t unquoted = parse_datum(stream);
+            intptr_t unquote_sym = get_symbol("unquote");
+            return allocate_pair(unquote_sym, allocate_pair(unquoted, 19));
+        }
+    }
+    
     char buf[256];
     int len = 0;
     buf[len++] = c;
@@ -685,7 +705,8 @@ intptr_t parse_datum(FILE* stream) {
         int next_c = getc(stream);
         if (next_c == EOF) break;
         if (next_c == ' ' || next_c == '\t' || next_c == '\n' || next_c == '\r' ||
-            next_c == '(' || next_c == ')' || next_c == ';' || next_c == '\'') {
+            next_c == '(' || next_c == ')' || next_c == ';' || next_c == '\'' ||
+            next_c == '`' || next_c == ',') {
             ungetc(next_c, stream);
             break;
         }
