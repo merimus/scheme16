@@ -4,6 +4,8 @@
           with-input-from-file
           with-output-to-file
           file-exists?
-          delete-file)
-  (import (scheme base))
+          delete-file
+          read-file)
+  (import (scheme base)
+          (scheme read))
   (include "file.scm"))

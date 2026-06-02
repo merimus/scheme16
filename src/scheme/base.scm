@@ -614,6 +614,15 @@
 (define (string-copy str)
   (string-append str ""))
 
+(define (substring str start end)
+  (letrec ((loop (lambda (i)
+                   (if (>= i end)
+                       ""
+                       (string-append (code->string (string-ref-int str i))
+                                      (loop (+ i 1)))))))
+    (loop start)))
+
+
 ;; ASCII Character operations
 (define (char? x) (and (integer? x) (>= x 0) (<= x 127)))
 

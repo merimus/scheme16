@@ -1,0 +1,7 @@
+; this is a comment
+42
+#true
+#f
+-12345
++inf.0
+hello-symbol

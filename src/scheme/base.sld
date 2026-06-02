@@ -4,7 +4,7 @@
     + - * = < > <= >= eq? integer? boolean? symbol? pair? null? string? procedure?
     error call/cc raise collect-garbage vector? vector-length vector-ref
     vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref
-    bytevector-u8-set! make-bytevector read-file string-append code->string
+    bytevector-u8-set! make-bytevector string-append code->string
     cons car cdr set-car! set-cdr! display
 
     ;; Derived Procedures
@@ -13,7 +13,7 @@
     cadr cddr caddr cdddr cadddr
     open-input-file open-output-file close-port close-input-port close-output-port
     read-char write-char port? eof-object? current-input-port current-output-port
-    vector->list list->vector vector-copy vector-fill! string->list list->string string-copy
+    vector->list list->vector vector-copy vector-fill! string->list list->string string-copy string=? substring
     char? char=? char<? char>? char<=? char>=? char-alphabetic? char-numeric? char-whitespace?
     char-upper-case? char-lower-case? char-upcase char-downcase char-ci=? char-ci<? char-ci>? char-ci<=? char-ci>=?
     promise? make-promise force delay delay-force
