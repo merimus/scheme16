@@ -2,7 +2,7 @@
 # Gabriel Benchmarks Runner with Runtime & Memory limits
 set -e
 
-BENCHMARKS=("tak" "takl" "div" "destruct" "deriv" "nqueens")
+BENCHMARKS=("tak" "takl" "div" "destruct" "deriv" "nqueens" "ctak_gc")
 NURSERY_LIMIT=${NURSERY_LIMIT:-16777216} # Default 16MB nursery size
 TIMEOUT_LIMIT="20s"   # 20 seconds timeout
 
