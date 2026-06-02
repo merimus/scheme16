@@ -81,4 +81,23 @@
 (test-equal "quasiquote explicit 1" '(list 3 4) (quasiquote (list (unquote (+ 1 2)) 4)))
 (test-equal "quasiquote explicit 2" `(list ,(+ 1 2) 4) (quasiquote (list (unquote (+ 1 2)) 4)))
 
+(test-equal "letrec* arithmetic sequential check" 6
+    (letrec* ((a 1)
+              (b (+ a 2))
+              (c (+ b 3)))
+      c))
+
+(test-equal "letrec* mutual recursion and sequential evaluation" 5
+    (letrec* ((p
+               (lambda (x)
+                 (+ 1 (q (- x 1)))))
+              (q
+               (lambda (y)
+                 (if (zero? y)
+                     0
+                     (+ 1 (p (- y 1))))))
+              (x (p 5))
+              (y x))
+             y))
+
 (test-end "4.2 Derived expression types")

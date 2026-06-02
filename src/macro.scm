@@ -170,6 +170,11 @@
                                ((let* ((var1 val1) (var2 val2) ...) body1 body2 ...)
                                 (let ((var1 val1))
                                   (let* ((var2 val2) ...) body1 body2 ...))))))
+              (letrec*-macro (compile-syntax-rules '()
+                                '(((letrec* ((var init) ...) body1 body2 ...)
+                                   (let ((var #f) ...)
+                                     (set! var init) ...
+                                     (begin body1 body2 ...))))))
               (guard-macro (compile-syntax-rules '(else)
                              '(((guard (var (else result1 result2 ...)) body1 body2 ...)
                                 (call/cc
@@ -234,6 +239,7 @@
                     (cons 'and and-macro)
                     (cons 'or or-macro)
                     (cons 'let* let*-macro)
+                    (cons 'letrec* letrec*-macro)
                     (cons 'guard guard-macro)
                     (cons 'do do-macro)
                     (cons '%do-helper do-helper-macro))

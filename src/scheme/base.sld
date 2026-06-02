@@ -23,7 +23,7 @@
     dynamic-wind make-parameter
 
     ;; Derived Macros (standard syntax-rules templates)
-    cond case when unless and or define-record-type let-values let*-values parameterize quasiquote unquote unquote-splicing else =>)
+    cond case when unless and or define-record-type let-values let*-values letrec* parameterize quasiquote unquote unquote-splicing else =>)
   (import)
   (begin
     (define-syntax delay
@@ -109,6 +109,13 @@
         ((let*-values (?binding0 ?binding1 ...) ?body0 ?body1 ...)
          (let-values (?binding0)
            (let*-values (?binding1 ...) ?body0 ?body1 ...)))))
+
+    (define-syntax letrec*
+      (syntax-rules ()
+        ((letrec* ((var init) ...) body1 body2 ...)
+         (let ((var #f) ...)
+           (set! var init) ...
+           (begin body1 body2 ...)))))
 
     (define-syntax values
       (syntax-rules ()
