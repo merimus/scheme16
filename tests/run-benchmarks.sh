@@ -3,7 +3,7 @@
 set -e
 
 BENCHMARKS=("tak" "takl" "div" "destruct" "deriv")
-NURSERY_LIMIT=16777216 # 16MB nursery size
+NURSERY_LIMIT=${NURSERY_LIMIT:-16777216} # Default 16MB nursery size
 TIMEOUT_LIMIT="20s"   # 20 seconds timeout
 
 echo "============================================="
