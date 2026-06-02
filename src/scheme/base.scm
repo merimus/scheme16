@@ -482,9 +482,17 @@
      (if test (void) (begin body ...)))))
 
 (define-syntax cond
-  (syntax-rules (else)
+  (syntax-rules (else =>)
     ((cond (else result1 result2 ...))
      (begin result1 result2 ...))
+    ((cond (test => recipient))
+     (let ((temp test))
+       (if temp (recipient temp) (void))))
+    ((cond (test => recipient) clause1 clause2 ...)
+     (let ((temp test))
+       (if temp
+           (recipient temp)
+           (cond clause1 clause2 ...))))
     ((cond (test result1 result2 ...))
      (if test (begin result1 result2 ...) (void)))
     ((cond (test result1 result2 ...) clause1 clause2 ...)

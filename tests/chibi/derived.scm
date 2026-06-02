@@ -10,8 +10,9 @@
           ((< 3 3) 'less)
           (else 'equal)))
 
-(let ((entry (assv 'b '((a 1) (b 2)))))
-  (test-equal "cond equivalent test" 2 (if entry (cadr entry) #f)))
+(test-equal "cond => recipient" 2
+    (cond ((assv 'b '((a 1) (b 2))) => cadr)
+          (else #f)))
 
 (test-equal "case simple test" 'composite
     (case (* 2 3)
