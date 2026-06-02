@@ -31,15 +31,16 @@ for b in "${BENCHMARKS[@]}"; do
     set -e
     END_TIME=$(date +%s.%N)
     
+    CLEAN_RESULT=$(echo "$RESULT" | grep -v "^\[GC\]" || true)
     if [ $EXIT_CODE -eq 0 ]; then
         DURATION=$(echo "$END_TIME - $START_TIME" | bc)
         echo -e "\e[32mPASS\e[0m (${DURATION:0:5}s)"
-        echo "  Output: $RESULT"
+        echo "  Output: $CLEAN_RESULT"
     elif [ $EXIT_CODE -eq 124 ]; then
         echo -e "\e[31mTIMEOUT\e[0m ($TIMEOUT_LIMIT expired)"
     else
         echo -e "\e[31mFAIL\e[0m (Exit code: $EXIT_CODE)"
-        echo "  Error: $RESULT"
+        echo "  Error: $CLEAN_RESULT"
     fi
 done
 echo "============================================="

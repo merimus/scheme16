@@ -28,7 +28,7 @@
  
 (define (test-1 l)
   (do ((i 3000 (- i 1)))
-      ((= i 0))
+      ((= i 0) #t)
     (iterative-div2 l)
     (iterative-div2 l)
     (iterative-div2 l)
@@ -36,7 +36,7 @@
  
 (define (test-2 l)
   (do ((i 3000 (- i 1)))
-      ((= i 0))
+      ((= i 0) #t)
     (recursive-div2 l)
     (recursive-div2 l)
     (recursive-div2 l)

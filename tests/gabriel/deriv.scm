@@ -39,7 +39,7 @@
  
 (define (run)
   (do ((i 0 (+ i 1)))
-      ((= i 50000))
+      ((= i 50000) #t)
     (deriv '(+ (* 3 x x) (* a x x) (* b x) 5))
     (deriv '(+ (* 3 x x) (* a x x) (* b x) 5))
     (deriv '(+ (* 3 x x) (* a x x) (* b x) 5))
