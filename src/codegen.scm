@@ -67,7 +67,7 @@
                                  '(cmpq (imm 1) %rbx)
                                  (list 'jne label-not-ptr)
                                  '(movq (offset -9 %rax) %rax)
-                                 '(andq (imm 7) %rax)
+                                 '(andq (imm 15) %rax)
                                  (list 'cmpq (list 'imm tag) '%rax)
                                  '(sete %al)
                                  '(movzbq %al %rax)

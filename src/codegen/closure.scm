@@ -489,7 +489,7 @@
                                    '(cmpq (imm 1) %rax)
                                    (list 'jne label-err)
                                    '(movq (offset -9 %r10) %rax)
-                                   '(andq (imm 7) %rax)
+                                   '(andq (imm 15) %rax)
                                    '(cmpq (imm 3) %rax)
                                    (list 'je label-continuation))
                              port)
