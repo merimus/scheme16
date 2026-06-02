@@ -50,6 +50,7 @@ Steps 1 through 11 have been fully implemented and verified using a strict TDD l
 - [x] **Step 10: Two-Space Generational GC & Major GC**: Designed and implemented copying Cheney Old Gen spaces, Nursery promotion (minor collection), space-swapping Major GC collections (programmatic and promotion-triggered), precise dynamic symbol table scaling, and complete stackmap root validation.
 - [x] **Step 11: AMD64 System V Register-Passing ABI**: Replaced the legacy stack-based calling convention with the high-performance System V ABI register-passing convention (%rdi–%r9). Corrected recursive argument clobbering in entry prologues and continuation/exception parameter routing, achieving outstanding native execution speeds and deterministic stage equivalence.
 - [x] **Step 12: 4-Bit Heap Tag Migration**: Successfully migrated all heap objects in the C runtime and compiler emitters from 3-bit to 4-bit tag sizes (`payload_size << 4 | type`). Expanded distinct heap types support from 8 to 16 without increasing 64-bit overhead, paving the way for the R7RS-small numeric tower (Rationals and Complex numbers). Verified deterministic Stage 2/3 bootstrapped compilation.
+- [x] **Step 13: Parallel Multiple-Values Bindings (`let-values` & `let*-values`)**: Upgraded derived binding macros to standard SRFI-11 implementations, supporting parallel evaluation, dotted list templates, and rest formals. Hardened bundler's `rename-expr` with syntax-safety guards on non-standard bindings, and resolved macro expander hygiene leaks on dotted and symbol parameter lists.
 
 ---
 
