@@ -284,17 +284,17 @@
                     ((eq? resolved 'core-keyword)
                      (let ((un-head (un-rename head)))
                        (cond
-                         ((eq? un-head 'lambda)
-                          (let ((args (cadr expr))
-                                (body (cddr expr)))
-                            (let ((new-env (if (list? args)
-                                               (let ((ext (lambda (ext env as)
-                                                            (if (null? as)
-                                                                env
-                                                                (ext ext (extend-env env (car as) 'local) (cdr as))))))
-                                                 (ext ext env args))
-                                               env)))
-                              (cons 'lambda (cons args (map (lambda (b) (expand b new-env)) body))))))
+                          ((eq? un-head 'lambda)
+                           (let ((args (cadr expr))
+                                 (body (cddr expr)))
+                             (let ((new-env (letrec ((ext (lambda (env as)
+                                                            (cond
+                                                              ((null? as) env)
+                                                              ((symbol? as) (extend-env env as 'local))
+                                                              ((pair? as) (ext (extend-env env (car as) 'local) (cdr as)))
+                                                              (else env)))))
+                                              (ext env args))))
+                               (cons 'lambda (cons args (map (lambda (b) (expand b new-env)) body))))))
 
                          ((eq? un-head 'if)
                           (cons 'if (map (lambda (e) (expand e env)) (cdr expr))))

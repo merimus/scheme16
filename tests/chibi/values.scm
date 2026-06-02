@@ -26,10 +26,35 @@
     (let-values (((x y) (values 5 7)))
       (+ x y)))
 
+(test-equal "let-values parallel binding check" '(2 1)
+    (let ((x 1) (y 2))
+      (let-values (((x y) (values y x)))
+        (list x y))))
+
+(test-equal "let-values dotted list formals" '(1 2 (3 4))
+    (let-values (((a b . c) (values 1 2 3 4)))
+      (list a b c)))
+
+(test-equal "let-values single-symbol formal" '(1 2 3)
+    (let-values ((a (values 1 2 3)))
+      a))
+
+(test-equal "let-values parallel multiple clauses" '(x y a b)
+    (let ((a 'a) (b 'b) (x 'x) (y 'y))
+      (let-values (((a b) (values x y))
+                   ((x y) (values a b)))
+        (list a b x y))))
+
 ;; 3. let*-values bindings
 (test-equal "let*-values sequential binding" 20
     (let*-values (((x y) (values 2 3))
                   ((z) (values (* x (+ y 2)))))
       (* z x)))
+
+(test-equal "let*-values sequential dotted list" '(x y x y)
+    (let ((a 'a) (b 'b) (x 'x) (y 'y))
+      (let*-values (((a b) (values x y))
+                    ((x y) (values a b)))
+        (list a b x y))))
 
 (test-end "multiple-values")
