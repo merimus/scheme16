@@ -148,7 +148,15 @@ def main():
         "(cddddr (lambda (x) (cdr (cdr (cdr (cdr x))))))",
         "(exact? (lambda (x) (integer? x)))",
         "(real? (lambda (x) (or (integer? x) (flonum? x))))",
-        "(flonum->string (lambda (x) \"3.14\"))"
+        "(flonum->string (lambda (x) \"3.14\"))",
+        "(+ (lambda (a b) (%bin+ a b)))",
+        "(- (lambda (a b) (%bin- a b)))",
+        "(* (lambda (a b) (%bin* a b)))",
+        "(= (lambda (a b) (%bin= a b)))",
+        "(< (lambda (a b) (%bin< a b)))",
+        "(> (lambda (a b) (%bin> a b)))",
+        "(<= (lambda (a b) (%bin<= a b)))",
+        "(>= (lambda (a b) (%bin>= a b)))"
     ]
     body_exprs = []
     

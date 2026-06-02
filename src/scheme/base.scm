@@ -1,3 +1,277 @@
+;; Numeric Tower Implementation
+(define (exact? x)
+  (cond
+    ((flonum? x) #f)
+    ((complex? x) (and (exact? (real-part x)) (exact? (imag-part x))))
+    (else #t)))
+
+(define (inexact? x) (not (exact? x)))
+
+(define (exact x)
+  (cond
+    ((exact? x) x)
+    ((flonum? x)
+     (let* ((scale 1000000)
+            (scaled (fl* x (integer->flonum scale)))
+            (int-val (flonum->integer scaled)))
+       (make-rational int-val scale)))
+    ((complex? x)
+     (make-rectangular (exact (real-part x)) (exact (imag-part x))))
+    (else x)))
+
+(define (inexact x)
+  (cond
+    ((flonum? x) x)
+    ((integer? x) (integer->flonum x))
+    ((rational? x)
+     (fl/ (integer->flonum (numerator x))
+          (integer->flonum (denominator x))))
+    ((complex? x)
+     (make-rectangular (inexact (real-part x)) (inexact (imag-part x))))
+    (else x)))
+
+(define (gcd a b)
+  (if (%bin= b 0)
+      (abs a)
+      (gcd b (remainder a b))))
+
+(define (make-rational num den)
+  (cond
+    ((%bin= den 0) (error "division by zero in make-rational"))
+    (else
+     (let* ((g (gcd num den))
+            (n (quotient num g))
+            (d (quotient den g)))
+       (let* ((n-final (if (%bin< d 0) (%bin- 0 n) n))
+              (d-final (if (%bin< d 0) (%bin- 0 d) d)))
+         (if (%bin= d-final 1)
+             n-final
+             (allocate-rational n-final d-final)))))))
+
+(define (make-rectangular real imag)
+  (if (and (integer? imag) (%bin= imag 0))
+      real
+      (if (and (flonum? imag) (fl= imag 0.0))
+          real
+          (allocate-complex real imag))))
+
+(define (coerce-to-complex x)
+  (if (complex? x)
+      x
+      (make-rectangular x 0)))
+
+(define (coerce-to-flonum x)
+  (inexact x))
+
+(define (coerce-to-rational x)
+  (cond
+    ((rational? x) x)
+    ((integer? x) (make-rational x 1))
+    (else (error "cannot coerce to rational" x))))
+
+(define (binary-= x y)
+  (cond
+    ((and (integer? x) (integer? y)) (%bin= x y))
+    ((or (complex? x) (complex? y))
+     (let ((cx (coerce-to-complex x))
+           (cy (coerce-to-complex y)))
+       (and (binary-= (real-part cx) (real-part cy))
+            (binary-= (imag-part cx) (imag-part cy)))))
+    ((or (flonum? x) (flonum? y))
+     (fl= (coerce-to-flonum x) (coerce-to-flonum y)))
+    ((or (rational? x) (rational? y))
+     (let ((rx (coerce-to-rational x))
+           (ry (coerce-to-rational y)))
+       (and (%bin= (numerator rx) (numerator ry))
+            (%bin= (denominator rx) (denominator ry)))))
+    (else #f)))
+
+(define (binary-< x y)
+  (cond
+    ((or (not (real? x)) (not (real? y))) (error "cannot compare complex numbers with <"))
+    ((and (integer? x) (integer? y)) (%bin< x y))
+    ((or (flonum? x) (flonum? y))
+     (fl< (coerce-to-flonum x) (coerce-to-flonum y)))
+    ((or (rational? x) (rational? y))
+     (let ((rx (coerce-to-rational x))
+           (ry (coerce-to-rational y)))
+       (%bin< (%bin* (numerator rx) (denominator ry))
+              (%bin* (numerator ry) (denominator rx)))))
+    (else (error "invalid comparison types" x y))))
+
+(define (binary-> x y) (binary-< y x))
+
+(define (binary-<= x y) (or (binary-< x y) (binary-= x y)))
+
+(define (binary->= x y) (or (binary-> x y) (binary-= x y)))
+
+(define (binary-+ x y)
+  (cond
+    ((and (integer? x) (integer? y)) (%bin+ x y))
+    ((or (complex? x) (complex? y))
+     (let ((cx (coerce-to-complex x))
+           (cy (coerce-to-complex y)))
+       (make-rectangular (binary-+ (real-part cx) (real-part cy))
+                         (binary-+ (imag-part cx) (imag-part cy)))))
+    ((or (flonum? x) (flonum? y))
+     (fl+ (coerce-to-flonum x) (coerce-to-flonum y)))
+    ((or (rational? x) (rational? y))
+     (let ((rx (coerce-to-rational x))
+           (ry (coerce-to-rational y)))
+       (make-rational (%bin+ (%bin* (numerator rx) (denominator ry))
+                             (%bin* (numerator ry) (denominator rx)))
+                      (%bin* (denominator rx) (denominator ry)))))
+    (else (error "invalid types for +" x y))))
+
+(define (binary-- x y)
+  (cond
+    ((and (integer? x) (integer? y)) (%bin- x y))
+    ((or (complex? x) (complex? y))
+     (let ((cx (coerce-to-complex x))
+           (cy (coerce-to-complex y)))
+       (make-rectangular (binary-- (real-part cx) (real-part cy))
+                         (binary-- (imag-part cx) (imag-part cy)))))
+    ((or (flonum? x) (flonum? y))
+     (fl- (coerce-to-flonum x) (coerce-to-flonum y)))
+    ((or (rational? x) (rational? y))
+     (let ((rx (coerce-to-rational x))
+           (ry (coerce-to-rational y)))
+       (make-rational (%bin- (%bin* (numerator rx) (denominator ry))
+                             (%bin* (numerator ry) (denominator rx)))
+                      (%bin* (denominator rx) (denominator ry)))))
+    (else (error "invalid types for -" x y))))
+
+(define (binary-* x y)
+  (cond
+    ((and (integer? x) (integer? y)) (%bin* x y))
+    ((or (complex? x) (complex? y))
+     (let ((cx (coerce-to-complex x))
+           (cy (coerce-to-complex y)))
+       (let ((rx (real-part cx)) (ix (imag-part cx))
+             (ry (real-part cy)) (iy (imag-part cy)))
+         (make-rectangular (binary-- (binary-* rx ry) (binary-* ix iy))
+                           (binary-+ (binary-* rx iy) (binary-* ix ry))))))
+    ((or (flonum? x) (flonum? y))
+     (fl* (coerce-to-flonum x) (coerce-to-flonum y)))
+    ((or (rational? x) (rational? y))
+     (let ((rx (coerce-to-rational x))
+           (ry (coerce-to-rational y)))
+       (make-rational (%bin* (numerator rx) (numerator ry))
+                      (%bin* (denominator rx) (denominator ry)))))
+    (else (error "invalid types for *" x y))))
+
+(define (binary-/ x y)
+  (cond
+    ((and (integer? x) (integer? y))
+     (make-rational x y))
+    ((or (complex? x) (complex? y))
+     (let ((cx (coerce-to-complex x))
+           (cy (coerce-to-complex y)))
+       (let ((rx (real-part cx)) (ix (imag-part cx))
+             (ry (real-part cy)) (iy (imag-part cy)))
+         (let ((denom (binary-+ (binary-* ry ry) (binary-* iy iy))))
+           (make-rectangular (binary-/ (binary-+ (binary-* rx ry) (binary-* ix iy)) denom)
+                             (binary-/ (binary-- (binary-* ix ry) (binary-* rx iy)) denom))))))
+    ((or (flonum? x) (flonum? y))
+     (fl/ (coerce-to-flonum x) (coerce-to-flonum y)))
+    ((or (rational? x) (rational? y))
+     (let ((rx (coerce-to-rational x))
+           (ry (coerce-to-rational y)))
+       (make-rational (%bin* (numerator rx) (denominator ry))
+                      (%bin* (denominator rx) (numerator ry)))))
+    (else (error "invalid types for /" x y))))
+
+(define (+ . args)
+  (if (null? args)
+      0
+      (letrec ((loop (lambda (acc rest)
+                       (if (null? rest)
+                           acc
+                           (loop (binary-+ acc (car rest)) (cdr rest))))))
+        (loop (car args) (cdr args)))))
+
+(define (* . args)
+  (if (null? args)
+      1
+      (letrec ((loop (lambda (acc rest)
+                       (if (null? rest)
+                           acc
+                           (loop (binary-* acc (car rest)) (cdr rest))))))
+        (loop (car args) (cdr args)))))
+
+(define (- x . args)
+  (if (null? args)
+      (binary-- 0 x)
+      (letrec ((loop (lambda (acc rest)
+                       (if (null? rest)
+                           acc
+                           (loop (binary-- acc (car rest)) (cdr rest))))))
+        (loop x args))))
+
+(define (/ x . args)
+  (if (null? args)
+      (binary-/ 1 x)
+      (letrec ((loop (lambda (acc rest)
+                       (if (null? rest)
+                           acc
+                           (loop (binary-/ acc (car rest)) (cdr rest))))))
+        (loop x args))))
+
+(define (= x . args)
+  (if (null? args)
+      #t
+      (letrec ((loop (lambda (prev rest)
+                       (if (null? rest)
+                           #t
+                           (if (binary-= prev (car rest))
+                               (loop (car rest) (cdr rest))
+                               #f)))))
+        (loop x args))))
+
+(define (< x . args)
+  (if (null? args)
+      #t
+      (letrec ((loop (lambda (prev rest)
+                       (if (null? rest)
+                           #t
+                           (if (binary-< prev (car rest))
+                               (loop (car rest) (cdr rest))
+                               #f)))))
+        (loop x args))))
+
+(define (> x . args)
+  (if (null? args)
+      #t
+      (letrec ((loop (lambda (prev rest)
+                       (if (null? rest)
+                           #t
+                           (if (binary-> prev (car rest))
+                               (loop (car rest) (cdr rest))
+                               #f)))))
+        (loop x args))))
+
+(define (<= x . args)
+  (if (null? args)
+      #t
+      (letrec ((loop (lambda (prev rest)
+                       (if (null? rest)
+                           #t
+                           (if (binary-<= prev (car rest))
+                               (loop (car rest) (cdr rest))
+                               #f)))))
+        (loop x args))))
+
+(define (>= x . args)
+  (if (null? args)
+      #t
+      (letrec ((loop (lambda (prev rest)
+                       (if (null? rest)
+                           #t
+                           (if (binary->= prev (car rest))
+                               (loop (car rest) (cdr rest))
+                               #f)))))
+        (loop x args))))
+
 ;; Standard helper definitions
 (define (not x) (if x #f #t))
 

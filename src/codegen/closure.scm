@@ -194,7 +194,7 @@
           
           (let* ((payload-words (+ (length captured-bindings) 1))
                  (payload-bytes (* payload-words 8))
-                 (header-val (+ (* payload-bytes 8) 1))
+                 (header-val (+ (* payload-bytes 16) 1))
                  (total-bytes (* (+ payload-words 1) 8)))
             (let ((label-ok (gensym))
                   (label-ret (gensym)))
@@ -365,7 +365,7 @@
                                                                  '(subq (imm 32) %rsi)
                                                                  '(movq (offset 0 %rbp %rsi) %r8)
                                                                  (list 'label label-got-arg)
-                                                                 '(movq (imm 128) (offset 0 %r15))
+                                                                 '(movq (imm 256) (offset 0 %r15))
                                                                  '(movq %r8 (offset 8 %r15))
                                                                  '(movq %rcx (offset 16 %r15))
                                                                  '(movq %r15 %rcx)
@@ -396,7 +396,7 @@
           
           (let* ((payload-words (+ (length captured-bindings) 1))
                  (payload-bytes (* payload-words 8))
-                 (header-val (+ (* payload-bytes 8) 1))
+                 (header-val (+ (* payload-bytes 16) 1))
                  (total-bytes (* (+ payload-words 1) 8)))
             (let ((label-ok (gensym))
                   (label-ret (gensym)))

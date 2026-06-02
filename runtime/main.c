@@ -122,7 +122,7 @@ intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
         fprintf(stderr, "Fatal: Nursery overflow in C reader! Run with larger nursery.\n");
         exit(1);
     }
-    *(uint64_t*)free_ptr = 128;
+    *(uint64_t*)free_ptr = 256;
     *(intptr_t*)(free_ptr + 8) = car;
     *(intptr_t*)(free_ptr + 16) = cdr;
     uint8_t* res_payload = free_ptr + 8;
@@ -162,7 +162,7 @@ intptr_t allocate_string(const char* str) {
         exit(1);
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((aligned_len * 8) | 2);
+    *(uint64_t*)free_ptr = (uint64_t)((aligned_len << 4) | 2);
     
     memset(free_ptr + 8, 0, aligned_len);
     strcpy((char*)(free_ptr + 8), str);
@@ -193,7 +193,7 @@ intptr_t allocate_port(FILE* fp, intptr_t name) {
             exit(1);
         }
     }
-    *(uint64_t*)free_ptr = (16ULL << 3) | 7; // size = 16 bytes, type = 7
+    *(uint64_t*)free_ptr = (16ULL << 4) | 7; // size = 16 bytes, type = 7
     *(FILE**)(free_ptr + 8) = fp;
     *(intptr_t*)(free_ptr + 16) = name;
     uint8_t* res_payload = free_ptr + 8;
@@ -249,7 +249,7 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val) {
         exit(1);
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << 3) | 4);
+    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << 4) | 4);
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     for (intptr_t i = 0; i < element_count; i++) {
         payload[i] = init_val;
@@ -271,7 +271,7 @@ intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {
         exit(1);
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((byte_count << 3) | 5);
+    *(uint64_t*)free_ptr = (uint64_t)((byte_count << 4) | 5);
     uint8_t* payload = free_ptr + 8;
     uint8_t raw_byte = (uint8_t)(init_val >> 3);
     memset(payload, raw_byte, aligned_bytes);
@@ -291,11 +291,128 @@ intptr_t allocate_flonum(double val) {
             exit(1);
         }
     }
-    *(uint64_t*)free_ptr = (8ULL << 3) | 6; // size = 8 bytes, type = 6
+    *(uint64_t*)free_ptr = (8ULL << 4) | 6; // size = 8 bytes, type = 6
     *(double*)(free_ptr + 8) = val;
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + 16;
     return (intptr_t)res_payload | 1;
+}
+
+intptr_t allocate_rational(intptr_t num, intptr_t den) {
+    uint8_t* free_ptr = r15;
+    if (free_ptr + 24 > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        if (free_ptr + 24 > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow allocating Rational after GC!\n");
+            exit(1);
+        }
+    }
+    *(uint64_t*)free_ptr = (16ULL << 4) | 8; // size = 16, type = 8
+    *(intptr_t*)(free_ptr + 8) = num;
+    *(intptr_t*)(free_ptr + 16) = den;
+    uint8_t* res_payload = free_ptr + 8;
+    r15 = free_ptr + 24;
+    return (intptr_t)res_payload | 1;
+}
+
+intptr_t allocate_complex(intptr_t real, intptr_t imag) {
+    uint8_t* free_ptr = r15;
+    if (free_ptr + 24 > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        if (free_ptr + 24 > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow allocating Complex after GC!\n");
+            exit(1);
+        }
+    }
+    *(uint64_t*)free_ptr = (16ULL << 4) | 9; // size = 16, type = 9
+    *(intptr_t*)(free_ptr + 8) = real;
+    *(intptr_t*)(free_ptr + 16) = imag;
+    uint8_t* res_payload = free_ptr + 8;
+    r15 = free_ptr + 24;
+    return (intptr_t)res_payload | 1;
+}
+
+intptr_t scheme_rational_p(intptr_t x) {
+    if ((x & 7) == 0) return 111; // #t
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        uint64_t type = header & 15;
+        if (type == 8) return 111; // #t
+    }
+    return 47; // #f
+}
+
+intptr_t scheme_real_p(intptr_t x) {
+    if ((x & 7) == 0) return 111; // #t
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        uint64_t type = header & 15;
+        if (type == 8 || type == 6) return 111; // #t (Rational or Flonum)
+    }
+    return 47; // #f
+}
+
+intptr_t scheme_complex_p(intptr_t x) {
+    if ((x & 7) == 0) return 111; // #t
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        uint64_t type = header & 15;
+        if (type == 8 || type == 6 || type == 9) return 111; // #t (Rational, Flonum, Complex)
+    }
+    return 47; // #f
+}
+
+intptr_t scheme_numerator(intptr_t x) {
+    if ((x & 7) == 0) return x;
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 8) {
+            intptr_t* payload = (intptr_t*)(x - 1);
+            return payload[0];
+        }
+    }
+    fprintf(stderr, "Error: numerator expects rational number\n");
+    exit(1);
+}
+
+intptr_t scheme_denominator(intptr_t x) {
+    if ((x & 7) == 0) return 8; // exact fixnum 1 (1 << 3 = 8)
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 8) {
+            intptr_t* payload = (intptr_t*)(x - 1);
+            return payload[1];
+        }
+    }
+    fprintf(stderr, "Error: denominator expects rational number\n");
+    exit(1);
+}
+
+intptr_t scheme_real_part(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 9) {
+            intptr_t* payload = (intptr_t*)(x - 1);
+            return payload[0];
+        }
+    }
+    return x;
+}
+
+intptr_t scheme_imag_part(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        uint64_t type = header & 15;
+        if (type == 9) {
+            intptr_t* payload = (intptr_t*)(x - 1);
+            return payload[1];
+        } else if (type == 6) {
+            return allocate_flonum(0.0);
+        }
+    }
+    return 0; // exact fixnum 0
 }
 
 intptr_t scheme_quotient(intptr_t x, intptr_t y) {
@@ -336,7 +453,7 @@ intptr_t scheme_flonum_p(intptr_t x) {
     if ((x & 7) == 1) {
         uint8_t* ptr = (uint8_t*)(x - 1);
         uint64_t header = *(uint64_t*)(ptr - 8);
-        if ((header & 7) == 6) {
+        if ((header & 15) == 6) {
             return 0x6F; // #t
         }
     }
@@ -346,6 +463,18 @@ intptr_t scheme_flonum_p(intptr_t x) {
 intptr_t scheme_integer_to_flonum(intptr_t x) {
     long val = x >> 3;
     return allocate_flonum((double)val);
+}
+
+intptr_t scheme_flonum_to_integer(intptr_t x) {
+    if ((x & 7) == 1) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
+        if ((header & 15) == 6) {
+            double val = *(double*)(x - 1);
+            return (intptr_t)((long)val << 3);
+        }
+    }
+    fprintf(stderr, "Error: flonum->integer expects flonum\n");
+    exit(1);
 }
 
 intptr_t list_to_vector(intptr_t list_val) {
@@ -712,7 +841,7 @@ intptr_t scheme_write_char_int(intptr_t code) {
 intptr_t scheme_open_input_file(intptr_t path_str) {
     if ((path_str & 7) != 1) return 47; // #f
     uint64_t* hdr = (uint64_t*)((uint8_t*)(path_str - 1) - 8);
-    if ((*hdr & 7) != 2) return 47; // #f
+    if ((*hdr & 15) != 2) return 47; // #f
     const char* path = (const char*)(path_str - 1);
     FILE* fp = fopen(path, "r");
     if (!fp) return 47; // #f
@@ -722,7 +851,7 @@ intptr_t scheme_open_input_file(intptr_t path_str) {
 intptr_t scheme_open_output_file(intptr_t path_str) {
     if ((path_str & 7) != 1) return 47; // #f
     uint64_t* hdr = (uint64_t*)((uint8_t*)(path_str - 1) - 8);
-    if ((*hdr & 7) != 2) return 47; // #f
+    if ((*hdr & 15) != 2) return 47; // #f
     const char* path = (const char*)(path_str - 1);
     FILE* fp = fopen(path, "w");
     if (!fp) return 47; // #f
@@ -732,7 +861,7 @@ intptr_t scheme_open_output_file(intptr_t path_str) {
 intptr_t scheme_close_port(intptr_t port_val) {
     if ((port_val & 7) != 1) return 79; // #<void>
     uint64_t* hdr = (uint64_t*)((uint8_t*)(port_val - 1) - 8);
-    if ((*hdr & 7) != 7) return 79; // #<void>
+    if ((*hdr & 15) != 7) return 79; // #<void>
     FILE** fp_ptr = (FILE**)(port_val - 1);
     if (*fp_ptr) {
         fclose(*fp_ptr);
@@ -744,7 +873,7 @@ intptr_t scheme_close_port(intptr_t port_val) {
 intptr_t scheme_is_port(intptr_t val) {
     if ((val & 7) != 1) return 47; // #f
     uint64_t* hdr = (uint64_t*)((uint8_t*)(val - 1) - 8);
-    if ((*hdr & 7) == 7) {
+    if ((*hdr & 15) == 7) {
         return 111; // #t
     }
     return 47; // #f
@@ -760,7 +889,7 @@ intptr_t scheme_is_eof_object(intptr_t val) {
 intptr_t scheme_read_char(intptr_t port_val) {
     if ((port_val & 7) != 1) return 63; // EOF
     uint64_t* hdr = (uint64_t*)((uint8_t*)(port_val - 1) - 8);
-    if ((*hdr & 7) != 7) return 63; // EOF
+    if ((*hdr & 15) != 7) return 63; // EOF
     FILE** fp_ptr = (FILE**)(port_val - 1);
     if (!*fp_ptr) return 63; // EOF
     int c = fgetc(*fp_ptr);
@@ -771,7 +900,7 @@ intptr_t scheme_read_char(intptr_t port_val) {
 intptr_t scheme_write_char(intptr_t code, intptr_t port_val) {
     if ((port_val & 7) != 1) return 47; // #f
     uint64_t* hdr = (uint64_t*)((uint8_t*)(port_val - 1) - 8);
-    if ((*hdr & 7) != 7) return 47; // #f
+    if ((*hdr & 15) != 7) return 47; // #f
     FILE** fp_ptr = (FILE**)(port_val - 1);
     if (!*fp_ptr) return 47; // #f
     char c = (char)(code >> 3);
@@ -787,9 +916,9 @@ intptr_t scheme_string_equal(intptr_t s1, intptr_t s2) {
     if ((s1 & 7) != 1 || (s2 & 7) != 1) return 47; // #f
     uint64_t* h1 = (uint64_t*)((uint8_t*)(s1 - 1) - 8);
     uint64_t* h2 = (uint64_t*)((uint8_t*)(s2 - 1) - 8);
-    if ((*h1 & 7) != 2 || (*h2 & 7) != 2) return 47; // not strings
+    if ((*h1 & 15) != 2 || (*h2 & 15) != 2) return 47; // not strings
     if (*h1 != *h2) return 47; // different lengths/types
-    uint64_t len = *h1 >> 3;
+    uint64_t len = *h1 >> 4;
     char* str1 = (char*)(s1 - 1);
     char* str2 = (char*)(s2 - 1);
     if (memcmp(str1, str2, len) == 0) return 111; // #t
@@ -813,7 +942,7 @@ void print_value(intptr_t val) {
         printf("%ld", val >> 3);
     } else if ((val & 0x7) == 1) {
         uint64_t header = *(uint64_t*)((uint8_t*)(val - 1) - 8);
-        uint64_t type = header & 7;
+        uint64_t type = header & 15;
         if (type == 0) {
             intptr_t* pair = (intptr_t*)(val - 1);
             printf("(");
@@ -825,7 +954,7 @@ void print_value(intptr_t val) {
             printf("%s", (char*)(val - 1));
         } else if (type == 4) {
             intptr_t* payload = (intptr_t*)(val - 1);
-            uint64_t payload_size = header >> 3;
+            uint64_t payload_size = header >> 4;
             uint64_t element_count = payload_size / 8;
             printf("#(");
             for (uint64_t i = 0; i < element_count; i++) {
@@ -835,7 +964,7 @@ void print_value(intptr_t val) {
             printf(")");
         } else if (type == 5) {
             uint8_t* payload = (uint8_t*)(val - 1);
-            uint64_t payload_size = header >> 3;
+            uint64_t payload_size = header >> 4;
             printf("#u8(");
             for (uint64_t i = 0; i < payload_size; i++) {
                 printf("%d", payload[i]);
@@ -845,6 +974,31 @@ void print_value(intptr_t val) {
         } else if (type == 6) {
             double* ptr = (double*)(val - 1);
             printf("%g", *ptr);
+        } else if (type == 8) {
+            intptr_t* payload = (intptr_t*)(val - 1);
+            print_value(payload[0]);
+            printf("/");
+            print_value(payload[1]);
+        } else if (type == 9) {
+            intptr_t* payload = (intptr_t*)(val - 1);
+            print_value(payload[0]);
+            intptr_t imag = payload[1];
+            if ((imag & 7) == 0) {
+                long imag_val = imag >> 3;
+                if (imag_val >= 0) {
+                    printf("+");
+                }
+            } else if ((imag & 7) == 1) {
+                uint64_t header = *(uint64_t*)((uint8_t*)(imag - 1) - 8);
+                if ((header & 15) == 6) {
+                    double val = *(double*)(imag - 1);
+                    if (val >= 0.0) {
+                        printf("+");
+                    }
+                }
+            }
+            print_value(imag);
+            printf("i");
         } else {
             printf("#<procedure>");
         }
@@ -988,8 +1142,8 @@ intptr_t forward(intptr_t val) {
         return (intptr_t)(header & ~(1ULL << 63));
     }
     
-    uint64_t payload_size = header >> 3;
-    uint64_t type = header & 7;
+    uint64_t payload_size = header >> 4;
+    uint64_t type = header & 15;
     uint64_t alloc_size = get_object_alloc_size(type, payload_size);
     
     if (old_gen_active_free + alloc_size + 8 > old_gen_active_end) {
@@ -1065,8 +1219,8 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
         }
     }
     
-    // Header: (payload_words * 8) | 3 (type tag 3 for continuation)
-    *(uint64_t*)free_ptr = (uint64_t)((payload_words * 8) | 3);
+    // Header: (payload_words * 8) << 4 | 3 (type tag 3 for continuation)
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)payload_words * 8 << 4) | 3);
     
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     payload[0] = (intptr_t)scheme_rbp;
@@ -1202,13 +1356,13 @@ void scheme_collect_garbage_internal() {
     // 2. Scan Old Gen to forward reachable child elements
     while (scan < old_gen_active_free) {
         uint64_t header = *(uint64_t*)scan;
-        uint64_t payload_size = header >> 3;
-        uint64_t type = header & 7;
+        uint64_t payload_size = header >> 4;
+        uint64_t type = header & 15;
         
         intptr_t* payload = (intptr_t*)(scan + 8);
         
-        if (type == 0) {
-            // Pair
+        if (type == 0 || type == 8 || type == 9) {
+            // Pair, Rational, Complex: 2-word payloads containing Scheme pointers/values
             payload[0] = forward(payload[0]);
             payload[1] = forward(payload[1]);
         } else if (type == 1) {
