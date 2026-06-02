@@ -10,18 +10,6 @@
        (newline)
        res))))
 
-(define (vector . args)
-  (list->vector args))
-
-(define (number? x)
-  (or (integer? x)
-      (flonum? x)
-      (rational? x)
-      (complex? x)))
-
-(define (caar x) (car (car x)))
-(define (cdar x) (cdr (car x)))
-
 ;;; SBOYER -- Logic programming benchmark, originally written by Bob Boyer.
 ;;; Much less CONS-intensive than NBOYER because it uses Henry Baker's
 ;;; "sharing cons".

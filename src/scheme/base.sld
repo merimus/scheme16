@@ -8,12 +8,12 @@
     cons car cdr set-car! set-cdr! display
 
     ;; Derived Procedures
-    not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv list?
+    not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv list? number?
     zero? positive? negative? odd? even? abs max min list list-tail list-ref write newline
-    cadr cddr caddr cdddr cadddr
+    caar cdar cadr cddr caddr cdddr cadddr
     open-input-file open-output-file close-port close-input-port close-output-port
     read-char write-char port? eof-object? current-input-port current-output-port
-    vector->list list->vector vector-copy vector-fill! string->list list->string string-copy string=? substring
+    vector->list list->vector vector vector-copy vector-fill! string->list list->string string-copy string=? substring
     char? char=? char<? char>? char<=? char>=? char-alphabetic? char-numeric? char-whitespace?
     char-upper-case? char-lower-case? char-upcase char-downcase char-ci=? char-ci<? char-ci>? char-ci<=? char-ci>=?
     promise? make-promise force delay delay-force

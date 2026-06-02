@@ -70,11 +70,37 @@
     (define (parse-body exprs)
       (cond
         ((null? exprs) (error 'parse_empty_body exprs))
-        ((null? (cdr exprs)) (parse (car exprs)))
         (else
-         (list 'Let
-               (list (list '_ (parse (car exprs))))
-               (parse-body (cdr exprs))))))
+         (letrec ((collect-defs (lambda (lst defs)
+                                  (cond
+                                    ((null? lst)
+                                     (cons (reverse defs) '()))
+                                    ((and (pair? (car lst)) (eq? (caar lst) 'define))
+                                     (collect-defs (cdr lst) (cons (car lst) defs)))
+                                    (else
+                                     (cons (reverse defs) lst))))))
+           (let* ((split (collect-defs exprs '()))
+                  (defs (car split))
+                  (non-defs (cdr split)))
+             (if (null? defs)
+                 (if (null? (cdr non-defs))
+                     (parse (car non-defs))
+                     (list 'Let
+                           (list (list '_ (parse (car non-defs))))
+                           (parse-body (cdr non-defs))))
+                 (if (null? non-defs)
+                     (error 'parse_body_no_expressions exprs)
+                     (list 'Letrec
+                           (map (lambda (d)
+                                  (let ((target (cadr d)))
+                                    (if (pair? target)
+                                        (let ((name (car target))
+                                              (args (cdr target))
+                                              (body-exprs (cddr d)))
+                                          (list name (parse (cons 'lambda (cons args body-exprs)))))
+                                        (list target (parse (caddr d))))))
+                                defs)
+                           (parse-body non-defs)))))))))
 
     (define (parse datum)
       (cond

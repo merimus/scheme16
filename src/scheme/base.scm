@@ -7,6 +7,12 @@
 
 (define (inexact? x) (not (exact? x)))
 
+(define (number? x)
+  (or (integer? x)
+      (flonum? x)
+      (rational? x)
+      (complex? x)))
+
 (define (exact x)
   (cond
     ((exact? x) x)
@@ -364,6 +370,8 @@
 (define (caddr x) (car (cdr (cdr x))))
 (define (cdddr x) (cdr (cdr (cdr x))))
 (define (cadddr x) (car (cdr (cdr (cdr x)))))
+(define (caar x) (car (car x)))
+(define (cdar x) (cdr (car x)))
 
 (define (append lst1 lst2)
   (if (null? lst1)
@@ -575,6 +583,9 @@
                            (vector-set! vec i (car curr))
                            (loop (+ i 1) (cdr curr)))))))
       (loop 0 lst))))
+
+(define (vector . args)
+  (list->vector args))
 
 (define (vector-fill! vec fill)
   (let ((len (vector-length vec)))
