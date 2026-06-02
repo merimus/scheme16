@@ -6,6 +6,25 @@
 #include <math.h>
 #include <time.h>
 
+// Heap tagging layouts
+#define HEAP_PTR_TAG        1
+#define HEAP_PTR_MASK       7
+
+// Heap object header layout (post 4-bit tag migration)
+#define HEAP_TYPE_SHIFT     4
+#define HEAP_TYPE_MASK      15
+
+// Type tags for heap objects
+#define TYPE_PAIR          0
+#define TYPE_STRING        2
+#define TYPE_CONTINUATION  3
+#define TYPE_VECTOR        4
+#define TYPE_BYTEVECTOR    5
+#define TYPE_FLONUM        6
+#define TYPE_PORT          7
+#define TYPE_RATIONAL      8
+#define TYPE_COMPLEX       9
+
 // Extern metadata and frame trackers
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
 extern uint64_t scheme_stackmaps[];
@@ -124,12 +143,12 @@ intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
         fprintf(stderr, "Fatal: Nursery overflow in C reader! Run with larger nursery.\n");
         exit(1);
     }
-    *(uint64_t*)free_ptr = 256;
+    *(uint64_t*)free_ptr = (uint64_t)((16ULL << HEAP_TYPE_SHIFT) | TYPE_PAIR);
     *(intptr_t*)(free_ptr + 8) = car;
     *(intptr_t*)(free_ptr + 16) = cdr;
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + 24;
-    return (intptr_t)res_payload | 1;
+    return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
 int next_char(FILE* stream) {
@@ -164,14 +183,14 @@ intptr_t allocate_string(const char* str) {
         exit(1);
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((aligned_len << 4) | 2);
+    *(uint64_t*)free_ptr = (uint64_t)((aligned_len << HEAP_TYPE_SHIFT) | TYPE_STRING);
     
     memset(free_ptr + 8, 0, aligned_len);
     strcpy((char*)(free_ptr + 8), str);
     
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + total_bytes;
-    return (intptr_t)res_payload | 1;
+    return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
 intptr_t global_stdin_port = 47;  // #f
@@ -195,12 +214,12 @@ intptr_t allocate_port(FILE* fp, intptr_t name) {
             exit(1);
         }
     }
-    *(uint64_t*)free_ptr = (16ULL << 4) | 7; // size = 16 bytes, type = 7
+    *(uint64_t*)free_ptr = (16ULL << HEAP_TYPE_SHIFT) | TYPE_PORT;
     *(FILE**)(free_ptr + 8) = fp;
     *(intptr_t*)(free_ptr + 16) = name;
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + 24;
-    return (intptr_t)res_payload | 1;
+    return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
 void scheme_init_ports() {
@@ -251,7 +270,7 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val) {
         exit(1);
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << 4) | 4);
+    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | TYPE_VECTOR);
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     for (intptr_t i = 0; i < element_count; i++) {
         payload[i] = init_val;
@@ -259,7 +278,7 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val) {
     
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + total_bytes;
-    return (intptr_t)res_payload | 1;
+    return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
 intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {
@@ -273,14 +292,14 @@ intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {
         exit(1);
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((byte_count << 4) | 5);
+    *(uint64_t*)free_ptr = (uint64_t)((byte_count << HEAP_TYPE_SHIFT) | TYPE_BYTEVECTOR);
     uint8_t* payload = free_ptr + 8;
     uint8_t raw_byte = (uint8_t)(init_val >> 3);
     memset(payload, raw_byte, aligned_bytes);
     
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + total_bytes;
-    return (intptr_t)res_payload | 1;
+    return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
 intptr_t allocate_flonum(double val) {
@@ -293,11 +312,11 @@ intptr_t allocate_flonum(double val) {
             exit(1);
         }
     }
-    *(uint64_t*)free_ptr = (8ULL << 4) | 6; // size = 8 bytes, type = 6
+    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_FLONUM;
     *(double*)(free_ptr + 8) = val;
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + 16;
-    return (intptr_t)res_payload | 1;
+    return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
 intptr_t scheme_current_second(void) {
@@ -327,12 +346,12 @@ intptr_t allocate_rational(intptr_t num, intptr_t den) {
             exit(1);
         }
     }
-    *(uint64_t*)free_ptr = (16ULL << 4) | 8; // size = 16, type = 8
+    *(uint64_t*)free_ptr = (16ULL << HEAP_TYPE_SHIFT) | TYPE_RATIONAL;
     *(intptr_t*)(free_ptr + 8) = num;
     *(intptr_t*)(free_ptr + 16) = den;
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + 24;
-    return (intptr_t)res_payload | 1;
+    return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
 intptr_t allocate_complex(intptr_t real, intptr_t imag) {
@@ -345,12 +364,12 @@ intptr_t allocate_complex(intptr_t real, intptr_t imag) {
             exit(1);
         }
     }
-    *(uint64_t*)free_ptr = (16ULL << 4) | 9; // size = 16, type = 9
+    *(uint64_t*)free_ptr = (16ULL << HEAP_TYPE_SHIFT) | TYPE_COMPLEX;
     *(intptr_t*)(free_ptr + 8) = real;
     *(intptr_t*)(free_ptr + 16) = imag;
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + 24;
-    return (intptr_t)res_payload | 1;
+    return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
 intptr_t scheme_rational_p(intptr_t x) {
@@ -1014,12 +1033,12 @@ intptr_t scheme_symbol_to_string(intptr_t sym) {
     int total_bytes = (payload_words + 1) * 8;
     
     uint64_t* str_obj = (uint64_t*)r15;
-    uint64_t header = ((uint64_t)payload_words * 8 * 8) | 2;
+    uint64_t header = ((uint64_t)(payload_words * 8) << HEAP_TYPE_SHIFT) | TYPE_STRING;
     str_obj[0] = header;
     char* dest = (char*)&str_obj[1];
     strcpy(dest, name);
     
-    intptr_t res = (intptr_t)&str_obj[1] | 1;
+    intptr_t res = (intptr_t)&str_obj[1] | HEAP_PTR_TAG;
     r15 += total_bytes;
     return res;
 }
@@ -1147,23 +1166,23 @@ void print_value(intptr_t val) {
         printf("()");
     } else if (val == 63) {
         printf("#<eof>");
-    } else if ((val & 0x7) == 0) {
+    } else if ((val & HEAP_PTR_MASK) == 0) {
         printf("%ld", val >> 3);
-    } else if ((val & 0x7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(val - 1) - 8);
-        uint64_t type = header & 15;
-        if (type == 0) {
-            intptr_t* pair = (intptr_t*)(val - 1);
+    } else if ((val & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(val - HEAP_PTR_TAG) - 8);
+        uint64_t type = header & HEAP_TYPE_MASK;
+        if (type == TYPE_PAIR) {
+            intptr_t* pair = (intptr_t*)(val - HEAP_PTR_TAG);
             printf("(");
             print_value(pair[0]);
             printf(" . ");
             print_value(pair[1]);
             printf(")");
-        } else if (type == 2) {
-            printf("%s", (char*)(val - 1));
-        } else if (type == 4) {
-            intptr_t* payload = (intptr_t*)(val - 1);
-            uint64_t payload_size = header >> 4;
+        } else if (type == TYPE_STRING) {
+            printf("%s", (char*)(val - HEAP_PTR_TAG));
+        } else if (type == TYPE_VECTOR) {
+            intptr_t* payload = (intptr_t*)(val - HEAP_PTR_TAG);
+            uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
             uint64_t element_count = payload_size / 8;
             printf("#(");
             for (uint64_t i = 0; i < element_count; i++) {
@@ -1171,36 +1190,36 @@ void print_value(intptr_t val) {
                 if (i < element_count - 1) printf(" ");
             }
             printf(")");
-        } else if (type == 5) {
-            uint8_t* payload = (uint8_t*)(val - 1);
-            uint64_t payload_size = header >> 4;
+        } else if (type == TYPE_BYTEVECTOR) {
+            uint8_t* payload = (uint8_t*)(val - HEAP_PTR_TAG);
+            uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
             printf("#u8(");
             for (uint64_t i = 0; i < payload_size; i++) {
                 printf("%d", payload[i]);
                 if (i < payload_size - 1) printf(" ");
             }
             printf(")");
-        } else if (type == 6) {
-            double* ptr = (double*)(val - 1);
+        } else if (type == TYPE_FLONUM) {
+            double* ptr = (double*)(val - HEAP_PTR_TAG);
             printf("%g", *ptr);
-        } else if (type == 8) {
-            intptr_t* payload = (intptr_t*)(val - 1);
+        } else if (type == TYPE_RATIONAL) {
+            intptr_t* payload = (intptr_t*)(val - HEAP_PTR_TAG);
             print_value(payload[0]);
             printf("/");
             print_value(payload[1]);
-        } else if (type == 9) {
-            intptr_t* payload = (intptr_t*)(val - 1);
+        } else if (type == TYPE_COMPLEX) {
+            intptr_t* payload = (intptr_t*)(val - HEAP_PTR_TAG);
             print_value(payload[0]);
             intptr_t imag = payload[1];
-            if ((imag & 7) == 0) {
+            if ((imag & HEAP_PTR_MASK) == 0) {
                 long imag_val = imag >> 3;
                 if (imag_val >= 0) {
                     printf("+");
                 }
-            } else if ((imag & 7) == 1) {
-                uint64_t header = *(uint64_t*)((uint8_t*)(imag - 1) - 8);
-                if ((header & 15) == 6) {
-                    double val = *(double*)(imag - 1);
+            } else if ((imag & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+                uint64_t header = *(uint64_t*)((uint8_t*)(imag - HEAP_PTR_TAG) - 8);
+                if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+                    double val = *(double*)(imag - HEAP_PTR_TAG);
                     if (val >= 0.0) {
                         printf("+");
                     }
@@ -1326,14 +1345,14 @@ int should_forward(void* ptr) {
 }
 
 int is_heap_ptr(intptr_t val) {
-    return (val & 7) == 1;
+    return (val & HEAP_PTR_MASK) == HEAP_PTR_TAG;
 }
 
 uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
-    if (type == 5) { // Bytevector: align size to 8-byte boundary
+    if (type == TYPE_BYTEVECTOR) { // Bytevector: align size to 8-byte boundary
         return (payload_size + 7) & ~7;
     }
-    if (type == 3) { // Continuation: size is in words, convert to bytes
+    if (type == TYPE_CONTINUATION) { // Continuation: size is in words, convert to bytes
         return payload_size * 8;
     }
     return payload_size;
@@ -1342,7 +1361,7 @@ uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
 intptr_t forward(intptr_t val) {
     if (!is_heap_ptr(val)) return val;
     
-    void* old_ptr = (void*)(val - 1);
+    void* old_ptr = (void*)(val - HEAP_PTR_TAG);
     if (!should_forward(old_ptr)) return val;
     
     uint64_t* old_hdr_ptr = (uint64_t*)((uint8_t*)old_ptr - 8);
@@ -1351,8 +1370,8 @@ intptr_t forward(intptr_t val) {
         return (intptr_t)(header & ~(1ULL << 63));
     }
     
-    uint64_t payload_size = header >> 4;
-    uint64_t type = header & 15;
+    uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
+    uint64_t type = header & HEAP_TYPE_MASK;
     uint64_t alloc_size = get_object_alloc_size(type, payload_size);
     
     if (old_gen_active_free + alloc_size + 8 > old_gen_active_end) {
@@ -1372,7 +1391,7 @@ intptr_t forward(intptr_t val) {
     }
     
     // New payload pointer
-    intptr_t new_val = ((intptr_t)(target_addr + 8)) | 1;
+    intptr_t new_val = ((intptr_t)(target_addr + 8)) | HEAP_PTR_TAG;
     
     // Leave forwarding pointer in header word with bit 63 set
     *old_hdr_ptr = ((uint64_t)new_val) | (1ULL << 63);
@@ -1428,8 +1447,8 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
         }
     }
     
-    // Header: (payload_words * 8) << 4 | 3 (type tag 3 for continuation)
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)payload_words * 8 << 4) | 3);
+    // Header: (payload_words * 8) << HEAP_TYPE_SHIFT | TYPE_CONTINUATION
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)payload_words * 8 << HEAP_TYPE_SHIFT) | TYPE_CONTINUATION);
     
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     payload[0] = (intptr_t)scheme_rbp;
@@ -1441,11 +1460,11 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
     memcpy(&payload[4], scheme_rsp, stack_bytes);
     
     r15 = free_ptr + total_bytes;
-    return (intptr_t)payload | 1;
+    return (intptr_t)payload | HEAP_PTR_TAG;
 }
 
 void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
-    intptr_t* payload = (intptr_t*)(cont_obj - 1);
+    intptr_t* payload = (intptr_t*)(cont_obj - HEAP_PTR_TAG);
     intptr_t* scheme_rbp = (intptr_t*)payload[0];
     intptr_t* scheme_rsp = (intptr_t*)payload[1];
     intptr_t stack_bytes = payload[2];
