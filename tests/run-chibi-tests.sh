@@ -1,5 +1,4 @@
 #!/bin/bash
-set -e
 
 mkdir -p build
 
@@ -25,34 +24,94 @@ CHIBI_SUITES=(
     "time"
 )
 
+run_suite() {
+    local suite=$1
+    local target=$2  # "host" or "stage3"
+    local log_file="build/chibi_${suite}_${target}.log"
+    local run_log="build/chibi_${suite}_${target}_run.log"
+    
+    if [ "$target" = "host" ]; then
+        # Compile using host compiler
+        if ! gosh -I src src/compile.scm "tests/chibi/run-${suite}.scm" > "build/chibi_${suite}_host.s" 2> "$log_file"; then
+            echo "FAIL: $suite (Host Compilation)" > "$log_file"
+            return 1
+        fi
+    else
+        # Compile using Stage 3 bootstrapped compiler
+        if ! SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/chibi/run-${suite}.scm" > "build/chibi_${suite}_stage3.s" 2> "$log_file"; then
+            echo "FAIL: $suite (Stage 3 Compilation)" > "$log_file"
+            return 1
+        fi
+    fi
+    
+    # Link using GCC
+    if ! gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_${target}" "build/chibi_${suite}_${target}.s" runtime/main.c -ldl -lm > "$log_file" 2>&1; then
+        echo "FAIL: $suite (${target} Linkage)" > "$log_file"
+        return 1
+    fi
+    
+    # Run and verify
+    if ! SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_${target}" < /dev/null > "$run_log" 2>&1; then
+        echo "FAIL: $suite (${target} Execution)" > "$log_file"
+        cat "$run_log" >> "$log_file"
+        rm -f "$run_log"
+        return 1
+    fi
+    
+    # Success
+    echo "PASS: $suite (${target})" > "$log_file"
+    cat "$run_log" >> "$log_file"
+    rm -f "$run_log"
+    return 0
+}
+
 echo "================================================="
-echo "Running Chibi R7RS Compliance Tests on Host..."
+echo "Launching Chibi Compliance Tests in Parallel..."
 echo "================================================="
 
+# Launch all host suites
 for suite in "${CHIBI_SUITES[@]}"; do
-    echo ">>> Testing: $suite (Host)..."
-    # Compile using host compiler
-    gosh -I src src/compile.scm "tests/chibi/run-$suite.scm" > "build/chibi_${suite}_host.s"
-    # Link using GCC
-    gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_host" "build/chibi_${suite}_host.s" runtime/main.c -ldl -lm
-    # Run and verify
-    SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_host" < /dev/null
+    run_suite "$suite" "host" &
 done
 
-echo "================================================="
-echo "Running Chibi R7RS Compliance Tests on Bootstrapped Stage 3..."
-echo "================================================="
-
+# Launch all stage3 suites
 for suite in "${CHIBI_SUITES[@]}"; do
-    echo ">>> Testing: $suite (Bootstrapped Stage 3)..."
-    # Compile using Stage 3 bootstrapped compiler
-    SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/chibi/run-$suite.scm" > "build/chibi_${suite}_stage3.s"
-    # Link using GCC
-    gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_stage3" "build/chibi_${suite}_stage3.s" runtime/main.c -ldl -lm
-    # Run and verify
-    SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_stage3" < /dev/null
+    run_suite "$suite" "stage3" &
 done
 
+# Wait for all background runs to finish
+wait
+
+failed=0
+for target in "host" "stage3"; do
+    echo ""
+    echo "================================================="
+    echo "Chibi R7RS Compliance Tests ($target) Results:"
+    echo "================================================="
+    for suite in "${CHIBI_SUITES[@]}"; do
+        log="build/chibi_${suite}_${target}.log"
+        if [ -f "$log" ]; then
+            if grep -q "^FAIL:" "$log"; then
+                failed=$((failed + 1))
+                echo -e "\033[0;31m>>> $suite ($target) FAILED:\033[0m"
+                cat "$log"
+                echo ""
+            else
+                # Extract and print PASS lines and test results cleanly
+                summary_line=$(grep -v "^PASS:" "$log" | tr '\n' ' ')
+                echo "PASS: $suite ($target) -- $summary_line"
+            fi
+            rm -f "$log"
+        fi
+    done
+done
+
+echo ""
 echo "================================================="
-echo "All Chibi R7RS Compliance Tests Passed Successfully!"
-echo "================================================="
+if [ $failed -gt 0 ]; then
+    echo -e "\033[0;31mCHIBI COMPLIANCE SUMMARY: $failed TEST SUITE(S) FAILED!\033[0m"
+    exit 1
+else
+    echo -e "\033[0;32mCHIBI COMPLIANCE SUMMARY: ALL TEST SUITES PASSED SUCCESSFULLY!\033[0m"
+    exit 0
+fi
