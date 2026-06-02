@@ -16,6 +16,7 @@
 
 // Type tags for heap objects
 #define TYPE_PAIR          0
+#define TYPE_CLOSURE       1
 #define TYPE_STRING        2
 #define TYPE_CONTINUATION  3
 #define TYPE_VECTOR        4
@@ -1352,9 +1353,6 @@ uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
     if (type == TYPE_BYTEVECTOR) { // Bytevector: align size to 8-byte boundary
         return (payload_size + 7) & ~7;
     }
-    if (type == TYPE_CONTINUATION) { // Continuation: size is in words, convert to bytes
-        return payload_size * 8;
-    }
     return payload_size;
 }
 
@@ -1584,22 +1582,22 @@ void scheme_collect_garbage_internal() {
     // 2. Scan Old Gen to forward reachable child elements
     while (scan < old_gen_active_free) {
         uint64_t header = *(uint64_t*)scan;
-        uint64_t payload_size = header >> 4;
-        uint64_t type = header & 15;
+        uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
+        uint64_t type = header & HEAP_TYPE_MASK;
         
         intptr_t* payload = (intptr_t*)(scan + 8);
         
-        if (type == 0 || type == 8 || type == 9) {
+        if (type == TYPE_PAIR || type == TYPE_RATIONAL || type == TYPE_COMPLEX) {
             // Pair, Rational, Complex: 2-word payloads containing Scheme pointers/values
             payload[0] = forward(payload[0]);
             payload[1] = forward(payload[1]);
-        } else if (type == 1) {
+        } else if (type == TYPE_CLOSURE) {
             // Closure: skip slot 0, forward captured vars
             uint64_t captured_count = (payload_size / 8) - 1;
             for (uint64_t i = 0; i < captured_count; i++) {
                 payload[1 + i] = forward(payload[1 + i]);
             }
-        } else if (type == 3) {
+        } else if (type == TYPE_CONTINUATION) {
             // Continuation stack-walk
             intptr_t* scheme_rbp = (intptr_t*)payload[0];
             intptr_t* scheme_rsp = (intptr_t*)payload[1];
