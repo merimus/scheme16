@@ -1297,10 +1297,10 @@ void print_value(intptr_t val) {
                     printf("+");
                 }
             } else if ((imag & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-                uint64_t header = *(uint64_t*)((uint8_t*)(imag - HEAP_PTR_TAG) - 8);
-                if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
-                    double val = *(double*)(imag - HEAP_PTR_TAG);
-                    if (val >= 0.0) {
+                uint64_t imag_header = *(uint64_t*)((uint8_t*)(imag - HEAP_PTR_TAG) - 8);
+                if ((imag_header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+                    double imag_fl_val = *(double*)(imag - HEAP_PTR_TAG);
+                    if (imag_fl_val >= 0.0) {
                         printf("+");
                     }
                 }
@@ -1862,10 +1862,10 @@ void scheme_collect_garbage_internal() {
 
 void scheme_collect_garbage() {
     uint64_t nursery_size = nursery_end - nursery_start;
-    if (old_gen_active_end - old_gen_active_free < nursery_size) {
+    if ((uint64_t)(old_gen_active_end - old_gen_active_free) < nursery_size) {
         fprintf(stderr, "[GC] Low Old Gen space. Running Major GC first...\n");
         scheme_collect_garbage_major();
-        if (old_gen_active_end - old_gen_active_free < nursery_size) {
+        if ((uint64_t)(old_gen_active_end - old_gen_active_free) < nursery_size) {
             fprintf(stderr, "Fatal Error: Out of memory (Old Gen space too small even after Major GC).\n");
             exit(1);
         }
@@ -1929,7 +1929,7 @@ void scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
         gc_in_major_cycle = 0;
     } else {
         uint64_t nursery_size = nursery_end - nursery_start;
-        if (old_gen_active_end - old_gen_active_free < nursery_size) {
+        if ((uint64_t)(old_gen_active_end - old_gen_active_free) < nursery_size) {
             if (is_debug) {
                 fprintf(stderr, "[GC-DEBUG] Low Old Gen space. Escalating minor GC to Major GC...\n");
             }
