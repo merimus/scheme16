@@ -772,7 +772,6 @@
     (after)
     res))
 
-(define %primitive-call/cc %primitive-call/cc)
 
 (define (call/cc receiver)
   (let ((captured-winds *active-wind-handlers*))

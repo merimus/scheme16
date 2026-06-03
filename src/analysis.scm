@@ -241,7 +241,7 @@
               (list tag (analyze-rec (cadr ast) bound)))
 
              ;; Binary
-             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef MakeVector MakeBytevector WithExceptionHandler MakeRational MakeRectangular Atan2 CollectGarbage))
+             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef BytevectorU8Ref MakeVector MakeBytevector WithExceptionHandler MakeRational MakeRectangular Atan2 CollectGarbage))
               (list tag (analyze-rec (cadr ast) bound) (analyze-rec (caddr ast) bound)))
 
              ;; Ternary

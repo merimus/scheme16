@@ -1427,10 +1427,13 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
 
     // 2. Bounds Check
     if (valid) {
+        extern char __executable_start[];
+        extern char _end[];
         int in_nursery = (ptr >= nursery_start && ptr < nursery_end);
         int in_old_gen_active = (ptr >= old_gen_active_start && ptr < old_gen_active_end);
         int in_old_gen_inactive = (ptr >= old_gen_inactive_start && ptr < old_gen_inactive_end);
-        if (!in_nursery && !in_old_gen_active && !in_old_gen_inactive) {
+        int in_static_segment = (ptr >= (uint8_t*)__executable_start && ptr < (uint8_t*)_end);
+        if (!in_nursery && !in_old_gen_active && !in_old_gen_inactive && !in_static_segment) {
             fprintf(stderr, "GC ERROR: Out-of-bounds heap pointer 0x%lx in slot %p (%s)\n", (unsigned long)val, slot_addr, context_msg);
             valid = 0;
         }
@@ -1635,7 +1638,7 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
         "movq %0, %%rsi\n\t" // Source stack data
         "movq %1, %%rdi\n\t" // Destination stack (scheme_rsp)
         "movq %2, %%rcx\n\t" // Size in bytes
-        "movq %3, %%rsp\n\t" // Temporarily switch %rsp to stack bottom (safe area)
+        "movq %1, %%rsp\n\t" // Temporarily switch %rsp to scheme_rsp (safe area for writes)
         "cld\n\t"
         "rep movsb\n\t"     // Copy saved stack in place
         "movq %4, %%rsp\n\t" // Restore actual stack pointer
@@ -1768,10 +1771,26 @@ void scheme_collect_garbage_internal() {
         } else if (type == TYPE_CLOSURE) {
             // Closure: skip slot 0, forward captured vars
             uint64_t captured_count = (payload_size / 8) - 1;
+            if (gc_verbose == 1) {
+                fprintf(stderr, "[GC Scan] Scanning closure %p (header %p), captured_count=%ld\n", payload, (void*)((uint8_t*)payload - 8), (long)captured_count);
+                fflush(stderr);
+            }
             for (uint64_t i = 0; i < captured_count; i++) {
-                if (is_heap_ptr(payload[1 + i])) {
-                    validate_heap_pointer(payload[1 + i], "closure captured variable during heap scan", &payload[1 + i]);
-                    payload[1 + i] = forward(payload[1 + i]);
+                intptr_t old_val = payload[1 + i];
+                if (is_heap_ptr(old_val)) {
+                    validate_heap_pointer(old_val, "closure captured variable during heap scan", &payload[1 + i]);
+                    payload[1 + i] = forward(old_val);
+                    if (gc_verbose == 1) {
+                        fprintf(stderr, "  Captured Var %ld (%p): %ld (0x%lx) -> %ld (0x%lx)\n",
+                                (long)i, &payload[1 + i], (long)old_val, (unsigned long)old_val, (long)payload[1 + i], (unsigned long)payload[1 + i]);
+                        fflush(stderr);
+                    }
+                } else {
+                    if (gc_verbose == 1) {
+                        fprintf(stderr, "  Captured Var %ld (%p): %ld (0x%lx) (not heap)\n",
+                                (long)i, &payload[1 + i], (long)old_val, (unsigned long)old_val);
+                        fflush(stderr);
+                    }
                 }
             }
         } else if (type == TYPE_CONTINUATION) {
@@ -1783,12 +1802,13 @@ void scheme_collect_garbage_internal() {
             intptr_t stack_offset = stack_buf - (uint8_t*)scheme_rsp;
             
             void** w_curr = (void**)scheme_rbp;
+            void* curr_ret_addr = (void*)payload[3];
             
             while (w_curr != NULL && w_curr < (void**)scheme_stack_bottom) {
                 void** curr_copied = (void**)((uint8_t*)w_curr + stack_offset);
-                void* ret_addr = curr_copied[1];
+                void* next_ret_addr = curr_copied[1];
                 
-                stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
+                stackmap_entry_t* sm = get_stackmap_entry(curr_ret_addr);
                 if (sm != NULL) {
                     // 1. Scan active local slots
                     for (uint64_t j = 0; j < sm->local_count; j++) {
@@ -1810,6 +1830,7 @@ void scheme_collect_garbage_internal() {
                     }
                 }
                 
+                curr_ret_addr = next_ret_addr;
                 w_curr = (void**)curr_copied[0];
             }
         } else if (type == TYPE_VECTOR) {
