@@ -400,6 +400,16 @@
              ((eq? (car expr) 'CurrentInputPort)
               (emit-c-call "scheme_current_input_port" port))
 
+             ((eq? (car expr) 'SetCurrentInputPort)
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list '(movq %rax %rdi)) port)
+              (emit-c-call "scheme_set_current_input_port" port))
+
+             ((eq? (car expr) 'SetCurrentOutputPort)
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list '(movq %rax %rdi)) port)
+              (emit-c-call "scheme_set_current_output_port" port))
+
              ((eq? (car expr) 'OpenInputFile)
               (emit-expr (cadr expr) env si)
               (emit-instructions (list '(movq %rax %rdi)) port)
@@ -663,10 +673,10 @@
              (emit-bytevector-u8-set expr env si port emit-expr))
             
             ((eq? (car expr) 'MakeVector)
-             (emit-make-vector expr env si port emit-expr))
+             (emit-make-vector expr env si port emit-expr ctx))
             
             ((eq? (car expr) 'MakeBytevector)
-             (emit-make-bytevector expr env si port emit-expr))
+             (emit-make-bytevector expr env si port emit-expr ctx))
 
              ((eq? (car expr) 'LitSym)
               (let ((sym (cadr expr)))

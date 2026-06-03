@@ -51,6 +51,8 @@
           ((eq? (car expr) 'OpenInputFile) (fv (cadr expr)))
           ((eq? (car expr) 'OpenOutputFile) (fv (cadr expr)))
           ((eq? (car expr) 'ClosePort) (fv (cadr expr)))
+          ((eq? (car expr) 'SetCurrentInputPort) (fv (cadr expr)))
+          ((eq? (car expr) 'SetCurrentOutputPort) (fv (cadr expr)))
           ((eq? (car expr) 'ReadChar) (fv (cadr expr)))
           ((eq? (car expr) 'PortP) (fv (cadr expr)))
           ((eq? (car expr) 'EofObjectP) (fv (cadr expr)))
@@ -161,7 +163,7 @@
              (eq? (car expr) 'CurrentJiffy))
          si)
         
-        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP))
+        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort))
          (max-stack-depth (cadr expr) si))
         
         ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr MakeRational MakeRectangular Atan2))
@@ -236,7 +238,7 @@
               ast)
 
              ;; Unary
-             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP))
+             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort))
               (list tag (analyze-rec (cadr ast) bound)))
 
              ;; Binary

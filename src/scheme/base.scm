@@ -633,7 +633,40 @@
                                       (loop (+ i 1)))))))
     (loop start)))
 
+(define (make-string k . opt-char)
+  (let ((c (if (null? opt-char) 32 (car opt-char))))
+    (let ((s (code->string c)))
+      (letrec ((loop (lambda (n)
+                       (cond
+                         ((<= n 0) "")
+                         ((= n 1) s)
+                         (else
+                          (let ((half (loop (quotient n 2))))
+                            (let ((double (string-append half half)))
+                              (if (odd? n)
+                                  (string-append double s)
+                                  double))))))))
+        (loop k)))))
 
+(define (string . chars)
+  (list->string chars))
+
+(define (expt base power)
+  (cond
+    ((zero? power) 1)
+    ((integer? power)
+     (if (< power 0)
+         (/ 1 (expt base (- power)))
+         (letrec ((loop (lambda (b p)
+                          (cond
+                            ((= p 1) b)
+                            ((even? p) (loop (* b b) (quotient p 2)))
+                            (else (* b (loop (* b b) (quotient p 2))))))))
+           (loop base power))))
+    (else
+     (let ((fl-base (if (flonum? base) base (integer->flonum base)))
+           (fl-power (if (flonum? power) power (integer->flonum power))))
+       (%exp (fl* fl-power (%log fl-base)))))))
 ;; ASCII Character operations
 (define (char? x) (and (integer? x) (>= x 0) (<= x 127)))
 

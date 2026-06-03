@@ -1,7 +1,7 @@
 (define-library (scheme base)
   (export
     ;; Core Primitives
-    + - * = < > <= >= eq? integer? boolean? symbol? pair? null? string? procedure?
+    + - * / = < > <= >= eq? integer? boolean? symbol? pair? null? string? procedure?
     error call/cc raise collect-garbage vector? vector-length vector-ref
     vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref
     bytevector-u8-set! make-bytevector string-append code->string
@@ -9,11 +9,11 @@
 
     ;; Derived Procedures
     not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv list? number?
-    zero? positive? negative? odd? even? abs max min list list-tail list-ref write newline
+    zero? positive? negative? odd? even? abs max min list list-tail list-ref write newline expt
     caar cdar cadr cddr caddr cdddr cadddr
     open-input-file open-output-file close-port close-input-port close-output-port
     read-char write-char port? eof-object? current-input-port current-output-port
-    vector->list list->vector vector vector-copy vector-fill! string->list list->string string-copy string=? substring
+    vector->list list->vector vector vector-copy vector-fill! string->list list->string string-copy string=? substring make-string string
     char? char=? char<? char>? char<=? char>=? char-alphabetic? char-numeric? char-whitespace?
     char-upper-case? char-lower-case? char-upcase char-downcase char-ci=? char-ci<? char-ci>? char-ci<=? char-ci>=?
     promise? make-promise force delay delay-force

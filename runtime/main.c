@@ -205,6 +205,18 @@ intptr_t scheme_current_output_port() {
     return global_stdout_port;
 }
 
+intptr_t scheme_set_current_input_port(intptr_t port) {
+    intptr_t old = global_stdin_port;
+    global_stdin_port = port;
+    return old;
+}
+
+intptr_t scheme_set_current_output_port(intptr_t port) {
+    intptr_t old = global_stdout_port;
+    global_stdout_port = port;
+    return old;
+}
+
 intptr_t allocate_port(FILE* fp, intptr_t name) {
     uint8_t* free_ptr = r15;
     if (free_ptr + 24 > r14) {
@@ -768,6 +780,50 @@ intptr_t parse_datum(FILE* stream) {
         int c2 = getc(stream);
         if (c2 == 't') return 111;
         if (c2 == 'f') return 47;
+        if (c2 == '\\') {
+            int c3 = getc(stream);
+            if (c3 == EOF) {
+                fprintf(stderr, "Parser Error: Unterminated character literal\n");
+                exit(1);
+            }
+            
+            int next_c = getc(stream);
+            if (next_c == EOF || next_c == ' ' || next_c == '\t' || next_c == '\n' || next_c == '\r' ||
+                next_c == '(' || next_c == ')' || next_c == ';' || next_c == '\'' ||
+                next_c == '`' || next_c == ',') {
+                if (next_c != EOF) {
+                    ungetc(next_c, stream);
+                }
+                return (intptr_t)((uint8_t)c3 << 3);
+            }
+            
+            char char_name[64];
+            char_name[0] = c3;
+            char_name[1] = next_c;
+            int char_len = 2;
+            while (1) {
+                int next_c2 = getc(stream);
+                if (next_c2 == EOF) break;
+                if (next_c2 == ' ' || next_c2 == '\t' || next_c2 == '\n' || next_c2 == '\r' ||
+                    next_c2 == '(' || next_c2 == ')' || next_c2 == ';' || next_c2 == '\'' ||
+                    next_c2 == '`' || next_c2 == ',') {
+                    ungetc(next_c2, stream);
+                    break;
+                }
+                if (char_len < 63) {
+                    char_name[char_len++] = next_c2;
+                }
+            }
+            char_name[char_len] = '\0';
+            
+            if (strcmp(char_name, "space") == 0) return (intptr_t)(' ' << 3);
+            if (strcmp(char_name, "newline") == 0) return (intptr_t)('\n' << 3);
+            if (strcmp(char_name, "tab") == 0) return (intptr_t)('\t' << 3);
+            if (strcmp(char_name, "return") == 0) return (intptr_t)('\r' << 3);
+            
+            fprintf(stderr, "Parser Error: Unknown character literal name #\\%s\n", char_name);
+            exit(1);
+        }
         if (c2 == '(') {
             int c3 = next_char(stream);
             if (c3 == ')') {
