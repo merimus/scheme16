@@ -143,3 +143,48 @@ When custom collection is triggered:
 1. If `debug-boolean` is `#t`, the runtime prints the GC type and occupancy statistics of the Nursery and Old Generation spaces.
 2. The runtime escalates the collection to a Major GC automatically if a Minor GC is requested but the remaining free space in the Old Generation is smaller than the Nursery size (preventing out-of-memory errors during promotion).
 3. Stack walking is governed precisely by the compiler-generated stackmaps for the safe points corresponding to the arguments to the `collect-garbage` call.
+
+---
+
+## 10. GDB Debugging Extensions
+
+To facilitate low-level debugging of compiled Scheme16 programs, a suite of Python-powered GDB extensions is provided in the repository.
+
+### 1. Enabling GDB Extensions
+
+The root directory contains a `.gdbinit` file that automatically loads the extension script `tools/scheme16_gdb.py`. To allow GDB to load this local file automatically, ensure you have the directory added to your safe path in your global GDB configuration (typically `~/.config/gdb/gdbinit` or `~/.gdbinit`):
+
+```gdb
+add-auto-load-safe-path /usr/local/google/home/merimus/gemini/scheme16/.gdbinit
+```
+
+Alternatively, you can manually load the extensions when launching GDB:
+
+```bash
+gdb -ix .gdbinit ./build/gc_type_host
+```
+
+### 2. Available Debugging Commands
+
+* **`scheme-print` (aliases: `sprint`, `sp`)**
+  * **Usage**: `sprint <expression>` or `sp <expression>`
+  * **Description**: Evaluates `<expression>` as an integer value and decodes it according to Scheme16's tagged object representations. It prints the values as standard S-expressions.
+  * **Examples**:
+    * `sp $rax` — Prints the decoded Scheme value currently in register `%rax`.
+    * `sp *(intptr_t*)($rbp - 8)` — Prints the Scheme value stored at a stack slot.
+
+* **`scheme-backtrace` (alias: `sbt`)**
+  * **Usage**: `sbt`
+  * **Description**: Traverses the active Scheme execution stack frames starting from the current `%rbp`. It parses return addresses, queries the statically compiled `scheme_stackmaps` and active dynamic shared objects (DSOs) stackmaps, and prints:
+    1. Active stack frame return addresses with associated code symbols.
+    2. Count of active local variables and arguments.
+    3. Decoded Scheme values for each active local variable root slot and outgoing argument root slot.
+  * **Note**: Very useful when investigating GC roots or stack corruption.
+
+* **`scheme-heap` (alias: `sheap`)**
+  * **Usage**: `sheap`
+  * **Description**: Displays the bounds, current allocator pointers, and memory occupancy stats (used bytes / capacity bytes and percentage) for the following heap regions:
+    * **Nursery**: Monitored via `nursery_start`, `nursery_end`, and the `$r15` register.
+    * **Active Old Generation**: Monitored via `old_gen_active_start`, `old_gen_active_free`, and `old_gen_active_end`.
+    * **Inactive Old Generation**: Monitored via `old_gen_inactive_start` and `old_gen_inactive_end`.
+
