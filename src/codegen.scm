@@ -121,8 +121,9 @@
                                                               (loop loop (+ i 1) (- current-si 8)))
                                                             #f))))
                                         (loop loop 0 start-si))))
-                 (emit-expr (lambda (expr env si)
-                              (cond
+                 (emit-expr (lambda (expr env si . rest)
+                              (let ((tail? (if (null? rest) #f (car rest))))
+                                (cond
              ((eq? (car expr) 'Int)
               (let ((val (cadr expr)))
                 (emit-instructions (list (list 'movq (list 'imm (* val 8)) '%rax)) port)))
@@ -767,10 +768,10 @@
                                  port))
             
             ((eq? (car expr) 'Let)
-             (emit-let expr env si port emit-expr ctx))
+             (emit-let expr env si port emit-expr ctx tail?))
             
             ((eq? (car expr) 'Letrec)
-             (emit-letrec expr env si port emit-expr ctx))
+             (emit-letrec expr env si port emit-expr ctx tail?))
             
             ((eq? (car expr) 'If)
               (let ((test (cadr expr))
@@ -778,15 +779,15 @@
                     (alternate (cadddr expr)))
                 (let ((label-alt (gensym))
                       (label-done (gensym)))
-                 (emit-expr test env si)
+                  (emit-expr test env si #f)
                   (emit-instructions (list '(cmpq (imm 47) %rax)
                                            (list 'je label-alt))
                                      port)
-                 (emit-expr consequent env si)
+                  (emit-expr consequent env si tail?)
                   (emit-instructions (list (list 'jmp label-done)
                                            (list 'label label-alt))
                                      port)
-                  (emit-expr alternate env si)
+                  (emit-expr alternate env si tail?)
                   (emit-instructions (list (list 'label label-done)) port))))
             
             ((eq? (car expr) 'Lambda)
@@ -890,8 +891,8 @@
                    (emit-instructions (list (list 'label label-done)) port))))
             
             ((eq? (car expr) 'App)
-             (emit-app expr env si port emit-expr ctx))
-            (else (error 'codegen_unknown_expression expr))))))
+             (emit-app expr env si port emit-expr ctx tail?))
+             (else (error 'codegen_unknown_expression expr)))))))
         
         (let* ((min-si (max-stack-depth ast -16))
                (abs-si (- 0 min-si))

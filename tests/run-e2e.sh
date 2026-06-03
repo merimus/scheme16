@@ -136,6 +136,9 @@ Active Local Slots Count: 14, FrameSize: 14, ArgSlots: 0
     "(fl>= 1.5 2.5)|#f"
     "(do ((i 0 (+ i 1)) (sum 0 (+ sum i))) ((= i 5) sum))|10"
     "(do ((i 1 (+ i 1))) ((> i 3) 'done))|done"
+    "(letrec ((loop (lambda (n) (if (= n 0) 'done (loop (- n 1)))))) (loop 1000000))|done"
+    "(letrec ((is-even? (lambda (n) (if (= n 0) #t (is-odd? (- n 1))))) (is-odd? (lambda (n) (if (= n 0) #f (is-even? (- n 1)))))) (is-even? 1000000))|#t"
+    "(letrec ((sum (lambda (a b c d e f g h sum-val) (if (= a 0) sum-val (sum (- a 1) b c d e f g h (+ sum-val 1)))))) (sum 100000 2 3 4 5 6 7 8 0))|100000"
 )
 
 echo "Starting Scheme16 Parallel E2E Test Suite on Host..."
