@@ -117,3 +117,29 @@ For example:
 SCHEME16_GC_VALIDATE=1 ./build/paraffins
 ```
 
+---
+
+## 9. Programmable Custom Garbage Collection
+
+To support custom control over garbage collection cycles and diagnostics, the `collect-garbage` primitive has been enhanced to accept up to two optional parameters.
+
+### 1. Scheme-Level Interface
+```scheme
+(collect-garbage [type-symbol] [debug-boolean])
+```
+* **`type-symbol`** (Optional): Specifies the GC cycle type. Can be `'minor` or `'major` (or `#f`). Default is `'major`.
+* **`debug-boolean`** (Optional): A boolean flag (e.g. `#t` or `#f`) indicating whether to enable GC validation checks and print verbose stats before and after the GC cycle. Default is `#f`.
+
+Examples:
+```scheme
+(collect-garbage)                   ;; Executes a standard Major GC
+(collect-garbage 'minor)            ;; Executes a Minor GC (promotes nursery)
+(collect-garbage 'major #t)         ;; Executes a Major GC with verbose diagnostics
+(collect-garbage 'minor #t)         ;; Executes a Minor GC with verbose diagnostics
+```
+
+### 2. Runtime Behavior
+When custom collection is triggered:
+1. If `debug-boolean` is `#t`, the runtime prints the GC type and occupancy statistics of the Nursery and Old Generation spaces.
+2. The runtime escalates the collection to a Major GC automatically if a Minor GC is requested but the remaining free space in the Old Generation is smaller than the Nursery size (preventing out-of-memory errors during promotion).
+3. Stack walking is governed precisely by the compiler-generated stackmaps for the safe points corresponding to the arguments to the `collect-garbage` call.
