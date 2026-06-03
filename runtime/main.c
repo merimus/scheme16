@@ -39,6 +39,8 @@ uint8_t* nursery_end = NULL;
 
 uint8_t* old_gen_space1 = NULL;
 uint8_t* old_gen_space2 = NULL;
+uint64_t old_gen_size = 0;
+
 
 uint8_t* old_gen_active_start = NULL;
 uint8_t* old_gen_active_free = NULL;
@@ -1403,6 +1405,88 @@ void scheme_trigger_stackmap_dump() {
 }
 
 int gc_verbose = -1;
+int gc_validate = -1;
+
+int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr) {
+    if (gc_validate == -1) {
+        gc_validate = getenv("SCHEME16_GC_VALIDATE") ? 1 : 0;
+    }
+    if (!gc_validate) return 1;
+
+    if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) return 1; // Not a heap pointer, valid
+
+    uint8_t* ptr = (uint8_t*)(val - HEAP_PTR_TAG);
+
+    int valid = 1;
+
+    // 1. Alignment Check
+    if (((uintptr_t)ptr & 7) != 0) {
+        fprintf(stderr, "GC ERROR: Misaligned heap pointer 0x%lx in slot %p (%s)\n", (unsigned long)val, slot_addr, context_msg);
+        valid = 0;
+    }
+
+    // 2. Bounds Check
+    if (valid) {
+        int in_nursery = (ptr >= nursery_start && ptr < nursery_end);
+        int in_old_gen_active = (ptr >= old_gen_active_start && ptr < old_gen_active_end);
+        int in_old_gen_inactive = (ptr >= old_gen_inactive_start && ptr < old_gen_inactive_end);
+        if (!in_nursery && !in_old_gen_active && !in_old_gen_inactive) {
+            fprintf(stderr, "GC ERROR: Out-of-bounds heap pointer 0x%lx in slot %p (%s)\n", (unsigned long)val, slot_addr, context_msg);
+            valid = 0;
+        }
+    }
+
+    // 3. Header Integrity Check
+    if (valid) {
+        uint64_t* hdr_ptr = (uint64_t*)(ptr - 8);
+        uint64_t header = *hdr_ptr;
+
+        if (header & (1ULL << 63)) { // Forwarding pointer
+            intptr_t f_val = (intptr_t)(header & ~(1ULL << 63));
+            if ((f_val & HEAP_PTR_MASK) != HEAP_PTR_TAG) {
+                fprintf(stderr, "GC ERROR: Bad forwarding tag 0x%lx in header at %p for pointer 0x%lx (%s)\n", (unsigned long)f_val, hdr_ptr, (unsigned long)val, context_msg);
+                valid = 0;
+            } else {
+                uint8_t* f_ptr = (uint8_t*)(f_val - HEAP_PTR_TAG);
+                if (((uintptr_t)f_ptr & 7) != 0) {
+                    fprintf(stderr, "GC ERROR: Misaligned forwarding pointer 0x%lx in header at %p (%s)\n", (unsigned long)f_val, hdr_ptr, context_msg);
+                    valid = 0;
+                } else if ((f_ptr < old_gen_space1 || f_ptr >= old_gen_space1 + old_gen_size) &&
+                           (f_ptr < old_gen_space2 || f_ptr >= old_gen_space2 + old_gen_size)) {
+                    // Note: old_gen max size limit checking
+                    fprintf(stderr, "GC ERROR: Forwarding pointer 0x%lx points outside Old Gen spaces (%s)\n", (unsigned long)f_val, context_msg);
+                    valid = 0;
+                }
+            }
+        } else { // Regular header
+            uint64_t type = header & HEAP_TYPE_MASK;
+            uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
+
+            if (type > 9) { // TYPE_COMPLEX is 9
+                fprintf(stderr, "GC ERROR: Invalid object type %ld in header 0x%lx at %p for pointer 0x%lx (%s)\n",
+                        (long)type, (unsigned long)header, hdr_ptr, (unsigned long)val, context_msg);
+                valid = 0;
+            } else {
+                uint64_t nursery_size = nursery_end - nursery_start;
+                uint64_t max_size = nursery_size > old_gen_size ? nursery_size : old_gen_size;
+                if (payload_size > max_size) {
+                    fprintf(stderr, "GC ERROR: Absurd payload size %ld in header 0x%lx at %p for pointer 0x%lx (%s)\n",
+                            (long)payload_size, (unsigned long)header, hdr_ptr, (unsigned long)val, context_msg);
+                    valid = 0;
+                }
+            }
+        }
+    }
+
+    if (!valid) {
+        extern void scheme_trigger_stackmap_dump(void);
+        scheme_trigger_stackmap_dump();
+        abort();
+    }
+
+    return 1;
+}
+
 int gc_in_major_cycle = 0;
 void scheme_collect_garbage_major();
 
@@ -1435,6 +1519,7 @@ uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
 
 intptr_t forward(intptr_t val) {
     if (!is_heap_ptr(val)) return val;
+    validate_heap_pointer(val, "forwarding val", NULL);
     
     void* old_ptr = (void*)(val - HEAP_PTR_TAG);
     if (!should_forward(old_ptr)) return val;
@@ -1573,6 +1658,7 @@ void scheme_collect_garbage_internal() {
     // Forward the global current exception handler if it points to the heap!
     extern intptr_t scheme_current_handler;
     if (is_heap_ptr(scheme_current_handler)) {
+        validate_heap_pointer(scheme_current_handler, "global current exception handler during GC", &scheme_current_handler);
         scheme_current_handler = forward(scheme_current_handler);
     }
 
@@ -1580,9 +1666,11 @@ void scheme_collect_garbage_internal() {
     extern intptr_t global_stdin_port;
     extern intptr_t global_stdout_port;
     if (is_heap_ptr(global_stdin_port)) {
+        validate_heap_pointer(global_stdin_port, "global stdin port during GC", &global_stdin_port);
         global_stdin_port = forward(global_stdin_port);
     }
     if (is_heap_ptr(global_stdout_port)) {
+        validate_heap_pointer(global_stdout_port, "global stdout port during GC", &global_stdout_port);
         global_stdout_port = forward(global_stdout_port);
     }
 
@@ -1615,6 +1703,7 @@ void scheme_collect_garbage_internal() {
                     fflush(stderr);
                 }
                 if (is_heap_ptr(val)) {
+                    validate_heap_pointer(val, "stack local slot during GC", slot_ptr);
                     *slot_ptr = forward(val);
                 }
             }
@@ -1627,6 +1716,7 @@ void scheme_collect_garbage_internal() {
                     fflush(stderr);
                 }
                 if (is_heap_ptr(val)) {
+                    validate_heap_pointer(val, "stack arg slot during GC", slot_ptr);
                     *slot_ptr = forward(val);
                 }
             }
@@ -1647,6 +1737,7 @@ void scheme_collect_garbage_internal() {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 intptr_t val = *slot_ptr;
                 if (is_heap_ptr(val)) {
+                    validate_heap_pointer(val, "stack entry slot during GC", slot_ptr);
                     *slot_ptr = forward(val);
                 }
             }
@@ -1666,13 +1757,22 @@ void scheme_collect_garbage_internal() {
         
         if (type == TYPE_PAIR || type == TYPE_RATIONAL || type == TYPE_COMPLEX) {
             // Pair, Rational, Complex: 2-word payloads containing Scheme pointers/values
-            payload[0] = forward(payload[0]);
-            payload[1] = forward(payload[1]);
+            if (is_heap_ptr(payload[0])) {
+                validate_heap_pointer(payload[0], "pair/rational/complex slot 0 during heap scan", &payload[0]);
+                payload[0] = forward(payload[0]);
+            }
+            if (is_heap_ptr(payload[1])) {
+                validate_heap_pointer(payload[1], "pair/rational/complex slot 1 during heap scan", &payload[1]);
+                payload[1] = forward(payload[1]);
+            }
         } else if (type == TYPE_CLOSURE) {
             // Closure: skip slot 0, forward captured vars
             uint64_t captured_count = (payload_size / 8) - 1;
             for (uint64_t i = 0; i < captured_count; i++) {
-                payload[1 + i] = forward(payload[1 + i]);
+                if (is_heap_ptr(payload[1 + i])) {
+                    validate_heap_pointer(payload[1 + i], "closure captured variable during heap scan", &payload[1 + i]);
+                    payload[1 + i] = forward(payload[1 + i]);
+                }
             }
         } else if (type == TYPE_CONTINUATION) {
             // Continuation stack-walk
@@ -1695,6 +1795,7 @@ void scheme_collect_garbage_internal() {
                         intptr_t* slot_ptr = (intptr_t*)curr_copied - 1 - j;
                         intptr_t val = *slot_ptr;
                         if (is_heap_ptr(val)) {
+                            validate_heap_pointer(val, "continuation stack local during heap scan", slot_ptr);
                             *slot_ptr = forward(val);
                         }
                     }
@@ -1703,6 +1804,7 @@ void scheme_collect_garbage_internal() {
                         intptr_t* slot_ptr = (intptr_t*)curr_copied - sm->frame_size_in_words - 1 - j;
                         intptr_t val = *slot_ptr;
                         if (is_heap_ptr(val)) {
+                            validate_heap_pointer(val, "continuation stack arg during heap scan", slot_ptr);
                             *slot_ptr = forward(val);
                         }
                     }
@@ -1710,15 +1812,21 @@ void scheme_collect_garbage_internal() {
                 
                 w_curr = (void**)curr_copied[0];
             }
-        } else if (type == 4) {
+        } else if (type == TYPE_VECTOR) {
             // Vector: scan and forward every slot
             uint64_t element_count = payload_size / 8;
             for (uint64_t i = 0; i < element_count; i++) {
-                payload[i] = forward(payload[i]);
+                if (is_heap_ptr(payload[i])) {
+                    validate_heap_pointer(payload[i], "vector element during heap scan", &payload[i]);
+                    payload[i] = forward(payload[i]);
+                }
             }
-        } else if (type == 7) {
+        } else if (type == TYPE_PORT) {
             // Port: forward filename (payload[1]), skip raw FILE* (payload[0])
-            payload[1] = forward(payload[1]);
+            if (is_heap_ptr(payload[1])) {
+                validate_heap_pointer(payload[1], "port filename during heap scan", &payload[1]);
+                payload[1] = forward(payload[1]);
+            }
         }
 
         
@@ -1809,7 +1917,7 @@ int main(int argc, char** argv) {
     nursery_start = malloc(nursery_size);
     nursery_end = nursery_start + nursery_size;
     
-    uint64_t old_gen_size = 1024 * 1024; // Default 1MB
+    old_gen_size = 1024 * 1024; // Default 1MB
     char* env_old_gen = getenv("SCHEME16_OLD_GEN_SIZE");
     if (env_old_gen) {
         old_gen_size = strtoull(env_old_gen, NULL, 10);

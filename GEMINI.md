@@ -92,3 +92,28 @@ $$\text{stackmap\_entry\_t} = (\text{label}, \text{local\_count}, \text{frame\_s
 * **`arg_count`**: Tracks the count of outgoing active arguments pushed below the current stack frame.
 
 This allows the GC stack walker to skip the uninitialized region within the frame and precisely walk local and argument slot roots separately. All 109 E2E tests and the 5 Gabriel benchmarks now pass flawlessly.
+
+---
+
+## 8. Runtime Heap Pointer Validator
+To dynamically diagnose memory corruption and pointer misalignments (such as those encountered during the `paraffins` GC benchmark debug cycles), a runtime heap pointer validator has been integrated into the C runtime.
+
+### 1. Verification Mechanism
+When enabled, the validator (`validate_heap_pointer`) checks every heap pointer encountered during garbage collection heap scanning, stack walking, and forwarding:
+1. **Pointer Tag Check**: Validates that `(val & 7) == 1`.
+2. **Alignment Check**: Validates that the payload address `val - 1` is 8-byte aligned.
+3. **Bounds Check**: Validates that the pointer is within active nursery or old gen limits.
+4. **Header Integrity Check**: Validates that type tags are within range (`type <= TYPE_COMPLEX`) and that the payload size does not exceed the maximum allowed space bounds. If forwarded, confirms that the target forwarding pointer is also aligned and within old gen bounds.
+
+If any invariant check fails, the runtime prints a detailed diagnostic error specifying the exact heap slot address and context, dumps the call stack using compiler stackmaps, and aborts execution.
+
+### 2. Controlling Environment Flag
+The validator is disabled by default to avoid runtime overhead. It can be enabled at runtime by setting the following environment variable:
+```bash
+SCHEME16_GC_VALIDATE=1
+```
+For example:
+```bash
+SCHEME16_GC_VALIDATE=1 ./build/paraffins
+```
+
