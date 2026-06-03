@@ -209,7 +209,7 @@
               ;; Call minor GC
               (let ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
                     (arg-count (calculate-stackmap-arg-count si 0 current-frame-size-in-words-box)))
-                (set-car! stackmaps-box (cons (list label-ret local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
+                (register-stackmap! stackmaps-box label-ret local-count (car current-frame-size-in-words-box) arg-count))
               (emit-c-call-with-label "scheme_collect_garbage" label-ret port)
               
               (emit-instructions (list (list 'label label-ok)
@@ -317,6 +317,19 @@
                                         (emit-c-call "scheme_arity_error" port)
                                         (emit-instructions (list (list 'label label-arity-ok)) port))
                                       
+                                      ;; Zero unused register slots at runtime
+                                      (letrec ((emit-unused-zeroer (lambda (idx labels)
+                                                                     (if (< idx 6)
+                                                                         (let ((lbl (car labels)))
+                                                                           (emit-instructions (list (list 'cmpq (list 'imm (+ idx 1)) '%rax)
+                                                                                                    (list 'jge lbl)
+                                                                                                    (list 'movq '(imm 19) (list 'offset (- 0 (* (+ idx 2) 8)) '%rbp))
+                                                                                                    (list 'label lbl))
+                                                                                              port)
+                                                                           (emit-unused-zeroer (+ idx 1) (cdr labels)))
+                                                                         #f))))
+                                        (emit-unused-zeroer 0 (list (gensym) (gensym) (gensym) (gensym) (gensym) (gensym))))
+                                      
                                       (let ((label-no-alloc (gensym))
                                             (label-nursery-ok (gensym))
                                             (label-loop-start (gensym))
@@ -339,9 +352,9 @@
                                                                  '(pushq %rbx))
                                                            port)
                                         
-                                        (let ((local-count fixed-count)
+                                        (let ((local-count word-count)
                                               (arg-count 0))
-                                          (set-car! stackmaps-box (cons (list label-gc-ret local-count word-count arg-count) (car stackmaps-box))))
+                                          (register-stackmap! stackmaps-box label-gc-ret local-count word-count arg-count))
                                         (emit-c-call-with-label "scheme_collect_garbage" label-gc-ret port)
                                         
                                         (emit-instructions (list '(popq %rbx)
@@ -411,7 +424,7 @@
               ;; Call minor GC
               (let ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
                     (arg-count (calculate-stackmap-arg-count si 0 current-frame-size-in-words-box)))
-                (set-car! stackmaps-box (cons (list label-ret local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
+                (register-stackmap! stackmaps-box label-ret local-count (car current-frame-size-in-words-box) arg-count))
               (emit-c-call-with-label "scheme_collect_garbage" label-ret port)
               
               (emit-instructions (list (list 'label label-ok)
@@ -524,7 +537,7 @@
                          (arg-count-for-sm (if (< arg-count 7)
                                                (calculate-stackmap-arg-count si 0 current-frame-size-in-words-box)
                                                (calculate-stackmap-arg-count (- si (* (- arg-count 6) 8)) 0 current-frame-size-in-words-box))))
-                    (set-car! stackmaps-box (cons (list label-ret local-count (car current-frame-size-in-words-box) arg-count-for-sm) (car stackmaps-box))))
+                    (register-stackmap! stackmaps-box label-ret local-count (car current-frame-size-in-words-box) arg-count-for-sm))
                   
                   (emit-instructions (list (list 'movq (list 'imm (* arg-count 8)) '%rax)
                                            '(raw "    call *-1(%r10)\n")

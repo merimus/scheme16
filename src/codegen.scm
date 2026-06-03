@@ -1007,6 +1007,7 @@
                           (local-count (cadr sm))
                           (frame-size-in-words (caddr sm))
                           (arg-count (cadddr sm)))
+                      (validate-stackmap-invariants label local-count frame-size-in-words arg-count)
                       (display "    .quad " port)
                       (display label port)
                       (display "\n" port)

@@ -58,7 +58,7 @@
                (local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
                (arg-count (calculate-stackmap-arg-count (- si 16) 0 current-frame-size-in-words-box))
                (stackmaps-box (cadr ctx)))
-          (set-car! stackmaps-box (cons (list label-ret local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
+          (register-stackmap! stackmaps-box label-ret local-count (car current-frame-size-in-words-box) arg-count))
         (emit-c-call-with-label "scheme_collect_garbage" label-ret port)
         
         (emit-instructions (list (list 'label label-ok)
@@ -219,7 +219,7 @@
                (local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
                (arg-count (calculate-stackmap-arg-count (- si 16) 0 current-frame-size-in-words-box))
                (stackmaps-box (cadr ctx)))
-          (set-car! stackmaps-box (cons (list label-ret local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
+          (register-stackmap! stackmaps-box label-ret local-count (car current-frame-size-in-words-box) arg-count))
         (emit-c-call-with-label "scheme_collect_garbage" label-ret port)
         
         (emit-instructions (list (list 'label label-ok)
@@ -250,7 +250,7 @@
                (local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
                (arg-count (calculate-stackmap-arg-count (- si 16) 0 current-frame-size-in-words-box))
                (stackmaps-box (cadr ctx)))
-          (set-car! stackmaps-box (cons (list label-ret local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
+          (register-stackmap! stackmaps-box label-ret local-count (car current-frame-size-in-words-box) arg-count))
         (emit-c-call-with-label "scheme_collect_garbage" label-ret port)
         
         (emit-instructions (list (list 'label label-ok)
