@@ -56,7 +56,12 @@ def parse_sexprs(text):
                     elif c == '"':
                         in_string = False
                 else:
-                    if c == '"':
+                    if c == ';':
+                        while idx < len(text) and text[idx] != '\n':
+                            idx += 1
+                        idx += 1
+                        continue
+                    elif c == '"':
                         in_string = True
                     elif c == '(':
                         depth += 1
@@ -115,9 +120,13 @@ def main():
     codegen_memory_body = extract_begin_body('src/codegen/memory.scm')
     codegen_body = extract_begin_body('src/codegen.scm')
     library_body = extract_begin_body('src/scheme16/library.scm')
+    with open('src/scheme/read.scm', 'r') as f:
+        read_body = f.read()
+    with open('src/scheme/file.scm', 'r') as f:
+        file_body = f.read()
     compile_body = get_compile_sexprs('src/compile.scm')
     
-    combined = f"{macro_body}\n\n{parse_body}\n\n{simplify_body}\n\n{analysis_body}\n\n{codegen_dsl_body}\n\n{codegen_stackmap_body}\n\n{codegen_arithmetic_body}\n\n{codegen_closure_body}\n\n{codegen_memory_body}\n\n{codegen_body}\n\n{library_body}\n\n{compile_body}"
+    combined = f"{macro_body}\n\n{parse_body}\n\n{simplify_body}\n\n{analysis_body}\n\n{codegen_dsl_body}\n\n{codegen_stackmap_body}\n\n{codegen_arithmetic_body}\n\n{codegen_closure_body}\n\n{codegen_memory_body}\n\n{codegen_body}\n\n{library_body}\n\n{read_body}\n\n{file_body}\n\n{compile_body}"
     sexprs = parse_sexprs(combined)
     
     bindings = [
@@ -160,7 +169,9 @@ def main():
         "(vector->list (lambda (vec) (let ((len (vector-length vec))) (letrec ((loop (lambda (i acc vec) (if (< i 0) acc (loop (- i 1) (cons (vector-ref vec i) acc) vec))))) (loop (- len 1) '() vec)))))",
         "(list->vector (lambda (lst) (let ((len (length lst))) (let ((vec (make-vector len #f))) (letrec ((loop (lambda (i curr vec) (if (null? curr) vec (begin (vector-set! vec i (car curr)) (loop (+ i 1) (cdr curr) vec)))))) (loop 0 lst vec))))))",
         "(nan? (lambda (x) (%nan? x)))",
-        "(infinite? (lambda (x) (%infinite? x)))"
+        "(infinite? (lambda (x) (%infinite? x)))",
+        "(list->string (lambda (lst) (if (null? lst) \"\" (string-append (code->string (car lst)) (list->string (cdr lst))))))",
+        "(substring (lambda (str start end) (letrec ((loop (lambda (i) (if (>= i end) \"\" (string-append (code->string (string-ref-int str i)) (loop (+ i 1))))))) (loop start))))"
     ]
     body_exprs = []
     
@@ -182,10 +193,16 @@ def main():
                 # Target looks like (name args...)
                 target_inner = parse_sexprs(target[1:-1].strip())
                 name = target_inner[0]
-                args = " ".join(target_inner[1:])
-                body = " ".join(inner[1:])
-                if name != 'gensym':
-                    bindings.append(f"({name} (lambda ({args}) {body}))")
+                if len(target_inner) > 1 and target_inner[1] == '.':
+                    args_str = target_inner[2]
+                    body = " ".join(inner[1:])
+                    if name != 'gensym':
+                        bindings.append(f"({name} (lambda {args_str} {body}))")
+                else:
+                    args = " ".join(target_inner[1:])
+                    body = " ".join(inner[1:])
+                    if name != 'gensym':
+                        bindings.append(f"({name} (lambda ({args}) {body}))")
             else:
                 # name val
                 name = target

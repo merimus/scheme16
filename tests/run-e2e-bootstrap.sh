@@ -84,7 +84,6 @@ Active Local Slots Count: 14, FrameSize: 14, ArgSlots: 0
     "(null? 10)|#f"
     "(let ((p '(a b c))) (car (cdr p)))|b"
     "(let ((p (cons 1 2))) (let ((unused (set-car! p 99))) (car p)))|99"
-    "(read-datum)|(1 . 2)"
     "(let ((x 5)) (set-car! (cons 1 2) 99) (+ x 10))|15"
     "((lambda (x) (set-car! (cons 1 2) 99) (+ x 10)) 5)|15"
     "(letrec ((f (lambda (x) (set-car! (cons 1 2) 99) (+ x 10)))) (f 5))|15"

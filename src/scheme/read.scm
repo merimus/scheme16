@@ -126,43 +126,65 @@
      (fl/ (integer->flonum 0) (integer->flonum 0)))
     (else
      (let ((len (string-length str)))
-       (letrec ((find-dot (lambda (i)
-                             (cond
-                               ((= i len) #f)
-                               ((= (char->integer (string-ref str i)) 46) i) ; '.'
-                               (else (find-dot (+ i 1)))))))
-         (let ((dot-idx (find-dot 0)))
-           (if (not dot-idx)
-               #f
-               (let ((int-part (substring str 0 dot-idx))
-                     (frac-part (substring str (+ dot-idx 1) len)))
-                 (let ((sign (if (and (> (string-length int-part) 0)
-                                      (= (char->integer (string-ref int-part 0)) 45)) ; '-'
-                                 -1.0
-                                 1.0)))
-                   (let ((abs-int-str (if (and (> (string-length int-part) 0)
-                                               (let ((v (char->integer (string-ref int-part 0))))
-                                                 (or (= v 43) (= v 45)))) ; '+' or '-'
-                                          (substring int-part 1 (string-length int-part))
-                                          int-part)))
-                     (let ((int-val (parse-exact-integer abs-int-str)))
-                       (if (not int-val)
-                           #f
-                           (letrec ((parse-frac (lambda (i acc divisor)
-                                                  (if (= i (string-length frac-part))
-                                                      acc
-                                                      (let ((c (string-ref frac-part i)))
-                                                        (if (my-char-numeric? c)
-                                                            (let ((digit-val (integer->flonum (digit-char->integer c))))
-                                                              (parse-frac (+ i 1)
-                                                                          (fl+ acc (fl/ digit-val divisor))
-                                                                          (fl* divisor 10.0)))
-                                                            #f))))))
-                             (let ((frac-val (parse-frac 0 0.0 10.0)))
-                               (if (not frac-val)
-                                   #f
-                                   (fl* (integer->flonum sign)
-                                        (fl+ (integer->flonum int-val) frac-val)))))))))))))))))
+       (letrec ((find-e (lambda (i)
+                          (cond
+                            ((= i len) #f)
+                            ((let ((val (char->integer (string-ref str i))))
+                               (or (= val 101) (= val 69))) ; 'e' or 'E'
+                             i)
+                            (else (find-e (+ i 1)))))))
+         (let ((e-idx (find-e 0)))
+           (let ((mantissa-str (if e-idx (substring str 0 e-idx) str))
+                 (exponent-str (if e-idx (substring str (+ e-idx 1) len) "")))
+             (let ((exp-val (if (string=? exponent-str "")
+                                0
+                                (parse-exact-integer exponent-str))))
+               (if (not exp-val)
+                   #f
+                   (let ((m-len (string-length mantissa-str)))
+                     (letrec ((find-dot (lambda (i)
+                                           (cond
+                                             ((= i m-len) #f)
+                                             ((= (char->integer (string-ref mantissa-str i)) 46) i) ; '.'
+                                             (else (find-dot (+ i 1)))))))
+                       (let ((dot-idx (find-dot 0)))
+                         (let ((int-part (if dot-idx (substring mantissa-str 0 dot-idx) mantissa-str))
+                               (frac-part (if dot-idx (substring mantissa-str (+ dot-idx 1) m-len) "")))
+                           (let ((sign (if (and (> (string-length int-part) 0)
+                                                (= (char->integer (string-ref int-part 0)) 45)) ; '-'
+                                           -1
+                                           1)))
+                             (let ((abs-int-str (if (and (> (string-length int-part) 0)
+                                                         (let ((v (char->integer (string-ref int-part 0))))
+                                                           (or (= v 43) (= v 45)))) ; '+' or '-'
+                                                    (substring int-part 1 (string-length int-part))
+                                                    int-part)))
+                               (let ((int-val (if (string=? abs-int-str "")
+                                                  0
+                                                  (parse-exact-integer abs-int-str))))
+                                 (if (not int-val)
+                                     #f
+                                     (letrec ((parse-frac (lambda (i acc divisor)
+                                                            (if (= i (string-length frac-part))
+                                                                acc
+                                                                (let ((c (string-ref frac-part i)))
+                                                                  (if (my-char-numeric? c)
+                                                                      (let ((digit-val (integer->flonum (digit-char->integer c))))
+                                                                        (parse-frac (+ i 1)
+                                                                                    (fl+ acc (fl/ digit-val divisor))
+                                                                                    (fl* divisor 10.0)))
+                                                                      #f))))))
+                                       (let ((frac-val (parse-frac 0 0.0 10.0)))
+                                         (if (not frac-val)
+                                             #f
+                                             (let ((mantissa-val (fl* (integer->flonum sign)
+                                                                      (fl+ (integer->flonum int-val) frac-val))))
+                                               (letrec ((pow10 (lambda (e acc)
+                                                                 (cond
+                                                                   ((= e 0) acc)
+                                                                   ((> e 0) (pow10 (- e 1) (fl* acc 10.0)))
+                                                                   (else (pow10 (+ e 1) (fl/ acc 10.0)))))))
+                                                 (fl* mantissa-val (pow10 exp-val 1.0))))))))))))))))))))))))
 
 ;; Atomic Token Parser Dispatcher
 (define (parse-token str)

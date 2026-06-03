@@ -1,7 +1,7 @@
 (import (scheme base) (scheme write) (scheme file) (scheme read) (scheme cxr))
 
 (define (primitive? sym)
-  (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? error quote read-datum gensym display current-output-port symbol->string)))
+  (memq sym '(add1 sub1 + - let letrec if = < > cons car cdr set-car! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? error quote gensym display current-output-port symbol->string)))
 
 (define (all-symbols? lst)
   (cond ((null? lst) #t)
@@ -35,7 +35,6 @@
                ((eq? (car datum) 'cdr) (list 'Cdr (parse (cadr datum))))
                ((eq? (car datum) 'set-car!) (list 'SetCar (parse (cadr datum)) (parse (caddr datum))))
                ((eq? (car datum) 'trigger-stackmap-dump) (list 'TriggerStackmapDump))
-               ((eq? (car datum) 'read-datum) (list 'ReadDatum))
                ((eq? (car datum) 'let)
                 (list 'Let (map (lambda (b) (list (car b) (parse (cadr b)))) (cadr datum)) (parse (caddr datum))))
                ((eq? (car datum) 'letrec)

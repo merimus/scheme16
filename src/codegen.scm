@@ -510,22 +510,6 @@
             
             ((eq? (car expr) 'SetCdr)
              (emit-set-cdr expr env si port emit-expr))
-             
-             ((eq? (car expr) 'ReadDatum)
-              (let ((label (gensym)))
-                (let ((local-count (calculate-stackmap-local-count))
-                      (arg-count (calculate-stackmap-arg-count si 0)))
-                  (set-car! stackmaps-box (cons (list label local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
-                (emit-c-call-with-label "scheme_read_datum" label port)))
-            
-            ((eq? (car expr) 'ReadFile)
-             (emit-expr (cadr expr) env si)
-             (emit-instructions (list '(movq %rax %rdi)) port)
-             (let ((label (gensym)))
-               (let ((local-count (calculate-stackmap-local-count))
-                     (arg-count (calculate-stackmap-arg-count si 0)))
-                 (set-car! stackmaps-box (cons (list label local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
-               (emit-c-call-with-label "scheme_read_file" label port)))
             
             ((eq? (car expr) 'StringAppend)
              (emit-expr (cadr expr) env si)

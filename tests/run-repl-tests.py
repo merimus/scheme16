@@ -95,8 +95,8 @@ def run_all_tests():
         # Send expression to REPL
         os.write(m, (expr + "\n").encode("utf-8"))
         
-        # If test is read-datum, feed it the input
-        if expr == "(read-datum)":
+        # If test is read, feed it the input
+        if expr == "(read)":
             time.sleep(0.05)
             os.write(m, b"(1 . 2)\n")
             

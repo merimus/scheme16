@@ -166,7 +166,7 @@
 (define (main args)
   (reset-macro-env!)
   (if (null? (cdr args))
-      (let ((datum (read-datum)))
+      (let ((datum (read)))
         (let ((wrapped (list 'letrec
                              '((+ (lambda (a b) (%bin+ a b)))
                                (- (lambda (a b) (%bin- a b)))

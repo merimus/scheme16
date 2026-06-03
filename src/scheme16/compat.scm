@@ -1,10 +1,9 @@
 (define-library (scheme16 compat)
-  (export string-ref-int code->string read-file gensym read-datum flonum? flonum->string)
+  (export string-ref-int code->string read-file gensym flonum? flonum->string)
   (import (scheme base)
           (scheme file)
           (scheme read))
   (begin
-    (define read-datum read)
     (define (flonum? x)
       (and (number? x) (not (exact? x))))
     (define (flonum->string x)

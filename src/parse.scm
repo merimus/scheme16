@@ -3,7 +3,7 @@
   (import (scheme base) (scheme cxr))
   (begin
     (define (parse-primitive? sym)
-      (memq sym '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote read-datum gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char read-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector read-file string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum open-input-file open-output-file close-port close-input-port close-output-port port? eof-object? current-input-port %primitive-call/cc set! allocate-rational allocate-complex real-part imag-part numerator denominator rational? complex? real? flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy quasiquote unquote unquote-splicing %set-current-input-port! %set-current-output-port!)))
+      (memq sym '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char read-char integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum open-input-file open-output-file close-port close-input-port close-output-port port? eof-object? current-input-port %primitive-call/cc set! allocate-rational allocate-complex real-part imag-part numerator denominator rational? complex? real? flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy quasiquote unquote unquote-splicing %set-current-input-port! %set-current-output-port!)))
 
     
     (define (all-symbols? lst)
@@ -200,14 +200,6 @@
             (if (= (length datum) 1)
                 (list 'CurrentJiffy)
                 (error 'parse_current-jiffy_expects_0_args datum)))
-           ((eq? (car datum) 'read-datum)
-            (if (= (length datum) 1)
-                (list 'ReadDatum)
-                (error 'parse_read-datum_expects_0_args datum)))
-           ((eq? (car datum) 'read-file)
-            (if (= (length datum) 2)
-                (list 'ReadFile (parse (cadr datum)))
-                (error 'parse_read-file_expects_1_arg datum)))
            ((eq? (car datum) 'string-append)
             (if (= (length datum) 3)
                 (list 'StringAppend (parse (cadr datum)) (parse (caddr datum)))
