@@ -1871,6 +1871,78 @@ void scheme_collect_garbage_major() {
     gc_in_major_cycle = 0;
 }
 
+void scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
+    int is_major = (type != get_symbol("minor") && type != 47); // default to major (if not 'minor and not #f)
+    int is_debug = (debug_val == 111); // #t is 111
+    
+    if (is_debug) {
+        fprintf(stderr, "[GC-DEBUG] Manual GC Triggered: Type=%s, Debug=True\n", is_major ? "MAJOR" : "MINOR");
+        uint64_t nursery_size = nursery_end - nursery_start;
+        uint64_t nursery_used = r15 - nursery_start;
+        uint64_t old_gen_used = old_gen_active_free - old_gen_active_start;
+        uint64_t old_gen_total = old_gen_active_end - old_gen_active_start;
+        fprintf(stderr, "[GC-DEBUG] Before GC: Nursery Used: %lu/%lu B, Old Gen Used: %lu/%lu B\n", 
+                (unsigned long)nursery_used, (unsigned long)nursery_size, (unsigned long)old_gen_used, (unsigned long)old_gen_total);
+    }
+    
+    int old_gc_validate = gc_validate;
+    if (is_debug) {
+        gc_validate = 1;
+    }
+    
+    if (is_major) {
+        gc_in_major_cycle = 1;
+        
+        uint8_t* temp_start = old_gen_active_start;
+        uint8_t* temp_end = old_gen_active_end;
+        
+        old_gen_active_start = old_gen_inactive_start;
+        old_gen_active_end = old_gen_inactive_end;
+        old_gen_active_free = old_gen_active_start;
+        
+        old_gen_inactive_start = temp_start;
+        old_gen_inactive_end = temp_end;
+        
+        scheme_collect_garbage_internal();
+        
+        gc_in_major_cycle = 0;
+    } else {
+        uint64_t nursery_size = nursery_end - nursery_start;
+        if (old_gen_active_end - old_gen_active_free < nursery_size) {
+            if (is_debug) {
+                fprintf(stderr, "[GC-DEBUG] Low Old Gen space. Escalating minor GC to Major GC...\n");
+            }
+            gc_in_major_cycle = 1;
+            uint8_t* temp_start = old_gen_active_start;
+            uint8_t* temp_end = old_gen_active_end;
+            old_gen_active_start = old_gen_inactive_start;
+            old_gen_active_end = old_gen_inactive_end;
+            old_gen_active_free = old_gen_active_start;
+            old_gen_inactive_start = temp_start;
+            old_gen_inactive_end = temp_end;
+            
+            scheme_collect_garbage_internal();
+            gc_in_major_cycle = 0;
+        } else {
+            scheme_collect_garbage_internal();
+        }
+    }
+    
+    asm("movq %0, %%r15" : : "r"(nursery_start));
+    asm("movq %0, %%r14" : : "r"(nursery_end));
+    
+    gc_validate = old_gc_validate;
+    
+    if (is_debug) {
+        uint64_t nursery_size = nursery_end - nursery_start;
+        uint64_t nursery_used = r15 - nursery_start;
+        uint64_t old_gen_used = old_gen_active_free - old_gen_active_start;
+        uint64_t old_gen_total = old_gen_active_end - old_gen_active_start;
+        fprintf(stderr, "[GC-DEBUG] After GC: Nursery Used: %lu/%lu B, Old Gen Used: %lu/%lu B\n", 
+                (unsigned long)nursery_used, (unsigned long)nursery_size, (unsigned long)old_gen_used, (unsigned long)old_gen_total);
+    }
+}
+
 intptr_t scheme_execute_repl_so(const char* so_path) {
     void* handle = dlopen(so_path, RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {

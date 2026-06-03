@@ -183,9 +183,15 @@
                 (list 'TriggerStackmapDump)
                 (error 'parse_trigger-stackmap-dump_expects_0_args datum)))
            ((eq? (car datum) 'collect-garbage)
-            (if (= (length datum) 1)
-                (list 'CollectGarbage)
-                (error 'parse_collect-garbage_expects_0_args datum)))
+            (cond
+              ((= (length datum) 1)
+               (list 'CollectGarbage (list 'LitSym 'major) (list 'Bool #f)))
+              ((= (length datum) 2)
+               (list 'CollectGarbage (parse (cadr datum)) (list 'Bool #f)))
+              ((= (length datum) 3)
+               (list 'CollectGarbage (parse (cadr datum)) (parse (caddr datum))))
+              (else
+               (error 'parse_collect-garbage_expects_0_to_2_args datum))))
            ((eq? (car datum) '%current-second)
             (if (= (length datum) 1)
                 (list 'CurrentSecond)

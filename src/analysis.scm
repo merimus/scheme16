@@ -94,7 +94,7 @@
           ((eq? (car expr) 'FileExists) (fv (cadr expr)))
           ((eq? (car expr) 'DeleteFile) (fv (cadr expr)))
           ((eq? (car expr) 'TriggerStackmapDump) '())
-          ((eq? (car expr) 'CollectGarbage) '())
+          ((eq? (car expr) 'CollectGarbage) (append (free-vars (cadr expr) bound) (free-vars (caddr expr) bound)))
           ((eq? (car expr) 'CallCC) (fv (cadr expr)))
           ((eq? (car expr) 'WithExceptionHandler) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'Raise) (fv (cadr expr)))
@@ -166,7 +166,7 @@
         ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort))
          (max-stack-depth (cadr expr) si))
         
-        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr MakeRational MakeRectangular Atan2))
+        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual MakeVector MakeBytevector VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr MakeRational MakeRectangular Atan2 CollectGarbage))
          (let ((depth1 (max-stack-depth (cadr expr) si))
                (depth2 (max-stack-depth (caddr expr) (- si 8))))
            (if (< depth1 depth2) depth1 depth2)))
@@ -219,8 +219,7 @@
         ((eq? (car expr) 'LitSym)
          si)
          
-        ((or (eq? (car expr) 'TriggerStackmapDump)
-             (eq? (car expr) 'CollectGarbage))
+        ((eq? (car expr) 'TriggerStackmapDump)
          si)
         
         (else
@@ -234,7 +233,7 @@
          (let ((tag (car ast)))
            (cond
              ;; Leaves
-             ((memq tag '(Int Flonum Bool LitStr Var Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump CollectGarbage ReadDatum CurrentSecond CurrentJiffy))
+             ((memq tag '(Int Flonum Bool LitStr Var Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy))
               ast)
 
              ;; Unary
@@ -242,7 +241,7 @@
               (list tag (analyze-rec (cadr ast) bound)))
 
              ;; Binary
-             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef MakeVector MakeBytevector WithExceptionHandler MakeRational MakeRectangular Atan2))
+             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef MakeVector MakeBytevector WithExceptionHandler MakeRational MakeRectangular Atan2 CollectGarbage))
               (list tag (analyze-rec (cadr ast) bound) (analyze-rec (caddr ast) bound)))
 
              ;; Ternary
