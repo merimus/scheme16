@@ -2,7 +2,7 @@
 # Gabriel Benchmarks Runner with Runtime & Memory limits
 set -e
 
-BENCHMARKS=("tak" "takl" "div" "destruct" "deriv" "nqueens" "ctak_gc" "nboyer" "sboyer")
+BENCHMARKS=("tak" "takl" "div" "destruct" "deriv" "nqueens" "ctak_gc" "nboyer" "sboyer" "mazefun" "nestedloop")
 NURSERY_LIMIT=${NURSERY_LIMIT:-16777216} # Default 16MB nursery size
 TIMEOUT_LIMIT="20s"   # 20 seconds timeout
 
@@ -24,12 +24,14 @@ for b in "${BENCHMARKS[@]}"; do
     gcc -g -Wall -no-pie -rdynamic -DSTANDALONE runtime/main.c "build/$b.s" -o "build/$b" -ldl -lm
     
     # 3. Execute with timeout and nursery limits
+    cp tests/gabriel/input.txt .
     START_TIME=$(date +%s.%N)
     set +e
     RESULT=$(SCHEME16_NURSERY_SIZE=$NURSERY_LIMIT SCHEME16_OLD_GEN_SIZE=1073741824 timeout $TIMEOUT_LIMIT "./build/$b" 2>&1)
     EXIT_CODE=$?
     set -e
     END_TIME=$(date +%s.%N)
+    rm -f input.txt
     
     CLEAN_RESULT=$(echo "$RESULT" | grep -v "^\[GC\]" || true)
     if [ $EXIT_CODE -eq 0 ]; then
