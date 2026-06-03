@@ -1804,8 +1804,20 @@ void scheme_collect_garbage_internal() {
             void** w_curr = (void**)scheme_rbp;
             void* curr_ret_addr = (void*)payload[3];
             
-            while (w_curr != NULL && w_curr < (void**)scheme_stack_bottom) {
+            while (w_curr != NULL) {
                 void** curr_copied = (void**)((uint8_t*)w_curr + stack_offset);
+                if (w_curr == (void**)scheme_stack_bottom) {
+                    extern intptr_t scheme_entry_frame_size;
+                    for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
+                        intptr_t* slot_ptr = (intptr_t*)curr_copied - 1 - j;
+                        intptr_t val = *slot_ptr;
+                        if (is_heap_ptr(val)) {
+                            validate_heap_pointer(val, "continuation stack entry slot during GC", slot_ptr);
+                            *slot_ptr = forward(val);
+                        }
+                    }
+                    break;
+                }
                 void* next_ret_addr = curr_copied[1];
                 
                 stackmap_entry_t* sm = get_stackmap_entry(curr_ret_addr);
@@ -2001,7 +2013,7 @@ int main(int argc, char** argv) {
     // setbuf(stdout, NULL);
     global_argc = argc;
     global_argv = argv;
-    uint64_t nursery_size = 16384; // Default 16KB for general running
+    uint64_t nursery_size = 1024 * 1024; // Default 1MB for general running
     char* env_size = getenv("SCHEME16_NURSERY_SIZE");
     if (env_size) {
         nursery_size = strtoull(env_size, NULL, 10);
@@ -2010,7 +2022,7 @@ int main(int argc, char** argv) {
     nursery_start = malloc(nursery_size);
     nursery_end = nursery_start + nursery_size;
     
-    old_gen_size = 1024 * 1024; // Default 1MB
+    old_gen_size = 8 * 1024 * 1024; // Default 8MB
     char* env_old_gen = getenv("SCHEME16_OLD_GEN_SIZE");
     if (env_old_gen) {
         old_gen_size = strtoull(env_old_gen, NULL, 10);

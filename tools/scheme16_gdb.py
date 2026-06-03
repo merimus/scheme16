@@ -1,4 +1,76 @@
 import gdb
+import struct
+
+symbols_cache = {}
+cached_static_count = None
+
+def get_static_symbol_count():
+    global cached_static_count
+    if cached_static_count is not None:
+        return cached_static_count
+    try:
+        val = int(gdb.parse_and_eval("static_symbol_count"))
+        if val > 0:
+            cached_static_count = val
+            return val
+    except gdb.error:
+        pass
+    
+    # Fallback to linear scan of symbol_names
+    try:
+        count = 0
+        while True:
+            ptr_val = int(gdb.parse_and_eval(f"symbol_names[{count}]"))
+            if ptr_val == 0:
+                break
+            count += 1
+        cached_static_count = count
+        return count
+    except gdb.error:
+        cached_static_count = 0
+        return 0
+
+def decode_symbol(sym_id):
+    if sym_id in symbols_cache:
+        return symbols_cache[sym_id]
+        
+    static_count = get_static_symbol_count()
+    
+    try:
+        inf = gdb.selected_inferior()
+        if sym_id < static_count:
+            sym_name_ptr = int(gdb.parse_and_eval(f"symbol_names[{sym_id}]"))
+            if sym_name_ptr != 0:
+                s_bytes = bytearray()
+                addr = sym_name_ptr
+                while len(s_bytes) < 1000:
+                    b = inf.read_memory(addr, 1)[0]
+                    if b == 0:
+                        break
+                    s_bytes.append(b)
+                    addr += 1
+                name = s_bytes.decode("utf-8", errors="replace")
+                symbols_cache[sym_id] = name
+                return name
+        else:
+            dyn_idx = sym_id - static_count
+            dyn_name_ptr = int(gdb.parse_and_eval(f"dynamic_symbols[{dyn_idx}]"))
+            if dyn_name_ptr != 0:
+                s_bytes = bytearray()
+                addr = dyn_name_ptr
+                while len(s_bytes) < 1000:
+                    b = inf.read_memory(addr, 1)[0]
+                    if b == 0:
+                        break
+                    s_bytes.append(b)
+                    addr += 1
+                name = s_bytes.decode("utf-8", errors="replace")
+                symbols_cache[sym_id] = name
+                return name
+    except Exception as e:
+        return f"#<symbol ID={sym_id} (error: {e})>"
+        
+    return f"#<symbol ID={sym_id}>"
 
 def decode_value(val):
     return decode_value_inner(val, set(), 0)
@@ -30,15 +102,17 @@ def decode_value_inner(val, visited, depth):
         # Prevent infinite recursion / cycles
         if payload_addr in visited:
             return f"#<cycle-ref 0x{val & 0xffffffffffffffff:x}>"
-        if depth > 10:
+        if depth > 4:
             return "..."
             
         visited.add(payload_addr)
         
-        # Read the header: located 8 bytes before payload
         try:
-            header_val = int(gdb.parse_and_eval(f"*(uint64_t*)({payload_addr} - 8)"))
-        except gdb.error as e:
+            inf = gdb.selected_inferior()
+            # Read the header: located 8 bytes before payload
+            header_bytes = inf.read_memory(payload_addr - 8, 8)
+            header_val = struct.unpack("<Q", header_bytes)[0]
+        except Exception as e:
             return f"#<invalid-heap-ptr 0x{val & 0xffffffffffffffff:x} (error: {e})>"
             
         type_tag = header_val & 15
@@ -46,15 +120,16 @@ def decode_value_inner(val, visited, depth):
         
         if type_tag == 0: # TYPE_PAIR
             try:
-                car = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr})"))
-                cdr = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr} + 8)"))
+                pair_bytes = inf.read_memory(payload_addr, 16)
+                car, cdr = struct.unpack("<qq", pair_bytes)
                 return f"({decode_value_inner(car, visited.copy(), depth + 1)} . {decode_value_inner(cdr, visited.copy(), depth + 1)})"
-            except gdb.error:
+            except Exception:
                 return f"#<pair at 0x{payload_addr:x}>"
         elif type_tag == 1: # TYPE_CLOSURE
             captured_count = (payload_size // 8) - 1
             try:
-                code_ptr = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr})"))
+                code_ptr_bytes = inf.read_memory(payload_addr, 8)
+                code_ptr = struct.unpack("<q", code_ptr_bytes)[0]
                 sym = gdb.execute(f"info symbol {code_ptr}", to_string=True).strip()
                 if "No symbol" in sym:
                     sym = f"0x{code_ptr:x}"
@@ -62,15 +137,16 @@ def decode_value_inner(val, visited, depth):
                     sym = sym.split()[0]
                 
                 captured = []
-                for i in range(captured_count):
-                    cap_val = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr} + 8 + {i*8})"))
-                    captured.append(decode_value_inner(cap_val, visited.copy(), depth + 1))
+                if captured_count > 0:
+                    cap_bytes = inf.read_memory(payload_addr + 8, captured_count * 8)
+                    for i in range(captured_count):
+                        cap_val = struct.unpack("<q", cap_bytes[i*8 : i*8 + 8])[0]
+                        captured.append(decode_value_inner(cap_val, visited.copy(), depth + 1))
                 return f"#<closure code={sym} captured=[{', '.join(captured)}]>"
-            except gdb.error:
+            except Exception:
                 return f"#<closure at 0x{payload_addr:x}>"
         elif type_tag == 2: # TYPE_STRING
             try:
-                inf = gdb.selected_inferior()
                 s_bytes = bytearray()
                 addr = payload_addr
                 while len(s_bytes) < 1000:
@@ -88,18 +164,19 @@ def decode_value_inner(val, visited, depth):
             element_count = payload_size // 8
             elements = []
             try:
-                for i in range(element_count):
-                    if i >= 10:
-                        elements.append("...")
-                        break
-                    el_val = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr} + {i*8})"))
-                    elements.append(decode_value_inner(el_val, visited.copy(), depth + 1))
+                read_count = min(element_count, 10)
+                if read_count > 0:
+                    elements_bytes = inf.read_memory(payload_addr, read_count * 8)
+                    for i in range(read_count):
+                        el_val = struct.unpack("<q", elements_bytes[i*8 : i*8 + 8])[0]
+                        elements.append(decode_value_inner(el_val, visited.copy(), depth + 1))
+                if element_count > 10:
+                    elements.append("...")
                 return f"#({ ' '.join(elements) })"
-            except gdb.error:
+            except Exception:
                 return f"#<vector size={element_count} at 0x{payload_addr:x}>"
         elif type_tag == 5: # TYPE_BYTEVECTOR
             try:
-                inf = gdb.selected_inferior()
                 b_data = inf.read_memory(payload_addr, min(payload_size, 20))
                 b_list = [str(int(b)) for b in b_data]
                 if payload_size > 20:
@@ -109,28 +186,30 @@ def decode_value_inner(val, visited, depth):
                 return f"#<bytevector size={payload_size} at 0x{payload_addr:x}>"
         elif type_tag == 6: # TYPE_FLONUM
             try:
-                fl_val = float(gdb.parse_and_eval(f"*(double*)({payload_addr})"))
+                fl_bytes = inf.read_memory(payload_addr, 8)
+                fl_val = struct.unpack("<d", fl_bytes)[0]
                 return str(fl_val)
-            except gdb.error:
+            except Exception:
                 return f"#<flonum at 0x{payload_addr:x}>"
         elif type_tag == 7: # TYPE_PORT
             try:
-                name_ptr = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr} + 8)"))
+                port_bytes = inf.read_memory(payload_addr + 8, 8)
+                name_ptr = struct.unpack("<q", port_bytes)[0]
                 name_str = decode_value_inner(name_ptr, visited.copy(), depth + 1)
                 return f"#<port name={name_str}>"
-            except gdb.error:
+            except Exception:
                 return f"#<port at 0x{payload_addr:x}>"
         elif type_tag == 8: # TYPE_RATIONAL
             try:
-                num = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr})"))
-                den = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr} + 8)"))
+                rational_bytes = inf.read_memory(payload_addr, 16)
+                num, den = struct.unpack("<qq", rational_bytes)
                 return f"{decode_value_inner(num, visited.copy(), depth + 1)}/{decode_value_inner(den, visited.copy(), depth + 1)}"
-            except gdb.error:
+            except Exception:
                 return f"#<rational at 0x{payload_addr:x}>"
         elif type_tag == 9: # TYPE_COMPLEX
             try:
-                real = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr})"))
-                imag = int(gdb.parse_and_eval(f"*(intptr_t*)({payload_addr} + 8)"))
+                complex_bytes = inf.read_memory(payload_addr, 16)
+                real, imag = struct.unpack("<qq", complex_bytes)
                 imag_str = decode_value_inner(imag, visited.copy(), depth + 1)
                 sign_str = ""
                 is_positive = False
@@ -142,17 +221,19 @@ def decode_value_inner(val, visited, depth):
                         is_positive = True
                 elif (imag & 7) == 1:
                     try:
-                        imag_header = int(gdb.parse_and_eval(f"*(uint64_t*)({imag - 1} - 8)"))
+                        imag_header_bytes = inf.read_memory(imag - 1 - 8, 8)
+                        imag_header = struct.unpack("<Q", imag_header_bytes)[0]
                         if (imag_header & 15) == 6:
-                            imag_fl = float(gdb.parse_and_eval(f"*(double*)({imag - 1})"))
+                            imag_fl_bytes = inf.read_memory(imag - 1, 8)
+                            imag_fl = struct.unpack("<d", imag_fl_bytes)[0]
                             if imag_fl >= 0.0:
                                 is_positive = True
-                    except gdb.error:
+                    except Exception:
                         pass
                 if is_positive:
                     sign_str = "+"
                 return f"{decode_value_inner(real, visited.copy(), depth + 1)}{sign_str}{imag_str}i"
-            except gdb.error:
+            except Exception:
                 return f"#<complex at 0x{payload_addr:x}>"
         else:
             return f"#<unknown-heap type={type_tag} size={payload_size} at 0x{payload_addr:x}>"
@@ -160,41 +241,7 @@ def decode_value_inner(val, visited, depth):
     # Symbol check
     elif (val & 0xFF) == 0x1F:
         sym_id = val >> 8
-        try:
-            static_count = 0
-            while True:
-                ptr_val = int(gdb.parse_and_eval(f"symbol_names[{static_count}]"))
-                if ptr_val == 0:
-                    break
-                static_count += 1
-            
-            if sym_id < static_count:
-                sym_name_ptr = int(gdb.parse_and_eval(f"symbol_names[{sym_id}]"))
-                inf = gdb.selected_inferior()
-                s_bytes = bytearray()
-                addr = sym_name_ptr
-                while len(s_bytes) < 1000:
-                    b = inf.read_memory(addr, 1)[0]
-                    if b == 0:
-                        break
-                    s_bytes.append(b)
-                    addr += 1
-                return s_bytes.decode("utf-8", errors="replace")
-            else:
-                dyn_idx = sym_id - static_count
-                dyn_name_ptr = int(gdb.parse_and_eval(f"dynamic_symbols[{dyn_idx}]"))
-                inf = gdb.selected_inferior()
-                s_bytes = bytearray()
-                addr = dyn_name_ptr
-                while len(s_bytes) < 1000:
-                    b = inf.read_memory(addr, 1)[0]
-                    if b == 0:
-                        break
-                    s_bytes.append(b)
-                    addr += 1
-                return s_bytes.decode("utf-8", errors="replace")
-        except gdb.error as e:
-            return f"#<symbol ID={sym_id} (error: {e})>"
+        return decode_symbol(sym_id)
             
     else:
         return f"#<unknown 0x{val & 0xffffffffffffffff:x}>"
@@ -202,35 +249,39 @@ def decode_value_inner(val, visited, depth):
 def load_stackmaps():
     stackmaps = {}
     try:
-        map_count_val = gdb.parse_and_eval("scheme_stackmaps[0]")
-        map_count = int(map_count_val)
+        inf = gdb.selected_inferior()
+        addr = int(gdb.parse_and_eval("&scheme_stackmaps"))
+        count_bytes = inf.read_memory(addr, 8)
+        map_count = struct.unpack("<Q", count_bytes)[0]
     except gdb.error:
         return stackmaps
     
-    for i in range(map_count):
-        base_idx = 1 + i * 4
+    if map_count > 0:
         try:
-            label = int(gdb.parse_and_eval(f"scheme_stackmaps[{base_idx}]"))
-            local_count = int(gdb.parse_and_eval(f"scheme_stackmaps[{base_idx + 1}]"))
-            frame_size = int(gdb.parse_and_eval(f"scheme_stackmaps[{base_idx + 2}]"))
-            arg_count = int(gdb.parse_and_eval(f"scheme_stackmaps[{base_idx + 3}]"))
-            stackmaps[label] = (local_count, frame_size, arg_count)
-        except gdb.error:
-            break
+            entries_bytes = inf.read_memory(addr + 8, map_count * 32)
+            for i in range(map_count):
+                offset = i * 32
+                label, local_count, frame_size, arg_count = struct.unpack("<QQQQ", entries_bytes[offset:offset+32])
+                stackmaps[label] = (local_count, frame_size, arg_count)
+        except Exception:
+            pass
             
     try:
         so_count = int(gdb.parse_and_eval("dynamic_so_count"))
-        for j in range(so_count):
-            so_maps_ptr = int(gdb.parse_and_eval(f"dynamic_so_stackmaps[{j}]"))
-            if so_maps_ptr != 0:
-                dyn_count = int(gdb.parse_and_eval(f"*(uint64_t*){so_maps_ptr}"))
-                for i in range(dyn_count):
-                    addr_label = so_maps_ptr + 8 + i * 32
-                    label = int(gdb.parse_and_eval(f"*(uint64_t*){addr_label}"))
-                    local_count = int(gdb.parse_and_eval(f"*(uint64_t*)({addr_label} + 8)"))
-                    frame_size = int(gdb.parse_and_eval(f"*(uint64_t*)({addr_label} + 16)"))
-                    arg_count = int(gdb.parse_and_eval(f"*(uint64_t*)({addr_label} + 24)"))
-                    stackmaps[label] = (local_count, frame_size, arg_count)
+        if so_count > 0:
+            so_maps_array_addr = int(gdb.parse_and_eval("&dynamic_so_stackmaps"))
+            so_maps_ptrs_bytes = inf.read_memory(so_maps_array_addr, so_count * 8)
+            for j in range(so_count):
+                so_maps_ptr = struct.unpack("<Q", so_maps_ptrs_bytes[j*8 : j*8 + 8])[0]
+                if so_maps_ptr != 0:
+                    dyn_count_bytes = inf.read_memory(so_maps_ptr, 8)
+                    dyn_count = struct.unpack("<Q", dyn_count_bytes)[0]
+                    if dyn_count > 0:
+                        dyn_entries_bytes = inf.read_memory(so_maps_ptr + 8, dyn_count * 32)
+                        for i in range(dyn_count):
+                            offset = i * 32
+                            label, local_count, frame_size, arg_count = struct.unpack("<QQQQ", dyn_entries_bytes[offset : offset + 32])
+                            stackmaps[label] = (local_count, frame_size, arg_count)
     except gdb.error:
         pass
         
@@ -264,6 +315,7 @@ class SchemeBacktrace(gdb.Command):
         try:
             rbp_val = int(gdb.parse_and_eval("$rbp"))
             stack_bottom = int(gdb.parse_and_eval("scheme_stack_bottom"))
+            inf = gdb.selected_inferior()
         except gdb.error as e:
             print(f"Error accessing stack/registers (is the program running?): {e}")
             return
@@ -278,16 +330,18 @@ class SchemeBacktrace(gdb.Command):
         
         callee_frame = rbp_val
         try:
-            curr = int(gdb.parse_and_eval(f"*(void**){callee_frame}"))
-        except gdb.error:
+            curr_bytes = inf.read_memory(callee_frame, 8)
+            curr = struct.unpack("<Q", curr_bytes)[0]
+        except Exception:
             print("Failed to read frame chain from RBP.")
             return
             
         frame_num = 0
         while curr != 0:
             try:
-                ret_addr = int(gdb.parse_and_eval(f"*((void**){callee_frame} + 1)"))
-            except gdb.error:
+                ret_addr_bytes = inf.read_memory(callee_frame + 8, 8)
+                ret_addr = struct.unpack("<Q", ret_addr_bytes)[0]
+            except Exception:
                 print("Failed to read return address.")
                 break
                 
@@ -307,18 +361,20 @@ class SchemeBacktrace(gdb.Command):
                 for j in range(local_count):
                     try:
                         slot_addr = curr - 8 * (j + 1)
-                        val = int(gdb.parse_and_eval(f"*(intptr_t*){slot_addr}"))
+                        val_bytes = inf.read_memory(slot_addr, 8)
+                        val = struct.unpack("<q", val_bytes)[0]
                         print(f"      Local[-{j+1}] (0x{slot_addr:x}): {decode_value(val)}")
-                    except gdb.error:
+                    except Exception:
                         print(f"      Local[-{j+1}] error reading slot")
                         
                 # Print active argument slots
                 for j in range(arg_count):
                     try:
                         slot_addr = curr - 8 * (frame_size + 1 + j)
-                        val = int(gdb.parse_and_eval(f"*(intptr_t*){slot_addr}"))
+                        val_bytes = inf.read_memory(slot_addr, 8)
+                        val = struct.unpack("<q", val_bytes)[0]
                         print(f"      Arg[-{frame_size + 1 + j}] (0x{slot_addr:x}): {decode_value(val)}")
-                    except gdb.error:
+                    except Exception:
                         print(f"      Arg[-{frame_size + 1 + j}] error reading slot")
             else:
                 print(f"#{frame_num} RetAddr: 0x{ret_addr:x} ({sym_info}) -- [No stackmap registered]")
@@ -329,8 +385,9 @@ class SchemeBacktrace(gdb.Command):
                 
             callee_frame = curr
             try:
-                curr = int(gdb.parse_and_eval(f"*(void**){callee_frame}"))
-            except gdb.error:
+                curr_bytes = inf.read_memory(callee_frame, 8)
+                curr = struct.unpack("<Q", curr_bytes)[0]
+            except Exception:
                 print("Failed to follow frame pointer chain.")
                 break
             frame_num += 1

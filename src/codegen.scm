@@ -802,23 +802,21 @@
                    (set-car! stackmaps-box (cons (list label-capture local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
                  (emit-c-call-with-label "scheme_capture_continuation" label-capture port)
                  
-                 ;; 2. Push the Continuation object on stack
-                 (emit-instructions (list '(pushq %rax)) port)
+                 ;; 2. Store the Continuation object in slot si
+                 (emit-instructions (list (list 'movq '%rax (list 'offset si '%rbp))) port)
                  
                  ;; 3. Evaluate receiver and call it
                  (emit-expr receiver-expr env (- si 8))
                  (emit-instructions (list '(movq %rax %r10)) port)
                  
                  (let ((local-count (calculate-stackmap-local-count))
-                       (arg-count (calculate-stackmap-arg-count (- si 8) 1)))
+                       (arg-count (calculate-stackmap-arg-count (- si 8) 0)))
                     (set-car! stackmaps-box (cons (list label-call local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
-                   (emit-instructions (list '(movq (offset 0 %rsp) %rdi)) port)
-                   (emit-closure-call 1 port)
-                   (emit-instructions (list (list 'label label-call)
-                                            '(addq (imm 8) %rsp)
-                                            (list 'jmp label-restore)
-                                            (list 'label label-restore))
-                                      port))))
+                  (emit-instructions (list (list 'movq (list 'offset si '%rbp) '%rdi)) port)
+                  (emit-closure-call 1 port)
+                  (emit-instructions (list (list 'label label-call)
+                                           (list 'label label-restore))
+                                     port))))
                  
             ((eq? (car expr) 'WithExceptionHandler)
              (let ((handler-expr (cadr expr))

@@ -470,36 +470,50 @@
                 (label-ret (gensym))
                 (label-err (gensym))
                 (arg-count (length args)))
-            ;; 1. Evaluate and push args
-            (letrec ((eval-args (lambda (args current-si)
-                                  (if (not (null? args))
+            ;; 1. Evaluate all arguments and store them in their corresponding frame slots
+            (letrec ((eval-args (lambda (args-list idx current-si)
+                                  (if (not (null? args-list))
                                       (begin
-                                        (emit-expr (car args) env current-si)
-                                        (emit-instructions '((pushq %rax)) port)
-                                        (eval-args (cdr args) (- current-si 8)))
+                                        (emit-expr (car args-list) env current-si)
+                                        (emit-instructions (list (list 'movq '%rax (list 'offset current-si '%rbp))) port)
+                                        (eval-args (cdr args-list) (+ idx 1) (- current-si 8)))
                                       #f))))
-              (eval-args (reverse args) si))
-            
-            ;; 2. Evaluate proc
-            (emit-expr proc env (- si (* arg-count 8)))
-            (emit-instructions '((movq %rax %r10)) port)
-            
-            ;; Load registers with first min(arg-count, 6) arguments
+              (eval-args args 0 si))
+
+            ;; 2. Evaluate proc at the slot below all arguments
+            (let ((proc-si (- si (* arg-count 8))))
+              (emit-expr proc env proc-si)
+              (emit-instructions '((movq %rax %r10)) port))
+
+            ;; 3. Push excess arguments (arguments 7 to N) onto the stack in reverse order
+            (if (> arg-count 6)
+                (letrec ((push-loop (lambda (idx)
+                                      (if (>= idx 6)
+                                          (let ((arg-slot (- si (* idx 8))))
+                                            (emit-instructions (list (list 'movq (list 'offset arg-slot '%rbp) '%rax)
+                                                                     '(pushq %rax))
+                                                               port)
+                                            (push-loop (- idx 1)))
+                                          #f))))
+                  (push-loop (- arg-count 1)))
+                #f)
+
+            ;; 4. Load the first min(arg-count, 6) arguments into registers from their frame slots
             (let ((arg-regs '(%rdi %rsi %rdx %rcx %r8 %r9)))
-              (letrec ((loop (lambda (regs i)
-                               (if (and (< i arg-count) (not (null? regs)))
-                                   (begin
-                                     (emit-instructions (list (list 'movq (list 'offset (* i 8) '%rsp) (car regs))) port)
-                                     (loop (cdr regs) (+ i 1)))
-                                   #f))))
-                (loop arg-regs 0)))
-            
-            ;; Copy stack arguments for tail call if arg-count > 6
+              (letrec ((load-regs (lambda (regs idx)
+                                    (if (and (< idx arg-count) (not (null? regs)))
+                                        (let ((arg-slot (- si (* idx 8))))
+                                          (emit-instructions (list (list 'movq (list 'offset arg-slot '%rbp) (car regs))) port)
+                                          (load-regs (cdr regs) (+ idx 1)))
+                                        #f))))
+                (load-regs arg-regs 0)))
+
+            ;; 5. Copy stack arguments for tail call if arg-count > 6
             (if (and tail? (> arg-count 6))
                 (letrec ((copy-loop (lambda (idx)
                                       (if (< idx arg-count)
-                                          (begin
-                                            (emit-instructions (list (list 'movq (list 'offset (* idx 8) '%rsp) '%r11)
+                                          (let ((arg-slot (- si (* idx 8))))
+                                            (emit-instructions (list (list 'movq (list 'offset arg-slot '%rbp) '%r11)
                                                                      (list 'movq '%r11 (list 'offset (+ 16 (* (- idx 6) 8)) '%rbp)))
                                                                port)
                                             (copy-loop (+ idx 1)))
@@ -507,14 +521,7 @@
                   (copy-loop 6))
                 #f)
 
-            ;; Pre-reclaim stack space before call if not tail?
-            (if (not tail?)
-                (if (< arg-count 7)
-                    (emit-instructions (list (list 'addq (list 'imm (* arg-count 8)) '%rsp)) port)
-                    (emit-instructions (list (list 'addq (list 'imm 48) '%rsp)) port))
-                #f)
-            
-            ;; 3. Check pointer tag
+            ;; 6. Check pointer tag
             (emit-instructions (list '(movq %r10 %rax)
                                      '(andq (imm 7) %rax)
                                      '(cmpq (imm 1) %rax)
@@ -524,7 +531,7 @@
                                      '(cmpq (imm 3) %rax)
                                      (list 'je label-continuation))
                                port)
-            
+
             ;; Regular Closure call or jump
             (if tail?
                 (emit-instructions (list (list 'movq (list 'imm (* arg-count 8)) '%rax)
@@ -534,21 +541,19 @@
                                    port)
                 (begin
                   (let* ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
-                         (arg-count-for-sm (if (< arg-count 7)
-                                               (calculate-stackmap-arg-count si 0 current-frame-size-in-words-box)
-                                               (calculate-stackmap-arg-count (- si (* (- arg-count 6) 8)) 0 current-frame-size-in-words-box))))
+                         (arg-count-for-sm (if (> arg-count 6) (- arg-count 6) 0)))
                     (register-stackmap! stackmaps-box label-ret local-count (car current-frame-size-in-words-box) arg-count-for-sm))
-                  
+
                   (emit-instructions (list (list 'movq (list 'imm (* arg-count 8)) '%rax)
                                            '(raw "    call *-1(%r10)\n")
                                            (list 'label label-ret))
                                      port)
-                  
-                  ;; Post-reclaim stack space after call if arg-count > 6
+
+                  ;; Post-reclaim stack space after call if we pushed arguments
                   (if (> arg-count 6)
                       (emit-instructions (list (list 'addq (list 'imm (* (- arg-count 6) 8)) '%rsp)) port)
                       #f)))
-            
+
             (emit-instructions (list (list 'jmp label-done)
                                      (list 'label label-continuation)
                                      '(movq %rdi %rsi)
