@@ -994,7 +994,28 @@ intptr_t parse_datum(FILE* stream) {
 }
 
 intptr_t scheme_read_datum() {
-    return parse_datum(stdin);
+    intptr_t res = parse_datum(stdin);
+    while (1) {
+        int c = getc(stdin);
+        if (c == ' ' || c == '\t') {
+            continue;
+        }
+        if (c == '\n') {
+            break;
+        }
+        if (c == '\r') {
+            int c2 = getc(stdin);
+            if (c2 != '\n') {
+                ungetc(c2, stdin);
+            }
+            break;
+        }
+        if (c != EOF) {
+            ungetc(c, stdin);
+        }
+        break;
+    }
+    return res;
 }
 
 intptr_t scheme_read_file(intptr_t filepath_str) {
