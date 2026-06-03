@@ -53,11 +53,12 @@ Steps 1 through 11 have been fully implemented and verified using a strict TDD l
 - [x] **Step 13: Parallel Multiple-Values Bindings (`let-values` & `let*-values`)**: Upgraded derived binding macros to standard SRFI-11 implementations, supporting parallel evaluation, dotted list templates, and rest formals. Hardened bundler's `rename-expr` with syntax-safety guards on non-standard bindings, and resolved macro expander hygiene leaks on dotted and symbol parameter lists.
 - [x] **Step 14: Multi-Arity Lambdas (`case-lambda`)**: Developed standard library package `(scheme case-lambda)` supporting R7RS-compliant arity-based dispatch (proper/dotted/rest parameter lists) via hygienic macro expansion. Registered the library in system library graph and successfully verified passing performance under both the host Gauche compiler and bootstrapped Stage 3 compiler on the entire Chibi compliance test runner.
 - [x] **Step 15: System Interface Time & `(scheme time)`**: Added standard library `(scheme time)` exporting `current-second`, `current-jiffy`, and `jiffies-per-second`. Enhanced the C runtime reader with custom parsing logic for Scheme-style NaN and Infinity literals (`+nan.0`, `+inf.0`, `-inf.0`), resolved macro expander syntax and library loading structures, and verified 100% test passing status across all stages under TDD.
+- [x] **Step 16: Proper Tail-Call Optimization (TCO)**: Implemented standard tail-call elimination in code generation. Corrected register parameter tail jumps and stack argument copying in parent frame slots. Fixed register calling convention stack alignment offsets for regular calls with >6 arguments. Validated memory safety and constant-space stack usage on deep recursions, successfully executing 34 million iterations of the Gabriel `nestedloop` benchmark.
 
 ---
 
 ## 5. Project Success: Self-Hosting & Precise Generational GC Achieved!
-We have achieved the ultimate objective of the **Scheme16** compiler project. The compiler is fully self-hosting, compiling itself to produce mathematically identical stage 2 and stage 3 binaries under the System V AMD64 ABI with a precise, generational, moving Cheney garbage collector with Major GC reclaiming and statically compiled stackmaps. All 115 E2E integration and JIT REPL tests are passing perfectly.
+We have achieved the ultimate objective of the **Scheme16** compiler project. The compiler is fully self-hosting, compiling itself to produce mathematically identical stage 2 and stage 3 binaries under the System V AMD64 ABI with a precise, generational, moving Cheney garbage collector with Major GC reclaiming and statically compiled stackmaps. All 118 E2E integration and JIT REPL tests are passing perfectly.
 
 
 ---
