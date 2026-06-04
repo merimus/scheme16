@@ -356,17 +356,22 @@
                          (for-each (lambda (edge)
                                      (let ((from (car edge))
                                            (to (cdr edge)))
-                                       (if (and (memq from escaped-set) (not (memq to escaped-set)))
+                                        (cond
+                                          ((and (memq from escaped-set) (not (memq to escaped-set)))
                                            (begin
                                              (set! escaped-set (cons to escaped-set))
-                                             (set! new-changed? #t))
-                                           #f)))
+                                             (set! new-changed? #t)))
+                                          ((and (memq to escaped-set) (not (memq from escaped-set)))
+                                           (begin
+                                             (set! escaped-set (cons from escaped-set))
+                                             (set! new-changed? #t)))
+                                          (else #f))))
                                    deps)
-                         (loop new-changed?))
+                          (loop new-changed?))
                        escaped-set))))
           (loop #t))))
 
-    (define (annotate-letrec-escapes bindings body)
+    (define (annotate-letrec-escapes bindings body escaping-boxes)
       (let* ((lambda-bindings (collect-lambda-bindings bindings))
              (vars (map (lambda (x) (car x)) lambda-bindings)))
         (if (null? vars)
@@ -400,7 +405,10 @@
                        (let ((var (car b))
                              (val (cadr b)))
                          (if (memq var vars)
-                             (let ((escapes? (if (memq var final-escapes) #t #f)))
+                             (let ((escapes? (let ((box-entry (assoc var escaping-boxes)))
+                                               (if box-entry
+                                                   (or (memq var final-escapes) (car (cadr box-entry)))
+                                                   (memq var final-escapes)))))
                                (if (eq? (car val) 'Lambda)
                                    (list var (list 'Lambda 
                                                    (cadr val) 
@@ -418,86 +426,124 @@
                              b)))
                      bindings))))))
 
+    (define (construct-bindings-env bindings bound current-depth)
+      (let* ((escaping-boxes (map (lambda (b) (list (car b) (list #f))) bindings))
+             (new-bound (append (map (lambda (b)
+                                       (let ((var (car b))
+                                             (val (cadr b)))
+                                         (if (and (pair? val) (memq (car val) '(Lambda LambdaRest)))
+                                             (list var 'local-proc current-depth (cadr (assoc var escaping-boxes)))
+                                             (list var 'other))))
+                                     bindings)
+                                 bound)))
+        (cons new-bound escaping-boxes)))
+
     ;; 3. Recursive AST Analysis and Annotation Dispatcher
-    (define (analyze-rec ast bound)
+    (define (analyze-rec ast bound current-depth)
       (cond
         ((not (pair? ast)) ast)
         (else
          (let ((tag (car ast)))
            (cond
              ;; Leaves
-             ((memq tag '(Int Flonum Bool LitStr Var Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy))
+             ((memq tag '(Int Flonum Bool LitStr Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy))
               ast)
+
+             ((eq? tag 'Var)
+              (let ((sym (cadr ast)))
+                (let ((b (assoc sym bound)))
+                  (if (and b (eq? (cadr b) 'local-proc))
+                      (let ((defined-depth (caddr b))
+                            (box (cadddr b)))
+                        (if (> current-depth defined-depth)
+                            (begin
+                              ;; 1. Mark target ancestor as escaping
+                              (set-car! box #t)
+                              ;; 2. Mark current level candidates as escaping
+                              (for-each (lambda (entry)
+                                          (if (and (eq? (cadr entry) 'local-proc)
+                                                   (= (caddr entry) (- current-depth 1)))
+                                              (set-car! (cadddr entry) #t)
+                                              #f))
+                                        bound)
+                              #f)
+                            #f))
+                      #f))
+                ast))
 
              ;; Unary
              ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort))
-              (list tag (analyze-rec (cadr ast) bound)))
+              (list tag (analyze-rec (cadr ast) bound current-depth)))
 
              ;; Binary
              ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef BytevectorU8Ref MakeVector MakeBytevector WithExceptionHandler MakeRational MakeRectangular Atan2 CollectGarbage))
-              (list tag (analyze-rec (cadr ast) bound) (analyze-rec (caddr ast) bound)))
+              (list tag (analyze-rec (cadr ast) bound current-depth) (analyze-rec (caddr ast) bound current-depth)))
 
              ;; Ternary
              ((memq tag '(If))
               (list 'If
-                    (analyze-rec (cadr ast) bound)
-                    (analyze-rec (caddr ast) bound)
-                    (analyze-rec (cadddr ast) bound)))
+                    (analyze-rec (cadr ast) bound current-depth)
+                    (analyze-rec (caddr ast) bound current-depth)
+                    (analyze-rec (cadddr ast) bound current-depth)))
 
              ((memq tag '(VectorSet))
               (list 'VectorSet
-                    (analyze-rec (cadr ast) bound)
-                    (analyze-rec (caddr ast) bound)
-                    (analyze-rec (cadddr ast) bound)))
+                    (analyze-rec (cadr ast) bound current-depth)
+                    (analyze-rec (caddr ast) bound current-depth)
+                    (analyze-rec (cadddr ast) bound current-depth)))
 
              ((memq tag '(BytevectorU8Set))
               (list 'BytevectorU8Set
-                    (analyze-rec (cadr ast) bound)
-                    (analyze-rec (caddr ast) bound)
-                    (analyze-rec (cadddr ast) bound)))
+                    (analyze-rec (cadr ast) bound current-depth)
+                    (analyze-rec (caddr ast) bound current-depth)
+                    (analyze-rec (cadddr ast) bound current-depth)))
 
              ;; Let
              ((eq? tag 'Let)
               (let ((bindings (cadr ast))
                     (body (caddr ast)))
-                (let ((new-bound (append (map (lambda (x) (car x)) bindings) bound)))
-                  (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) bound))) bindings))
-                        (analyzed-body (analyze-rec body new-bound)))
-                    (let ((optimized-bindings (annotate-letrec-escapes analyzed-bindings analyzed-body)))
+                (let* ((env-res (construct-bindings-env bindings bound current-depth))
+                       (new-bound (car env-res))
+                       (escaping-boxes (cdr env-res)))
+                  (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) bound current-depth))) bindings))
+                        (analyzed-body (analyze-rec body new-bound current-depth)))
+                    (let ((optimized-bindings (annotate-letrec-escapes analyzed-bindings analyzed-body escaping-boxes)))
                       (list 'Let optimized-bindings analyzed-body))))))
 
              ;; Letrec (Annotated with free-vars)
              ((eq? tag 'Letrec)
               (let ((bindings (cadr ast))
                     (body (caddr ast)))
-                (let ((new-bound (append (map (lambda (x) (car x)) bindings) bound)))
-                  (let ((fvs (free-vars ast bound)))
-                    (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) new-bound))) bindings))
-                          (analyzed-body (analyze-rec body new-bound)))
-                      (let ((optimized-bindings (annotate-letrec-escapes analyzed-bindings analyzed-body)))
+                (let* ((env-res (construct-bindings-env bindings bound current-depth))
+                       (new-bound (car env-res))
+                       (escaping-boxes (cdr env-res)))
+                  (let ((fvs (free-vars ast (map (lambda (x) (car x)) bound))))
+                    (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) new-bound current-depth))) bindings))
+                          (analyzed-body (analyze-rec body new-bound current-depth)))
+                      (let ((optimized-bindings (annotate-letrec-escapes analyzed-bindings analyzed-body escaping-boxes)))
                         (list 'Letrec optimized-bindings analyzed-body fvs)))))))
 
              ;; Lambda (Annotated with free-vars and frame-size)
              ((eq? tag 'Lambda)
-               (let ((args (cadr ast))
-                     (body (caddr ast)))
-                 (let ((new-bound (append args bound)))
-                   (let ((fvs (free-vars ast '()))
-                         (analyzed-body (analyze-rec body new-bound)))
-                    (let* ((depth (quotient (- 0 (max-stack-depth analyzed-body 0)) 8))
-                           (arg-count (length args))
-                           (reg-count (if (< arg-count 6) arg-count 6))
-                           (word-count (align-even (+ (+ reg-count 2) depth))))
-                      (list 'Lambda args analyzed-body fvs word-count #t))))))
+              (let ((args (cadr ast))
+                    (body (caddr ast)))
+                (let ((new-bound (append (map (lambda (a) (list a 'other)) args) bound)))
+                  (let ((fvs (free-vars ast '()))
+                        (analyzed-body (analyze-rec body new-bound (+ current-depth 1))))
+                   (let* ((depth (quotient (- 0 (max-stack-depth analyzed-body 0)) 8))
+                          (arg-count (length args))
+                          (reg-count (if (< arg-count 6) arg-count 6))
+                          (word-count (align-even (+ (+ reg-count 2) depth))))
+                     (list 'Lambda args analyzed-body fvs word-count #t))))))
 
              ;; LambdaRest (Annotated with free-vars and frame-size)
              ((eq? tag 'LambdaRest)
               (let ((fixed-args (cadr ast))
                     (rest-arg (caddr ast))
                     (body (cadddr ast)))
-                (let ((new-bound (append (cons rest-arg fixed-args) bound)))
+                (let ((new-bound (append (map (lambda (a) (list a 'other)) (cons rest-arg fixed-args)) bound)))
                   (let ((fvs (free-vars ast '()))
-                        (analyzed-body (analyze-rec body new-bound)))
+                        (analyzed-body (analyze-rec body new-bound (+ current-depth 1))))
                     (let* ((depth (quotient (- 0 (max-stack-depth analyzed-body 0)) 8))
                            (word-count (align-even (+ 8 depth))))
                       (list 'LambdaRest fixed-args rest-arg analyzed-body fvs word-count #t))))))
@@ -505,13 +551,13 @@
              ;; App
              ((eq? tag 'App)
               (list 'App
-                    (analyze-rec (cadr ast) bound)
-                    (map (lambda (x) (analyze-rec x bound)) (caddr ast))))
+                    (analyze-rec (cadr ast) bound current-depth)
+                    (map (lambda (x) (analyze-rec x bound current-depth)) (caddr ast))))
 
              (else
               (error 'analyze-rec_unknown_ast_tag tag)))))))
 
     ;; Main Entry Point
     (define (analyze-ast ast)
-      (analyze-rec ast '()))
+      (analyze-rec ast '() 0))
   ))
