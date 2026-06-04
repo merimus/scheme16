@@ -225,6 +225,190 @@
         (else
          si)))
 
+    ;; --- Escape Analysis for Local Procedures & Loops ---
+    (define (collect-lambda-bindings bindings)
+      (cond
+        ((null? bindings) '())
+        (else
+         (let ((b (car bindings)))
+           (let ((var (car b))
+                 (val (cadr b)))
+             (if (and (pair? val) (memq (car val) '(Lambda LambdaRest)))
+                 (cons b (collect-lambda-bindings (cdr bindings)))
+                 (collect-lambda-bindings (cdr bindings))))))))
+
+    (define (collect-uses expr vars inside-nested-lambda? caller-var)
+      (let ((escapes '())
+            (deps '())
+            (current-vars vars))
+        (letrec 
+          ((add-escape! (lambda (v)
+                          (if (and (memq v current-vars) (not (memq v escapes)))
+                              (set! escapes (cons v escapes))
+                              #f)))
+           (add-dep! (lambda (to)
+                       (if (and caller-var (memq to current-vars))
+                           (let ((edge (cons caller-var to)))
+                             (if (not (member edge deps))
+                                 (set! deps (cons edge deps))
+                                 #f))
+                           #f)))
+           (traverse (lambda (e in-lambda?)
+                       (cond
+                         ((not (pair? e)) #f)
+                         (else
+                          (let ((tag (car e)))
+                            (cond
+                              ((eq? tag 'Var)
+                               (let ((sym (cadr e)))
+                                 (if (memq sym current-vars)
+                                     (add-escape! sym)
+                                     #f)))
+                              
+                              ((eq? tag 'SetVar)
+                               (let ((sym (cadr e))
+                                     (val (caddr e)))
+                                 (if (memq sym current-vars)
+                                     (add-escape! sym)
+                                     #f)
+                                 (traverse val in-lambda?)))
+                              
+                              ((eq? tag 'App)
+                               (let ((op (cadr e))
+                                     (args (caddr e)))
+                                 (cond
+                                   ((and (pair? op) (eq? (car op) 'Var) (memq (cadr op) current-vars))
+                                    (let ((op-sym (cadr op)))
+                                      (if in-lambda?
+                                          (add-escape! op-sym)
+                                          (add-dep! op-sym))
+                                      (for-each (lambda (arg) (traverse arg in-lambda?)) args)))
+                                   (else
+                                    (traverse op in-lambda?)
+                                    (for-each (lambda (arg) (traverse arg in-lambda?)) args)))))
+                              
+                              ((eq? tag 'Let)
+                               (let ((bindings (cadr e))
+                                     (body (caddr e)))
+                                 (for-each (lambda (b) (traverse (cadr b) in-lambda?)) bindings)
+                                 (let ((shadowed (map (lambda (x) (car x)) bindings)))
+                                   (let ((saved-vars current-vars))
+                                     (set! current-vars (let loop ((lst current-vars))
+                                                          (cond
+                                                            ((null? lst) '())
+                                                            ((memq (car lst) shadowed) (loop (cdr lst)))
+                                                            (else (cons (car lst) (loop (cdr lst)))))))
+                                     (traverse body in-lambda?)
+                                     (set! current-vars saved-vars)))))
+                              
+                              ((eq? tag 'Letrec)
+                               (let ((bindings (cadr e))
+                                     (body (caddr e)))
+                                 (let ((shadowed (map (lambda (x) (car x)) bindings)))
+                                   (let ((saved-vars current-vars))
+                                     (set! current-vars (let loop ((lst current-vars))
+                                                          (cond
+                                                            ((null? lst) '())
+                                                            ((memq (car lst) shadowed) (loop (cdr lst)))
+                                                            (else (cons (car lst) (loop (cdr lst)))))))
+                                     (for-each (lambda (b) (traverse (cadr b) in-lambda?)) bindings)
+                                     (traverse body in-lambda?)
+                                     (set! current-vars saved-vars)))))
+                              
+                              ((eq? tag 'Lambda)
+                               (let ((args (cadr e))
+                                     (body (caddr e)))
+                                 (let ((shadowed args))
+                                   (let ((saved-vars current-vars))
+                                     (set! current-vars (let loop ((lst current-vars))
+                                                          (cond
+                                                            ((null? lst) '())
+                                                            ((memq (car lst) shadowed) (loop (cdr lst)))
+                                                            (else (cons (car lst) (loop (cdr lst)))))))
+                                     (traverse body #t)
+                                     (set! current-vars saved-vars)))))
+                              
+                              ((eq? tag 'LambdaRest)
+                               (let ((fixed (cadr e))
+                                     (rest (caddr e))
+                                     (body (cadddr e)))
+                                 (let ((shadowed (cons rest fixed)))
+                                   (let ((saved-vars current-vars))
+                                     (set! current-vars (let loop ((lst current-vars))
+                                                          (cond
+                                                            ((null? lst) '())
+                                                            ((memq (car lst) shadowed) (loop (cdr lst)))
+                                                            (else (cons (car lst) (loop (cdr lst)))))))
+                                     (traverse body #t)
+                                     (set! current-vars saved-vars)))))
+                              
+                              (else
+                               (for-each (lambda (child) (traverse child in-lambda?)) (cdr e))))))))))
+          (traverse expr inside-nested-lambda?)
+          (cons escapes deps))))
+
+    (define (propagate-escapes escapes deps vars)
+      (let ((escaped-set escapes))
+        (letrec
+          ((loop (lambda (changed?)
+                   (if changed?
+                       (let ((new-changed? #f))
+                         (for-each (lambda (edge)
+                                     (let ((from (car edge))
+                                           (to (cdr edge)))
+                                       (if (and (memq from escaped-set) (not (memq to escaped-set)))
+                                           (begin
+                                             (set! escaped-set (cons to escaped-set))
+                                             (set! new-changed? #t))
+                                           #f)))
+                                   deps)
+                         (loop new-changed?))
+                       escaped-set))))
+          (loop #t))))
+
+    (define (annotate-letrec-escapes bindings body)
+      (let* ((lambda-bindings (collect-lambda-bindings bindings))
+             (vars (map (lambda (x) (car x)) lambda-bindings)))
+        (if (null? vars)
+            bindings
+            (let ((escapes '())
+                  (deps '()))
+              (let ((body-res (collect-uses body vars #f #f)))
+                (set! escapes (append (car body-res) escapes))
+                (set! deps (append (cdr body-res) deps)))
+              (for-each (lambda (b)
+                          (let ((var (car b))
+                                (val (cadr b)))
+                            (let ((lambda-body (if (eq? (car val) 'Lambda)
+                                                   (caddr val)
+                                                   (cadddr val))))
+                              (let ((b-res (collect-uses lambda-body vars #f var)))
+                                (set! escapes (append (car b-res) escapes))
+                                (set! deps (append (cdr b-res) deps))))))
+                        lambda-bindings)
+              (let ((final-escapes (propagate-escapes escapes deps vars)))
+                (map (lambda (b)
+                       (let ((var (car b))
+                             (val (cadr b)))
+                         (if (memq var vars)
+                             (let ((escapes? (if (memq var final-escapes) #t #f)))
+                               (if (eq? (car val) 'Lambda)
+                                   (list var (list 'Lambda 
+                                                   (cadr val) 
+                                                   (caddr val) 
+                                                   (cadddr val) 
+                                                   (car (cddddr val)) 
+                                                   escapes?))
+                                   (list var (list 'LambdaRest 
+                                                   (cadr val) 
+                                                   (caddr val) 
+                                                   (cadddr val) 
+                                                   (car (cddddr val)) 
+                                                   (cadr (cddddr val)) 
+                                                   escapes?))))
+                             b)))
+                     bindings))))))
+
     ;; 3. Recursive AST Analysis and Annotation Dispatcher
     (define (analyze-rec ast bound)
       (cond
@@ -268,9 +452,10 @@
               (let ((bindings (cadr ast))
                     (body (caddr ast)))
                 (let ((new-bound (append (map (lambda (x) (car x)) bindings) bound)))
-                  (list 'Let
-                        (map (lambda (b) (list (car b) (analyze-rec (cadr b) bound))) bindings)
-                        (analyze-rec body new-bound)))))
+                  (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) bound))) bindings))
+                        (analyzed-body (analyze-rec body new-bound)))
+                    (let ((optimized-bindings (annotate-letrec-escapes analyzed-bindings analyzed-body)))
+                      (list 'Let optimized-bindings analyzed-body))))))
 
              ;; Letrec (Annotated with free-vars)
              ((eq? tag 'Letrec)
@@ -278,10 +463,10 @@
                     (body (caddr ast)))
                 (let ((new-bound (append (map (lambda (x) (car x)) bindings) bound)))
                   (let ((fvs (free-vars ast bound)))
-                    (list 'Letrec
-                          (map (lambda (b) (list (car b) (analyze-rec (cadr b) new-bound))) bindings)
-                          (analyze-rec body new-bound)
-                          fvs)))))
+                    (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) new-bound))) bindings))
+                          (analyzed-body (analyze-rec body new-bound)))
+                      (let ((optimized-bindings (annotate-letrec-escapes analyzed-bindings analyzed-body)))
+                        (list 'Letrec optimized-bindings analyzed-body fvs)))))))
 
              ;; Lambda (Annotated with free-vars and frame-size)
              ((eq? tag 'Lambda)
@@ -294,7 +479,7 @@
                            (arg-count (length args))
                            (reg-count (if (< arg-count 6) arg-count 6))
                            (word-count (align-even (+ (+ reg-count 2) depth))))
-                      (list 'Lambda args analyzed-body fvs word-count))))))
+                      (list 'Lambda args analyzed-body fvs word-count #t))))))
 
              ;; LambdaRest (Annotated with free-vars and frame-size)
              ((eq? tag 'LambdaRest)
@@ -306,7 +491,7 @@
                         (analyzed-body (analyze-rec body new-bound)))
                     (let* ((depth (quotient (- 0 (max-stack-depth analyzed-body 0)) 8))
                            (word-count (align-even (+ 8 depth))))
-                      (list 'LambdaRest fixed-args rest-arg analyzed-body fvs word-count))))))
+                      (list 'LambdaRest fixed-args rest-arg analyzed-body fvs word-count #t))))))
 
              ;; App
              ((eq? tag 'App)

@@ -135,6 +135,7 @@ def main():
         "(map (lambda (proc lst) (let ((loop (lambda (loop l) (if (null? l) '() (cons (proc (car l)) (loop loop (cdr l))))))) (loop loop lst))))",
         "(list-ref (lambda (lst idx) (if (= idx 0) (car lst) (list-ref (cdr lst) (- idx 1)))))",
         "(memq (lambda (x lst) (let ((loop (lambda (loop l) (if (null? l) #f (if (eq? (car l) x) l (loop loop (cdr l))))))) (loop loop lst))))",
+        "(member (lambda (x lst) (let ((loop (lambda (loop l) (if (null? l) #f (if (equal? (car l) x) l (loop loop (cdr l))))))) (loop loop lst))))",
         "(assoc (lambda (x lst) (let ((loop (lambda (loop l) (if (null? l) #f (if (equal? (caar l) x) (car l) (loop loop (cdr l))))))) (loop loop lst))))",
         "(append (lambda (lst1 lst2) (let ((loop (lambda (loop l) (if (null? l) lst2 (cons (car l) (loop loop (cdr l))))))) (loop loop lst1))))",
         "(for-each (lambda (proc lst) (let ((loop (lambda (loop l) (if (null? l) #t (begin (proc (car l)) (loop loop (cdr l))))))) (loop loop lst))))",
