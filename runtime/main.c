@@ -49,6 +49,16 @@ uint8_t* old_gen_active_end = NULL;
 uint8_t* old_gen_inactive_start = NULL;
 uint8_t* old_gen_inactive_end = NULL;
 
+// Remembered set for write barriers (Option B)
+intptr_t** remembered_set = NULL;
+intptr_t remembered_set_count = 0;
+intptr_t remembered_set_capacity = 1048576; // 1M entries default
+
+void scheme_remembered_set_overflow() {
+    fprintf(stderr, "Fatal: Remembered set overflow! capacity = %ld\n", (long)remembered_set_capacity);
+    exit(1);
+}
+
 int global_argc = 0;
 char** global_argv = NULL;
 
@@ -1652,6 +1662,7 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
 }
 
 void scheme_collect_garbage_internal() {
+    uint8_t* initial_old_gen_active_free = old_gen_active_free;
     if (gc_verbose == -1) {
         gc_verbose = getenv("SCHEME16_GC_VERBOSE") ? 1 : 0;
     }
@@ -1680,8 +1691,6 @@ void scheme_collect_garbage_internal() {
 
     void* rbp_val;
     asm("movq %%rbp, %0" : "=r"(rbp_val));
-    
-    uint8_t* scan = old_gen_active_start;
     
     // 1. Walk stack and forward direct root heap pointers
     void** callee_frame = (void**)rbp_val;
@@ -1750,7 +1759,20 @@ void scheme_collect_garbage_internal() {
         curr = (void**)curr[0];
     }
     
+    // 1.5 Walk Remembered Set (Minor GC only)
+    if (!gc_in_major_cycle) {
+        for (intptr_t i = 0; i < remembered_set_count; i++) {
+            intptr_t* slot_ptr = remembered_set[i];
+            intptr_t val = *slot_ptr;
+            if (is_heap_ptr(val) && is_in_nursery((void*)(val - HEAP_PTR_TAG))) {
+                validate_heap_pointer(val, "remembered set slot during GC", slot_ptr);
+                *slot_ptr = forward(val);
+            }
+        }
+    }
+    
     // 2. Scan Old Gen to forward reachable child elements
+    uint8_t* scan = gc_in_major_cycle ? old_gen_active_start : initial_old_gen_active_free;
     while (scan < old_gen_active_free) {
         uint64_t header = *(uint64_t*)scan;
         uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
@@ -1867,6 +1889,8 @@ void scheme_collect_garbage_internal() {
         scan += (skip_size + 8);
     }
     
+    remembered_set_count = 0;
+
     // 3. Reset nursery allocation registers in CPU context
     asm("movq %0, %%r15" : : "r"(nursery_start));
     asm("movq %0, %%r14" : : "r"(nursery_end));
@@ -2038,7 +2062,9 @@ int main(int argc, char** argv) {
     old_gen_inactive_start = old_gen_space2;
     old_gen_inactive_end = old_gen_inactive_start + old_gen_size;
     
-    if (!nursery_start || !old_gen_space1 || !old_gen_space2) {
+    remembered_set = malloc(remembered_set_capacity * sizeof(intptr_t*));
+    
+    if (!nursery_start || !old_gen_space1 || !old_gen_space2 || !remembered_set) {
         fprintf(stderr, "Runtime Error: Failed to allocate heap.\n");
         return 1;
     }

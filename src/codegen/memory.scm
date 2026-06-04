@@ -38,6 +38,57 @@
 
 
 
+    (define (emit-write-barrier val-reg slot-reg port)
+      (let ((label-no-barrier (gensym))
+            (label-pop-done (gensym))
+            (label-overflow (gensym)))
+        (emit-instructions
+         (list
+          ;; 1. Check if written value is a heap pointer
+          (list 'movq val-reg '%r10)
+          '(andq (imm 7) %r10)
+          '(cmpq (imm 1) %r10)
+          (list 'jne label-no-barrier)
+          
+          ;; Preserve registers
+          '(pushq %r8)
+          '(pushq %r9)
+
+          ;; 2. Check if slot address is in Old Gen active space
+          '(raw "    movq old_gen_active_start@GOTPCREL(%rip), %r10\n")
+          (list 'cmpq '(offset 0 %r10) slot-reg)
+          (list 'jb label-pop-done)
+          '(raw "    movq old_gen_active_end@GOTPCREL(%rip), %r10\n")
+          (list 'cmpq '(offset 0 %r10) slot-reg)
+          (list 'jae label-pop-done)
+          
+          ;; 3. Record slot address in remembered_set
+          '(raw "    movq remembered_set_count@GOTPCREL(%rip), %r10\n")
+          '(movq (offset 0 %r10) %r8)
+          '(raw "    movq remembered_set_capacity@GOTPCREL(%rip), %r9\n")
+          '(cmpq (offset 0 %r9) %r8)
+          (list 'jae label-overflow)
+          '(raw "    movq remembered_set@GOTPCREL(%rip), %r9\n")
+          '(movq (offset 0 %r9) %r9)
+          (list 'movq slot-reg (list 'offset 0 '%r9 '%r8 8))
+          '(incq (offset 0 %r10))
+          
+          ;; Normal exit from barrier code: pop and done
+          (list 'label label-pop-done)
+          '(popq %r9)
+          '(popq %r8)
+          (list 'jmp label-no-barrier)
+          
+          ;; Overflow handler
+          (list 'label label-overflow)
+          '(movq %rsp %r12)
+          '(andq (imm -16) %rsp)
+          '(call "scheme_remembered_set_overflow")
+          '(movq %r12 %rsp)
+          
+          (list 'label label-no-barrier))
+         port)))
+
     (define (emit-cons expr env si port emit-expr ctx)
       (let ((label-ok (gensym))
             (label-ret (gensym)))
@@ -86,18 +137,22 @@
       (emit-instructions (list (list 'movq '%rax (list 'offset si '%rbp))) port)
       (emit-expr (caddr expr) env (- si 8))
       (emit-instructions (list (list 'movq (list 'offset si '%rbp) '%rbx)
-                               '(movq %rax (offset -1 %rbx))
-                               '(movq %rbx %rax))
-                         port))
+                               '(movq %rax (offset -1 %rbx)))
+                         port)
+      (emit-instructions (list '(leaq (offset -1 %rbx) %r11)) port)
+      (emit-write-barrier '%rax '%r11 port)
+      (emit-instructions '((movq %rbx %rax)) port))
 
     (define (emit-set-cdr expr env si port emit-expr)
       (emit-expr (cadr expr) env si)
       (emit-instructions (list (list 'movq '%rax (list 'offset si '%rbp))) port)
       (emit-expr (caddr expr) env (- si 8))
       (emit-instructions (list (list 'movq (list 'offset si '%rbp) '%rbx)
-                               '(movq %rax (offset 7 %rbx))
-                               '(movq %rbx %rax))
-                         port))
+                               '(movq %rax (offset 7 %rbx)))
+                         port)
+      (emit-instructions (list '(leaq (offset 7 %rbx) %r11)) port)
+      (emit-write-barrier '%rax '%r11 port)
+      (emit-instructions '((movq %rbx %rax)) port))
 
     (define (emit-vector-p expr env si port emit-expr)
       (let ((label-not (gensym))
@@ -163,9 +218,11 @@
                                (list 'movq (list 'offset (- si 8) '%rbp) '%rcx)
                                '(sarq (imm 3) %rcx)
                                (list 'movq (list 'offset si '%rbp) '%rax)
-                               '(movq %rdx (offset -1 %rax %rcx 8))
-                               '(movq (imm 79) %rax))
-                         port))
+                               '(movq %rdx (offset -1 %rax %rcx 8)))
+                         port)
+      (emit-instructions (list '(leaq (offset -1 %rax %rcx 8) %r11)) port)
+      (emit-write-barrier '%rdx '%r11 port)
+      (emit-instructions '((movq (imm 79) %rax)) port))
 
     (define (emit-bytevector-length expr env si port emit-expr)
       (emit-expr (cadr expr) env si)
