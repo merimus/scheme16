@@ -1524,7 +1524,7 @@ int is_heap_ptr(intptr_t val) {
 }
 
 uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
-    if (type == TYPE_BYTEVECTOR) { // Bytevector: align size to 8-byte boundary
+    if (type == TYPE_BYTEVECTOR || type == TYPE_STRING) { // Bytevector & String: align size to 8-byte boundary
         return (payload_size + 7) & ~7;
     }
     return payload_size;

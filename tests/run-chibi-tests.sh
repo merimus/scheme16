@@ -71,16 +71,13 @@ echo "================================================="
 
 # Launch all host suites
 for suite in "${CHIBI_SUITES[@]}"; do
-    run_suite "$suite" "host" &
+    run_suite "$suite" "host"
 done
 
 # Launch all stage3 suites
 for suite in "${CHIBI_SUITES[@]}"; do
-    run_suite "$suite" "stage3" &
+    run_suite "$suite" "stage3"
 done
-
-# Wait for all background runs to finish
-wait
 
 failed=0
 for target in "host" "stage3"; do
