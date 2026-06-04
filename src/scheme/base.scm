@@ -345,11 +345,20 @@
       '()
       (cons (proc (car lst)) (map proc (cdr lst)))))
 
-(define (for-each proc lst)
-  (if (null? lst)
-      #t
-      (let ((_ (proc (car lst))))
-        (for-each proc (cdr lst)))))
+(define (for-each proc lst . lsts)
+  (if (null? lsts)
+      (letrec ((loop (lambda (l)
+                       (if (null? l)
+                           #t
+                           (let ((_ (proc (car l))))
+                             (loop (cdr l)))))))
+        (loop lst))
+      (letrec ((loop (lambda (l ls)
+                       (if (null? l)
+                           #t
+                           (let ((_ (proc (car l) (car ls))))
+                             (loop (cdr l) (cdr ls)))))))
+        (loop lst (car lsts)))))
 
 (define (length lst)
   (letrec ((len (lambda (l acc)
