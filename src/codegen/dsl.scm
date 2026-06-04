@@ -48,6 +48,10 @@
          (display ":\n" port))
         ((eq? (car insn) 'raw)
          (display (cadr insn) port))
+        ((eq? (car insn) 'comment)
+         (display "    # " port)
+         (display (cadr insn) port)
+         (display "\n" port))
         (else
          (display "    " port)
          (display (car insn) port)

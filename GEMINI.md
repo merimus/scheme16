@@ -37,34 +37,16 @@ scheme16/
 ---
 
 ## 4. Completed Actions
-Steps 1 through 11 have been fully implemented and verified using a strict TDD loop:
-- [x] **Step 1: The Minimalist Integers**: Tagged fixnums code generation, printing, and linking.
-- [x] **Step 2: Unary and Binary Primitives**: Primitive procedures (`add1`, `sub1`, `+`, `-`).
-- [x] **Step 3: Local Variables & `let` bindings**: Nested scopes, variable renaming (alpha-conversion), and stack-slot offset resolution.
-- [x] **Step 4: Booleans, Comparisons & Conditionals**: immediate booleans (`#t`, `#f`), compare operations (`=`, `<`, `>`), and `if` conditional expressions.
-- [x] **Step 5: Nursery Bump-Allocation & Pairs**: Tagged heap pointers, bump allocation logic, and list primitives (`cons`, `car`, `cdr`).
-- [x] **Step 6: Functions, Lexical Closures & TCO**: Environment capture (free-variable analysis), heap closure serialization, code lifting, and tail-call-optimization structures.
-- [x] **Step 7: First-Class Continuations & Exception Handlers**: Heap-allocated deep-stack copying continuation captures (`call/cc`), dynamic thread-local exception handler chain, and hygienic R7RS `guard` macro expander blocks.
-- [x] **Step 8: Hygienic Macro Expansion**: Hygienic S-expression expansion, Explicit Renaming (ER) runtime compilation, and R7RS `syntax-rules` templates support. Fully validated by 46 E2E tests.
-- [x] **Step 9: Self-Hosting & Bootstrapping**: Expose primitives & predicates, implement a recursive C-based S-expression reader primitive `(read-datum)` in the runtime, adapt the compiler to the supported subset, implement AMD64 16-byte System V stack alignment, precise safe point stackmap return labels, first-class `void` primitive support, and successfully execute the 3-stage bootstrapping pipeline to achieve deterministic binary equivalence (`stage2 == stage3`).
-- [x] **Step 10: Two-Space Generational GC & Major GC**: Designed and implemented copying Cheney Old Gen spaces, Nursery promotion (minor collection), space-swapping Major GC collections (programmatic and promotion-triggered), precise dynamic symbol table scaling, and complete stackmap root validation.
-- [x] **Step 11: AMD64 System V Register-Passing ABI**: Replaced the legacy stack-based calling convention with the high-performance System V ABI register-passing convention (%rdi–%r9). Corrected recursive argument clobbering in entry prologues and continuation/exception parameter routing, achieving outstanding native execution speeds and deterministic stage equivalence.
-- [x] **Step 12: 4-Bit Heap Tag Migration**: Successfully migrated all heap objects in the C runtime and compiler emitters from 3-bit to 4-bit tag sizes (`payload_size << 4 | type`). Expanded distinct heap types support from 8 to 16 without increasing 64-bit overhead, paving the way for the R7RS-small numeric tower (Rationals and Complex numbers). Verified deterministic Stage 2/3 bootstrapped compilation.
-- [x] **Step 13: Parallel Multiple-Values Bindings (`let-values` & `let*-values`)**: Upgraded derived binding macros to standard SRFI-11 implementations, supporting parallel evaluation, dotted list templates, and rest formals. Hardened bundler's `rename-expr` with syntax-safety guards on non-standard bindings, and resolved macro expander hygiene leaks on dotted and symbol parameter lists.
-- [x] **Step 14: Multi-Arity Lambdas (`case-lambda`)**: Developed standard library package `(scheme case-lambda)` supporting R7RS-compliant arity-based dispatch (proper/dotted/rest parameter lists) via hygienic macro expansion. Registered the library in system library graph and successfully verified passing performance under both the host Gauche compiler and bootstrapped Stage 3 compiler on the entire Chibi compliance test runner.
-- [x] **Step 15: System Interface Time & `(scheme time)`**: Added standard library `(scheme time)` exporting `current-second`, `current-jiffy`, and `jiffies-per-second`. Enhanced the C runtime reader with custom parsing logic for Scheme-style NaN and Infinity literals (`+nan.0`, `+inf.0`, `-inf.0`), resolved macro expander syntax and library loading structures, and verified 100% test passing status across all stages under TDD.
-- [x] **Step 16: Proper Tail-Call Optimization (TCO)**: Implemented standard tail-call elimination in code generation. Corrected register parameter tail jumps and stack argument copying in parent frame slots. Fixed register calling convention stack alignment offsets for regular calls with >6 arguments. Validated memory safety and constant-space stack usage on deep recursions, successfully executing 34 million iterations of the Gabriel `nestedloop` benchmark.
-- [x] **Step 17: Binary Operator Specialization & Inline Emitters**: Implemented inline tag-checked emitters for common binary arithmetic and comparison operators (`+`, `-`, `*`, `=`, `<`, `>`, `<=`, `>=`). Rewrites calls to these operators at the codegen level if they have exactly 2 arguments and are not shadowed. Generates highly optimized fast-path assembly instructions for fixnums (e.g. raw `addq`, `subq`, `cmpq`), falling back dynamically to standard closure calls if arguments are not fixnums. Achieved a 13x speedup on the `nestedloop` benchmark, running in 0.87s and triggering only 13 nursery GC cycles (down from 935).
+Steps 1 through 17 have been fully implemented and verified using a strict TDD loop:
+- **Steps 1-9**: Core data types, bindings, booleans, conditionals, lists/pairs, lambdas, closures, deep continuations (`call/cc`), exceptions, macros (`syntax-rules`), and 3-stage self-hosting bootstrap.
+- **Steps 10-11**: Two-space generational compacting GC, Major GC, Precise Stackmaps, and AMD64 System V ABI register-passing convention.
+- **Steps 12-14**: 4-bit heap tagging, parallel binding macros (`let-values`), arity-based dispatch (`case-lambda`), and library graph.
+- **Steps 15-17**: Time interfaces, IEEE NaNs/Infinity reader/writer formats, proper tail-call optimization (TCO), and binary operator/inlining specialization passes.
+- **Step 18**: Symbolic assembly annotations for step-by-step debug visibility.
 
 ---
 
-## 5. Project Success: Self-Hosting & Precise Generational GC Achieved!
-We have achieved the ultimate objective of the **Scheme16** compiler project. The compiler is fully self-hosting, compiling itself to produce mathematically identical stage 2 and stage 3 binaries under the System V AMD64 ABI with a precise, generational, moving Cheney garbage collector with Major GC reclaiming and statically compiled stackmaps. All 118 E2E integration and JIT REPL tests are passing perfectly.
-
-
----
-
-## 6. Core Development Constraints
+## 5. Core Development Constraints
 
 ### 1. Strict Test-Driven Development (TDD)
 - No pass or runtime addition should be merged without corresponding unit tests and E2E validation files.
@@ -78,7 +60,7 @@ We have achieved the ultimate objective of the **Scheme16** compiler project. Th
 
 ---
 
-## 7. Stackmap Decomposition & Stable Deep Recursion
+## 6. Stackmap Decomposition & Stable Deep Recursion
 To achieve systemic stability for memory-intensive Gabriel benchmarks (like `div` and `deriv`) under deep recursion, the stackmap metadata system was decomposed.
 
 ### 1. The Problem
@@ -96,7 +78,7 @@ This allows the GC stack walker to skip the uninitialized region within the fram
 
 ---
 
-## 8. Runtime Heap Pointer Validator
+## 7. Runtime Heap Pointer Validator
 To dynamically diagnose memory corruption and pointer misalignments (such as those encountered during the `paraffins` GC benchmark debug cycles), a runtime heap pointer validator has been integrated into the C runtime.
 
 ### 1. Verification Mechanism
@@ -120,7 +102,7 @@ SCHEME16_GC_VALIDATE=1 ./build/paraffins
 
 ---
 
-## 9. Programmable Custom Garbage Collection
+## 8. Programmable Custom Garbage Collection
 
 To support custom control over garbage collection cycles and diagnostics, the `collect-garbage` primitive has been enhanced to accept up to two optional parameters.
 
@@ -147,7 +129,7 @@ When custom collection is triggered:
 
 ---
 
-## 10. GDB Debugging Extensions
+## 9. GDB Debugging Extensions
 
 To facilitate low-level debugging of compiled Scheme16 programs, a suite of Python-powered GDB extensions is provided in the repository.
 
@@ -188,4 +170,51 @@ gdb -ix .gdbinit ./build/gc_type_host
     * **Nursery**: Monitored via `nursery_start`, `nursery_end`, and the `$r15` register.
     * **Active Old Generation**: Monitored via `old_gen_active_start`, `old_gen_active_free`, and `old_gen_active_end`.
     * **Inactive Old Generation**: Monitored via `old_gen_inactive_start` and `old_gen_inactive_end`.
+
+
+---
+
+## 10. Symbolic Assembly Annotations
+
+To simplify debugging compiled assembly code, the Scheme16 compiler can emit inline symbolic comments in the generated `.s` files. These comments map assembly instructions and stack/heap usage back to Scheme source symbols and bindings.
+
+### Annotations Generated
+
+1. **Procedure Entry**:
+   - Every `Lambda` or `LambdaRest` entry is annotated with its signature and parameter list.
+   - Example:
+     ```assembly
+     # procedure entry (lambda (x y) ...)
+     ```
+2. **Variable Spill / Local Slot Initialization**:
+   - Register parameter spills to the stack are annotated with the variable name.
+   - Unused local slot reservations are marked.
+   - Example:
+     ```assembly
+     # spill argument 'x' to stack slot -16
+     # initialize local slot -24 to void
+     ```
+3. **Variable Reads (`Var` expressions)**:
+   - Reading a variable from the stack frame or closure environment is annotated with the source variable name and slot location.
+   - Example:
+     ```assembly
+     # read var 'x' from stack slot -16
+     ```
+4. **Let / Letrec Scopes**:
+   - Comments mark the boundaries of `let` and `letrec` bindings.
+   - Example:
+     ```assembly
+     # enter let (vars: x y)
+     # store let var 'x' to stack slot -16
+     # patch letrec closure env for 'f' with fv 'x'
+     ```
+5. **Heap Allocations**:
+   - Marks memory reservation and closure initialization.
+   - Example:
+     ```assembly
+     # allocate space for closure
+     # initialize closure header and entry label
+     # store free var 'x' in closure slot 0
+     # return tagged closure pointer
+     ```
 

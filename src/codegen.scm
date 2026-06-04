@@ -5,6 +5,8 @@
     (define (codegen-flat-map proc lst)
       (if (null? lst) '() (append (proc (car lst)) (codegen-flat-map proc (cdr lst)))))
 
+    (define (string-append-4 a b c d)
+      (string-append a (string-append b (string-append c d))))
     
     (define (string-ref-int str k)
       (char->integer (string-ref str k)))
@@ -458,9 +460,11 @@
                            (offset (caddr binding)))
                        (cond
                          ((eq? type 'stack)
-                          (emit-instructions (list (list 'movq (list 'offset offset '%rbp) '%rax)) port))
+                          (emit-instructions (list (list 'comment (string-append-4 "read var '" (symbol->string sym) "' from stack slot " (number->string offset)))
+                                                   (list 'movq (list 'offset offset '%rbp) '%rax)) port))
                          ((eq? type 'env)
-                          (emit-instructions (list '(movq (offset -8 %rbp) %r11)
+                          (emit-instructions (list (list 'comment (string-append-4 "read captured var '" (symbol->string sym) "' from env slot " (number->string offset)))
+                                                   '(movq (offset -8 %rbp) %r11)
                                                    (list 'movq (list 'offset offset '%r11) '%rax))
                                              port))
                          (else (error 'codegen_invalid_binding binding))))
