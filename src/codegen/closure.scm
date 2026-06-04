@@ -780,13 +780,13 @@
                                         (emit-instructions (list '(movq (offset -8 %r10) %r10)) port)
                                         (loop (+ i 1)))
                                       #f))))
-                          (if tail?
-                              (emit-instructions (list (list 'comment (string-append "direct tail jump to " (symbol->string (cadr proc))))
-                                                       '(movq %rbp %rsp)
-                                                       '(popq %rbp)
-                                                       (list 'jmp lbl))
-                                                 port)
-                              (begin
+                           (if (and tail? (not (eq? type 'local-proc)))
+                               (emit-instructions (list (list 'comment (string-append "direct tail jump to " (symbol->string (cadr proc))))
+                                                        '(movq %rbp %rsp)
+                                                        '(popq %rbp)
+                                                        (list 'jmp lbl))
+                                                  port)
+                               (begin
                                 (let* ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
                                        (arg-count-for-sm (if (> arg-count 6) (- arg-count 6) 0)))
                                   (register-stackmap! stackmaps-box label-ret local-count (car current-frame-size-in-words-box) arg-count-for-sm))
