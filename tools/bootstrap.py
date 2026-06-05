@@ -25,29 +25,21 @@ def main():
     # Create build directory if it doesn't exist
     os.makedirs("build", exist_ok=True)
     
-    # Bundle compiler components
-    print("\n[Preprocessing] Bundling compiler modules...")
-    run_cmd("python3 tools/bundle.py")
-    
-    # Expand compiler S-expressions
-    print("[Preprocessing] Expanding macros...")
-    run_cmd("gosh -Isrc tools/expand.scm < build/compiler-bundle.scm > build/compiler-expanded.scm")
-    
-    # Stage 1: Compile compiler-expanded.scm using host gosh -> stage1.s -> stage1
+    # Stage 1: Compile src/compile.scm using host gosh -> stage1.s -> stage1
     print("\n[Stage 1] Compiling compiler using host Gauche...")
-    run_cmd("gosh -Isrc src/compile.scm < build/compiler-expanded.scm > build/stage1.s")
+    run_cmd("gosh -Isrc src/compile.scm src/compile.scm > build/stage1.s")
     run_cmd("gcc -Wall -g -no-pie -rdynamic runtime/main.c build/stage1.s -o build/stage1 -ldl -lm")
     print("-> Created build/stage1 executable successfully.")
     
-    # Stage 2: Compile compiler-expanded.scm using stage1 -> stage2.s -> stage2
+    # Stage 2: Compile src/compile.scm using stage1 -> stage2.s -> stage2
     print("\n[Stage 2] Compiling compiler using Stage 1...")
-    run_cmd("SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 < build/compiler-expanded.scm > build/stage2.s")
+    run_cmd("SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 src/compile.scm > build/stage2.s")
     run_cmd("gcc -Wall -g -no-pie -rdynamic runtime/main.c build/stage2.s -o build/stage2 -ldl -lm")
     print("-> Created build/stage2 executable successfully.")
     
-    # Stage 3: Compile compiler-expanded.scm using stage2 -> stage3.s -> stage3
+    # Stage 3: Compile src/compile.scm using stage2 -> stage3.s -> stage3
     print("\n[Stage 3] Compiling compiler using Stage 2...")
-    run_cmd("SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage2 < build/compiler-expanded.scm > build/stage3.s")
+    run_cmd("SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage2 src/compile.scm > build/stage3.s")
     run_cmd("gcc -Wall -g -no-pie -rdynamic runtime/main.c build/stage3.s -o build/stage3 -ldl -lm")
     print("-> Created build/stage3 executable successfully.")
     

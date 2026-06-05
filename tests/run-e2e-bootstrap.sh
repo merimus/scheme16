@@ -48,9 +48,19 @@ TEST_CASES=(
     "(let ((make-adder (lambda (x) (lambda (y) (+ x y))))) (let ((add10 (make-adder 10))) (add10 20)))|30"
     "(let ((p1 (cons 1 2))) (let ((raw 42)) (let ((p2 (cons 3 4))) (let ((unused (trigger-stackmap-dump))) 99))))|--- Stackmap Dump Start ---
 Frame Safe Point RetAddr: 0xHEX
-Active Local Slots Count: 14, FrameSize: 14, ArgSlots: 0
-  Local Slot [-2] ROOT Pointer: (1 . 2)
-  Local Slot [-4] ROOT Pointer: (3 . 4)
+Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
+  Local Slot [-2] ROOT Pointer: #<procedure>
+  Local Slot [-3] ROOT Pointer: #<procedure>
+  Local Slot [-4] ROOT Pointer: #<procedure>
+  Local Slot [-5] ROOT Pointer: #<procedure>
+  Local Slot [-6] ROOT Pointer: #<procedure>
+  Local Slot [-7] ROOT Pointer: #<procedure>
+  Local Slot [-8] ROOT Pointer: #<procedure>
+  Local Slot [-9] ROOT Pointer: #<procedure>
+  Local Slot [-10] ROOT Pointer: #<procedure>
+  Local Slot [-11] ROOT Pointer: #<procedure>
+  Local Slot [-12] ROOT Pointer: (1 . 2)
+  Local Slot [-14] ROOT Pointer: (3 . 4)
 --- Stackmap Dump End ---
 
 99"
@@ -132,7 +142,7 @@ for test_case in "${TEST_CASES[@]}"; do
     echo "$expr" > build/temp.scm
     
     # 2. Run the Bootstrapped Stage 3 compiler to produce assembly
-    SCHEME16_OLD_GEN_SIZE=16777216 SCHEME16_NURSERY_SIZE=16777216 ./build/stage3 < build/temp.scm > build/temp.s
+    SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 ./build/stage3 < build/temp.scm > build/temp.s
     
     # 3. Link assembly with C runtime to build native executable
     gcc -Wall runtime/main.c build/temp.s -o build/temp_bin -ldl -lm

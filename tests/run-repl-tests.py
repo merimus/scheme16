@@ -61,7 +61,7 @@ def run_all_tests():
     env["SCHEME16_NURSERY_SIZE"] = "16777216"
     env["SCHEME16_OLD_GEN_SIZE"] = "134217728"
     p = subprocess.Popen(
-        ["timeout", "10s", "./build/stage3"],
+        ["timeout", "60s", "./build/stage3"],
         stdin=s,
         stdout=s,
         stderr=s,

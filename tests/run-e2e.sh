@@ -48,9 +48,19 @@ TEST_CASES=(
     "(let ((make-adder (lambda (x) (lambda (y) (+ x y))))) (let ((add10 (make-adder 10))) (add10 20)))|30"
     "(let ((p1 (cons 1 2))) (let ((raw 42)) (let ((p2 (cons 3 4))) (let ((unused (trigger-stackmap-dump))) 99))))|--- Stackmap Dump Start ---
 Frame Safe Point RetAddr: 0xHEX
-Active Local Slots Count: 14, FrameSize: 14, ArgSlots: 0
-  Local Slot [-2] ROOT Pointer: (1 . 2)
-  Local Slot [-4] ROOT Pointer: (3 . 4)
+Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
+  Local Slot [-2] ROOT Pointer: #<procedure>
+  Local Slot [-3] ROOT Pointer: #<procedure>
+  Local Slot [-4] ROOT Pointer: #<procedure>
+  Local Slot [-5] ROOT Pointer: #<procedure>
+  Local Slot [-6] ROOT Pointer: #<procedure>
+  Local Slot [-7] ROOT Pointer: #<procedure>
+  Local Slot [-8] ROOT Pointer: #<procedure>
+  Local Slot [-9] ROOT Pointer: #<procedure>
+  Local Slot [-10] ROOT Pointer: #<procedure>
+  Local Slot [-11] ROOT Pointer: #<procedure>
+  Local Slot [-12] ROOT Pointer: (1 . 2)
+  Local Slot [-14] ROOT Pointer: (3 . 4)
 --- Stackmap Dump End ---
 
 99"
@@ -127,6 +137,9 @@ Active Local Slots Count: 14, FrameSize: 14, ArgSlots: 0
     "(letrec ((loop (lambda (n) (if (= n 0) 'done (loop (- n 1)))))) (loop 1000000))|done"
     "(letrec ((is-even? (lambda (n) (if (= n 0) #t (is-odd? (- n 1))))) (is-odd? (lambda (n) (if (= n 0) #f (is-even? (- n 1)))))) (is-even? 1000000))|#t"
     "(letrec ((sum (lambda (a b c d e f g h sum-val) (if (= a 0) sum-val (sum (- a 1) b c d e f g h (+ sum-val 1)))))) (sum 100000 2 3 4 5 6 7 8 0))|100000"
+    "(vector? (allocate-raw-nursery-object 4 2))|#t"
+    "(vector-length (allocate-raw-nursery-object 4 2))|2"
+    "(let ((v (allocate-raw-nursery-object 4 2))) (vector-ref v 0))|#f"
 )
 
 echo "Starting Scheme16 Parallel E2E Test Suite on Host..."

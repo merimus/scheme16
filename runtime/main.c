@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <math.h>
 #include <time.h>
+#include <fcntl.h>
 
 // Heap tagging layouts
 #define HEAP_PTR_TAG        1
@@ -36,6 +37,7 @@ void scheme_collect_garbage(void);
 // Generational Heap structures (Nursery + Two-space Old Generation)
 uint8_t* nursery_start = NULL;
 uint8_t* nursery_end = NULL;
+uint8_t* nursery_end_effective = NULL;
 
 uint8_t* old_gen_space1 = NULL;
 uint8_t* old_gen_space2 = NULL;
@@ -67,6 +69,7 @@ register uint8_t* r15 asm("r15");
 register uint8_t* r14 asm("r14");
 
 #include <string.h>
+#include <errno.h>
 
 #define MAX_DYNAMIC_SYMBOLS 65536
 char* dynamic_symbols[MAX_DYNAMIC_SYMBOLS];
@@ -164,26 +167,6 @@ intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
     return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
-int next_char(FILE* stream) {
-    int c;
-    while (1) {
-        c = getc(stream);
-        if (c == EOF) return EOF;
-        if (c == ';') {
-            while (1) {
-                c = getc(stream);
-                if (c == '\n' || c == EOF) break;
-            }
-            continue;
-        }
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-            continue;
-        }
-        break;
-    }
-    return c;
-}
-
 intptr_t allocate_string(const char* str) {
     uint8_t* free_ptr = r15;
     
@@ -191,7 +174,7 @@ intptr_t allocate_string(const char* str) {
     int aligned_len = ((len + 1) + 7) & ~7;
     int total_bytes = 8 + aligned_len;
     
-    if (free_ptr + total_bytes > r14) {
+    if (free_ptr + total_bytes > nursery_end) {
         fprintf(stderr, "Fatal: Nursery overflow in C reader allocating string! Run with larger nursery.\n");
         exit(1);
     }
@@ -699,366 +682,6 @@ intptr_t scheme_flonum_to_integer(intptr_t x) {
     exit(1);
 }
 
-intptr_t list_to_vector(intptr_t list_val) {
-    intptr_t len = 0;
-    intptr_t curr = list_val;
-    while (curr != 19) {
-        if ((curr & 7) != 1) {
-            fprintf(stderr, "Parser Error: Invalid list structure in vector conversion\n");
-            exit(1);
-        }
-        intptr_t* pair = (intptr_t*)(curr - 1);
-        len++;
-        curr = pair[1];
-    }
-    intptr_t vec = scheme_make_vector(len << 3, 47);
-    intptr_t* payload = (intptr_t*)(vec & ~7);
-    curr = list_val;
-    for (intptr_t i = 0; i < len; i++) {
-        intptr_t* pair = (intptr_t*)(curr - 1);
-        payload[i] = pair[0];
-        curr = pair[1];
-    }
-    return vec;
-}
-
-intptr_t list_to_bytevector(intptr_t list_val) {
-    intptr_t len = 0;
-    intptr_t curr = list_val;
-    while (curr != 19) {
-        if ((curr & 7) != 1) {
-            fprintf(stderr, "Parser Error: Invalid list structure in bytevector conversion\n");
-            exit(1);
-        }
-        intptr_t* pair = (intptr_t*)(curr - 1);
-        len++;
-        curr = pair[1];
-    }
-    intptr_t bv = scheme_make_bytevector(len << 3, 0);
-    uint8_t* payload = (uint8_t*)(bv & ~7);
-    curr = list_val;
-    for (intptr_t i = 0; i < len; i++) {
-        intptr_t* pair = (intptr_t*)(curr - 1);
-        intptr_t item = pair[0];
-        if ((item & 7) != 0) {
-            fprintf(stderr, "Parser Error: Bytevector element must be an integer\n");
-            exit(1);
-        }
-        payload[i] = (uint8_t)(item >> 3);
-        curr = pair[1];
-    }
-    return bv;
-}
-
-intptr_t parse_datum(FILE* stream) {
-    int c = next_char(stream);
-    if (c == EOF) return 63;
-    
-    if (c == '"') {
-        char str_buf[4096];
-        int str_len = 0;
-        while (1) {
-            int next_c = getc(stream);
-            if (next_c == EOF) {
-                fprintf(stderr, "Parser Error: Unterminated string literal\n");
-                exit(1);
-            }
-            if (next_c == '"') {
-                break;
-            }
-            if (next_c == '\\') {
-                int escape_c = getc(stream);
-                if (escape_c == 'n') {
-                    next_c = '\n';
-                } else if (escape_c == 't') {
-                    next_c = '\t';
-                } else if (escape_c == '"') {
-                    next_c = '"';
-                } else if (escape_c == '\\') {
-                    next_c = '\\';
-                } else {
-                    next_c = escape_c;
-                }
-            }
-            if (str_len < 4095) {
-                str_buf[str_len++] = next_c;
-            }
-        }
-        str_buf[str_len] = '\0';
-        return allocate_string(str_buf);
-    }
-    
-    if (c == '#') {
-        int c2 = getc(stream);
-        if (c2 == 't') return 111;
-        if (c2 == 'f') return 47;
-        if (c2 == '\\') {
-            int c3 = getc(stream);
-            if (c3 == EOF) {
-                fprintf(stderr, "Parser Error: Unterminated character literal\n");
-                exit(1);
-            }
-            
-            int next_c = getc(stream);
-            if (next_c == EOF || next_c == ' ' || next_c == '\t' || next_c == '\n' || next_c == '\r' ||
-                next_c == '(' || next_c == ')' || next_c == ';' || next_c == '\'' ||
-                next_c == '`' || next_c == ',') {
-                if (next_c != EOF) {
-                    ungetc(next_c, stream);
-                }
-                return (intptr_t)((uint8_t)c3 << 3);
-            }
-            
-            char char_name[64];
-            char_name[0] = c3;
-            char_name[1] = next_c;
-            int char_len = 2;
-            while (1) {
-                int next_c2 = getc(stream);
-                if (next_c2 == EOF) break;
-                if (next_c2 == ' ' || next_c2 == '\t' || next_c2 == '\n' || next_c2 == '\r' ||
-                    next_c2 == '(' || next_c2 == ')' || next_c2 == ';' || next_c2 == '\'' ||
-                    next_c2 == '`' || next_c2 == ',') {
-                    ungetc(next_c2, stream);
-                    break;
-                }
-                if (char_len < 63) {
-                    char_name[char_len++] = next_c2;
-                }
-            }
-            char_name[char_len] = '\0';
-            
-            if (strcmp(char_name, "space") == 0) return (intptr_t)(' ' << 3);
-            if (strcmp(char_name, "newline") == 0) return (intptr_t)('\n' << 3);
-            if (strcmp(char_name, "tab") == 0) return (intptr_t)('\t' << 3);
-            if (strcmp(char_name, "return") == 0) return (intptr_t)('\r' << 3);
-            
-            fprintf(stderr, "Parser Error: Unknown character literal name #\\%s\n", char_name);
-            exit(1);
-        }
-        if (c2 == '(') {
-            int c3 = next_char(stream);
-            if (c3 == ')') {
-                return scheme_make_vector(0, 47);
-            }
-            ungetc(c3, stream);
-            intptr_t head = 19;
-            intptr_t tail = 19;
-            intptr_t car_val = parse_datum(stream);
-            head = allocate_pair(car_val, 19);
-            tail = head;
-            while (1) {
-                int c4 = next_char(stream);
-                if (c4 == ')') {
-                    break;
-                }
-                ungetc(c4, stream);
-                intptr_t next_val = parse_datum(stream);
-                intptr_t next_pair = allocate_pair(next_val, 19);
-                intptr_t* tail_pair = (intptr_t*)(tail - 1);
-                tail_pair[1] = next_pair;
-                tail = next_pair;
-            }
-            return list_to_vector(head);
-        }
-        if (c2 == 'u') {
-            int c3 = getc(stream);
-            int c4 = getc(stream);
-            if (c3 == '8' && c4 == '(') {
-                int c5 = next_char(stream);
-                if (c5 == ')') {
-                    return scheme_make_bytevector(0, 0);
-                }
-                ungetc(c5, stream);
-                intptr_t head = 19;
-                intptr_t tail = 19;
-                intptr_t car_val = parse_datum(stream);
-                head = allocate_pair(car_val, 19);
-                tail = head;
-                while (1) {
-                    int c6 = next_char(stream);
-                    if (c6 == ')') {
-                        break;
-                    }
-                    ungetc(c6, stream);
-                    intptr_t next_val = parse_datum(stream);
-                    intptr_t next_pair = allocate_pair(next_val, 19);
-                    intptr_t* tail_pair = (intptr_t*)(tail - 1);
-                    tail_pair[1] = next_pair;
-                    tail = next_pair;
-                }
-                return list_to_bytevector(head);
-            }
-        }
-        fprintf(stderr, "Parser Error: Invalid immediate prefix #%c\n", c2);
-        exit(1);
-    }
-    
-    if (c == '(') {
-        int c2 = next_char(stream);
-        if (c2 == ')') {
-            return 19;
-        }
-        ungetc(c2, stream);
-        intptr_t head = 19;
-        intptr_t tail = 19;
-        intptr_t car_val = parse_datum(stream);
-        head = allocate_pair(car_val, 19);
-        tail = head;
-        while (1) {
-            int c3 = next_char(stream);
-            if (c3 == ')') {
-                break;
-            }
-            if (c3 == '.') {
-                int next_c = getc(stream);
-                if (next_c == ' ' || next_c == '\t' || next_c == '\n' || next_c == '\r') {
-                    intptr_t cdr_val = parse_datum(stream);
-                    int closing = next_char(stream);
-                    if (closing != ')') {
-                        fprintf(stderr, "Parser Error: Expected closing parenthesis after dotted tail, got '%c'\n", closing);
-                        exit(1);
-                    }
-                    intptr_t* tail_pair = (intptr_t*)(tail - 1);
-                    tail_pair[1] = cdr_val;
-                    break;
-                } else {
-                    ungetc(next_c, stream);
-                    ungetc('.', stream);
-                }
-            } else {
-                ungetc(c3, stream);
-            }
-            intptr_t next_val = parse_datum(stream);
-            intptr_t next_pair = allocate_pair(next_val, 19);
-            intptr_t* tail_pair = (intptr_t*)(tail - 1);
-            tail_pair[1] = next_pair;
-            tail = next_pair;
-        }
-        return head;
-    }
-    
-    if (c == '\'') {
-        intptr_t quoted = parse_datum(stream);
-        intptr_t quote_sym = get_symbol("quote");
-        return allocate_pair(quote_sym, allocate_pair(quoted, 19));
-    }
-    
-    if (c == '`') {
-        intptr_t quasiquoted = parse_datum(stream);
-        intptr_t quasiquote_sym = get_symbol("quasiquote");
-        return allocate_pair(quasiquote_sym, allocate_pair(quasiquoted, 19));
-    }
-    
-    if (c == ',') {
-        int next_c = getc(stream);
-        if (next_c == '@') {
-            intptr_t unquoted = parse_datum(stream);
-            intptr_t unquote_splicing_sym = get_symbol("unquote-splicing");
-            return allocate_pair(unquote_splicing_sym, allocate_pair(unquoted, 19));
-        } else {
-            ungetc(next_c, stream);
-            intptr_t unquoted = parse_datum(stream);
-            intptr_t unquote_sym = get_symbol("unquote");
-            return allocate_pair(unquote_sym, allocate_pair(unquoted, 19));
-        }
-    }
-    
-    char buf[256];
-    int len = 0;
-    buf[len++] = c;
-    while (1) {
-        int next_c = getc(stream);
-        if (next_c == EOF) break;
-        if (next_c == ' ' || next_c == '\t' || next_c == '\n' || next_c == '\r' ||
-            next_c == '(' || next_c == ')' || next_c == ';' || next_c == '\'' ||
-            next_c == '`' || next_c == ',') {
-            ungetc(next_c, stream);
-            break;
-        }
-        if (len < 255) {
-            buf[len++] = next_c;
-        }
-    }
-    buf[len] = '\0';
-    
-    if (strcmp(buf, "+nan.0") == 0 || strcmp(buf, "-nan.0") == 0 || strcmp(buf, "nan.0") == 0) {
-        return allocate_flonum(NAN);
-    }
-    if (strcmp(buf, "+inf.0") == 0 || strcmp(buf, "inf.0") == 0) {
-        return allocate_flonum(INFINITY);
-    }
-    if (strcmp(buf, "-inf.0") == 0) {
-        return allocate_flonum(-INFINITY);
-    }
-
-    char* endptr_long;
-    long val = strtol(buf, &endptr_long, 10);
-    if (*endptr_long == '\0') {
-        return (intptr_t)(val << 3);
-    }
-    char* endptr_double;
-    double fval = strtod(buf, &endptr_double);
-    if (*endptr_double == '\0') {
-        return allocate_flonum(fval);
-    }
-    return get_symbol(buf);
-}
-
-intptr_t scheme_read_datum() {
-    intptr_t res = parse_datum(stdin);
-    while (1) {
-        int c = getc(stdin);
-        if (c == ' ' || c == '\t') {
-            continue;
-        }
-        if (c == '\n') {
-            break;
-        }
-        if (c == '\r') {
-            int c2 = getc(stdin);
-            if (c2 != '\n') {
-                ungetc(c2, stdin);
-            }
-            break;
-        }
-        if (c != EOF) {
-            ungetc(c, stdin);
-        }
-        break;
-    }
-    return res;
-}
-
-intptr_t scheme_read_file(intptr_t filepath_str) {
-    const char* filepath = (const char*)(filepath_str - 1);
-    FILE* f = fopen(filepath, "r");
-    if (!f) {
-        return 47; // #f (failure)
-    }
-    
-    // Save/restore nursery allocation registers around I/O if needed, but GC is safe point driven.
-    intptr_t head = 19; // '()
-    intptr_t tail = 19;
-    while (1) {
-        intptr_t val = parse_datum(f);
-        if (val == 63) { // EOF
-            break;
-        }
-        
-        // Wrap allocation inside our GCSE safe structure
-        intptr_t next_pair = allocate_pair(val, 19);
-        if (head == 19) {
-            head = next_pair;
-        } else {
-            intptr_t* tail_pair = (intptr_t*)(tail - 1);
-            tail_pair[1] = next_pair;
-        }
-        tail = next_pair;
-    }
-    fclose(f);
-    return head;
-}
 
 intptr_t scheme_command_line() {
     intptr_t head = 19; // '()
@@ -1226,6 +849,60 @@ intptr_t scheme_write_char(intptr_t code, intptr_t port_val) {
     return 79; // #<void>
 }
 
+intptr_t scheme_sys_open(intptr_t path_str, intptr_t flags, intptr_t mode) {
+    if ((path_str & 7) != 1) return -1 << 3;
+    uint64_t* hdr = (uint64_t*)((uint8_t*)(path_str - 1) - 8);
+    if ((*hdr & 15) != 2) return -1 << 3;
+    const char* path = (const char*)(path_str - 1);
+    
+    int c_flags = flags >> 3;
+    int c_mode = mode >> 3;
+    int fd = open(path, c_flags, c_mode);
+    return (intptr_t)fd << 3;
+}
+
+intptr_t scheme_sys_read(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, intptr_t count_val) {
+    int fd = fd_val >> 3;
+    if ((bv_val & 7) != 1) return -1 << 3;
+    uint64_t* hdr = (uint64_t*)((uint8_t*)(bv_val - 1) - 8);
+    if ((*hdr & 15) != 5) return -1 << 3;
+    
+    uint8_t* bv_payload = (uint8_t*)(bv_val - 1);
+    int offset = offset_val >> 3;
+    int count = count_val >> 3;
+    
+    int bytes_read = read(fd, bv_payload + offset, count);
+    return (intptr_t)bytes_read << 3;
+}
+
+intptr_t scheme_sys_write(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, intptr_t count_val) {
+    int fd = fd_val >> 3;
+    if ((bv_val & 7) != 1) {
+        fprintf(stderr, "scheme_sys_write error: bv_val tag is not 1 (got %ld)\\n", bv_val & 7);
+        return -1 << 3;
+    }
+    uint64_t* hdr = (uint64_t*)((uint8_t*)(bv_val - 1) - 8);
+    if ((*hdr & 15) != 5) {
+        fprintf(stderr, "scheme_sys_write error: bv_val type is not TYPE_BYTEVECTOR (got %ld)\\n", *hdr & 15);
+        return -1 << 3;
+    }
+    
+    uint8_t* bv_payload = (uint8_t*)(bv_val - 1);
+    int offset = offset_val >> 3;
+    int count = count_val >> 3;
+    
+    int bytes_written = write(fd, bv_payload + offset, count);
+    if (bytes_written < 0) {
+        fprintf(stderr, "scheme_sys_write error: fd=%d offset=%d count=%d err=%s\\n", fd, offset, count, strerror(errno));
+    }
+    return (intptr_t)bytes_written << 3;
+}
+
+intptr_t scheme_sys_close(intptr_t fd_val) {
+    int fd = fd_val >> 3;
+    int res = close(fd);
+    return (intptr_t)res << 3;
+}
 
 void print_value(intptr_t val);
 
@@ -1893,7 +1570,7 @@ void scheme_collect_garbage_internal() {
 
     // 3. Reset nursery allocation registers in CPU context
     asm("movq %0, %%r15" : : "r"(nursery_start));
-    asm("movq %0, %%r14" : : "r"(nursery_end));
+    asm("movq %0, %%r14" : : "r"(nursery_end_effective));
 }
 
 void scheme_collect_garbage() {
@@ -1986,7 +1663,7 @@ void scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
     }
     
     asm("movq %0, %%r15" : : "r"(nursery_start));
-    asm("movq %0, %%r14" : : "r"(nursery_end));
+    asm("movq %0, %%r14" : : "r"(nursery_end_effective));
     
     gc_validate = old_gc_validate;
     
@@ -2022,7 +1699,7 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
     }
     
     void* old_bottom = scheme_stack_bottom;
-    intptr_t val = entry(nursery_start, nursery_end);
+    intptr_t val = entry(nursery_start, nursery_end_effective);
     scheme_stack_bottom = old_bottom;
     
     if (registered_index != -1) {
@@ -2045,6 +1722,11 @@ int main(int argc, char** argv) {
     
     nursery_start = malloc(nursery_size);
     nursery_end = nursery_start + nursery_size;
+    uint64_t safety_margin = nursery_size / 8;
+    if (safety_margin > 8 * 1024 * 1024) {
+        safety_margin = 8 * 1024 * 1024;
+    }
+    nursery_end_effective = nursery_end - safety_margin;
     
     old_gen_size = 8 * 1024 * 1024; // Default 8MB
     char* env_old_gen = getenv("SCHEME16_OLD_GEN_SIZE");
@@ -2120,7 +1802,7 @@ int main(int argc, char** argv) {
             
             // Compile via current running executable
             char compile_cmd[2048];
-            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_NURSERY_SIZE=16777216 %s < build/repl_input.scm > build/repl_tmp.s 2>build/repl_err.log", self_path);
+            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 %s < build/repl_input.scm > build/repl_tmp.s 2>build/repl_err.log", self_path);
             int status = system(compile_cmd);
             if (status != 0) {
                 fprintf(stderr, "Error: Compilation failed:\n");
@@ -2169,7 +1851,7 @@ int main(int argc, char** argv) {
     }
 #endif
     
-    intptr_t val = scheme_entry(nursery_start, nursery_end);
+    intptr_t val = scheme_entry(nursery_start, nursery_end_effective);
     if (val != 79) {
         print_value(val);
         printf("\n");

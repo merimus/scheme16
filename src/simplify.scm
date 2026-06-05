@@ -160,7 +160,7 @@
               (list tag (simplify-rec (cadr ast))))
              
              ;; Binary operations
-             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef MakeVector MakeBytevector WithExceptionHandler MakeRational MakeRectangular Atan2 CollectGarbage))
+             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef WithExceptionHandler MakeRational MakeRectangular Atan2 CollectGarbage AllocateRawNurseryObject))
               (list tag (simplify-rec (cadr ast)) (simplify-rec (caddr ast))))
              
              ;; Ternary operations

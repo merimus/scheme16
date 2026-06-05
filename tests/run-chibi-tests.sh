@@ -33,27 +33,30 @@ run_suite() {
     if [ "$target" = "host" ]; then
         # Compile using host compiler
         if ! gosh -I src src/compile.scm "tests/chibi/run-${suite}.scm" > "build/chibi_${suite}_host.s" 2> "$log_file"; then
-            echo "FAIL: $suite (Host Compilation)" > "$log_file"
+            echo "FAIL: $suite (Host Compilation)"
+            cat "$log_file" >&2
             return 1
         fi
     else
         # Compile using Stage 3 bootstrapped compiler
-        if ! SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/chibi/run-${suite}.scm" > "build/chibi_${suite}_stage3.s" 2> "$log_file"; then
-            echo "FAIL: $suite (Stage 3 Compilation)" > "$log_file"
+        if ! SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/chibi/run-${suite}.scm" > "build/chibi_${suite}_stage3.s" 2> "$log_file"; then
+            echo "FAIL: $suite (Stage 3 Compilation)"
+            cat "$log_file" >&2
             return 1
         fi
     fi
     
     # Link using GCC
     if ! gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_${target}" "build/chibi_${suite}_${target}.s" runtime/main.c -ldl -lm > "$log_file" 2>&1; then
-        echo "FAIL: $suite (${target} Linkage)" > "$log_file"
+        echo "FAIL: $suite (${target} Linkage)"
+        cat "$log_file" >&2
         return 1
     fi
     
     # Run and verify
-    if ! SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_${target}" < /dev/null > "$run_log" 2>&1; then
-        echo "FAIL: $suite (${target} Execution)" > "$log_file"
-        cat "$run_log" >> "$log_file"
+    if ! SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_${target}" < /dev/null > "$run_log" 2>&1; then
+        echo "FAIL: $suite (${target} Execution)"
+        cat "$run_log" >&2
         rm -f "$run_log"
         return 1
     fi

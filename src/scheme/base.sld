@@ -8,12 +8,12 @@
     cons car cdr set-car! set-cdr! display
 
     ;; Derived Procedures
-    not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv list? number?
+    not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv list? number? number->string exact? inexact?
     zero? positive? negative? odd? even? abs max min list list-tail list-ref write newline expt
     caar cdar cadr cddr caddr cdddr cadddr
     open-input-file open-output-file close-port close-input-port close-output-port
-    read-char write-char port? eof-object? current-input-port current-output-port
-    vector->list list->vector vector vector-copy vector-fill! string->list list->string string-copy string=? substring make-string string
+    read-char write-char write-char-int flush-output-port port? eof-object? current-input-port current-output-port current-error-port
+    vector->list list->vector vector vector-copy vector-fill! string->list list->string string-copy string=? substring make-string string string-ref-int flonum->string
     char? char=? char<? char>? char<=? char>=? char-alphabetic? char-numeric? char-whitespace?
     char-upper-case? char-lower-case? char-upcase char-downcase char-ci=? char-ci<? char-ci>? char-ci<=? char-ci>=?
     promise? make-promise force delay delay-force
@@ -21,6 +21,7 @@
     command-line get-environment-variable
     error-object? error-object-message error-object-irritants make-error-object
     dynamic-wind make-parameter
+    sys-open sys-read sys-write sys-close
 
     ;; Derived Macros (standard syntax-rules templates)
     cond case when unless and or define-record-type let-values let*-values letrec* parameterize quasiquote unquote unquote-splicing else =>)
@@ -142,4 +143,5 @@
                  (parameterize (rest ...) body1 body2 ...))
                (lambda ()
                  (p prev)))))))))
-  (include "base.scm"))
+  (include "base.scm")
+  (include "port.scm"))

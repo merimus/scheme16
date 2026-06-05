@@ -151,7 +151,7 @@
                                (loop (cdr lst)
                                      (cons (list dummy form) bindings)))))))))
     (let ((all-bindings (loop forms '())))
-      (cons 'letrec (cons all-bindings '((void)))))))
+      (cons 'letrec (cons all-bindings '((begin (lib_scheme_base_flush-output-port (lib_scheme_base_current-output-port)) (lib_scheme_base_flush-output-port (lib_scheme_base_current-error-port)) (void))))))))
 
 (define (splice-begins forms)
   (letrec ((loop (lambda (lst acc)
@@ -175,7 +175,27 @@
                                (< (lambda (a b) (%bin< a b)))
                                (> (lambda (a b) (%bin> a b)))
                                (<= (lambda (a b) (%bin<= a b)))
-                               (>= (lambda (a b) (%bin>= a b))))
+                               (>= (lambda (a b) (%bin>= a b)))
+                               (make-vector (lambda (size . opt-fill)
+                                              (let ((fill (if (null? opt-fill) #f (car opt-fill)))
+                                                    (vec (allocate-raw-nursery-object 4 size)))
+                                                (letrec ((loop (lambda (i)
+                                                                 (if (= i size)
+                                                                     vec
+                                                                     (begin
+                                                                       (vector-set! vec i fill)
+                                                                       (loop (+ i 1)))))))
+                                                  (loop 0)))))
+                               (make-bytevector (lambda (size . opt-fill)
+                                                  (let ((fill (if (null? opt-fill) 0 (car opt-fill)))
+                                                        (bv (allocate-raw-nursery-object 5 (quotient (+ size 7) 8))))
+                                                    (letrec ((loop (lambda (i)
+                                                                     (if (= i size)
+                                                                         bv
+                                                                         (begin
+                                                                           (bytevector-u8-set! bv i fill)
+                                                                           (loop (+ i 1)))))))
+                                                      (loop 0))))))
                              datum)))
           (let ((ast (analyze-ast (simplify-ast (parse (macro-expand wrapped))))))
             (codegen ast (current-output-port))

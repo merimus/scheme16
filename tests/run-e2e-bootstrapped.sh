@@ -48,9 +48,19 @@ TEST_CASES=(
     "(let ((make-adder (lambda (x) (lambda (y) (+ x y))))) (let ((add10 (make-adder 10))) (add10 20)))|30"
     "(let ((p1 (cons 1 2))) (let ((raw 42)) (let ((p2 (cons 3 4))) (let ((unused (trigger-stackmap-dump))) 99))))|--- Stackmap Dump Start ---
 Frame Safe Point RetAddr: 0xHEX
-Active Local Slots Count: 14, FrameSize: 14, ArgSlots: 0
-  Local Slot [-2] ROOT Pointer: (1 . 2)
-  Local Slot [-4] ROOT Pointer: (3 . 4)
+Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
+  Local Slot [-2] ROOT Pointer: #<procedure>
+  Local Slot [-3] ROOT Pointer: #<procedure>
+  Local Slot [-4] ROOT Pointer: #<procedure>
+  Local Slot [-5] ROOT Pointer: #<procedure>
+  Local Slot [-6] ROOT Pointer: #<procedure>
+  Local Slot [-7] ROOT Pointer: #<procedure>
+  Local Slot [-8] ROOT Pointer: #<procedure>
+  Local Slot [-9] ROOT Pointer: #<procedure>
+  Local Slot [-10] ROOT Pointer: #<procedure>
+  Local Slot [-11] ROOT Pointer: #<procedure>
+  Local Slot [-12] ROOT Pointer: (1 . 2)
+  Local Slot [-14] ROOT Pointer: (3 . 4)
 --- Stackmap Dump End ---
 
 99"
@@ -139,7 +149,7 @@ run_test_case() {
     echo "$expr" > "$scm_file"
     
     # Compile using bootstrapped Stage 3 compiler
-    if ! SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 < "$scm_file" > "$s_file" 2> "$log_file"; then
+    if ! SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 < "$scm_file" > "$s_file" 2> "$log_file"; then
         {
             echo "FAIL: $expr"
             echo "--- Compiler Stderr ---"

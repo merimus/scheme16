@@ -1,6 +1,7 @@
 ;; Numeric Tower Implementation
 (define (exact? x)
   (cond
+    ((integer? x) #t)
     ((flonum? x) #f)
     ((complex? x) (and (exact? (real-part x)) (exact? (imag-part x))))
     (else #t)))
@@ -213,6 +214,20 @@
                            acc
                            (loop (binary-- acc (car rest)) (cdr rest))))))
         (loop x args))))
+
+(define (number->string n)
+  (cond
+    ((= n 0) "0")
+    ((< n 0) (string-append "-" (number->string (- 0 n))))
+    (else
+     (letrec ((loop (lambda (x acc)
+                      (if (= x 0)
+                          (list->string acc)
+                          (loop (quotient x 10)
+                                (cons (integer->char (+ 48 (remainder x 10))) acc))))))
+       (loop n '())))))
+
+
 
 (define (/ x . args)
   (if (null? args)
@@ -570,10 +585,88 @@
 
 
 
-(define (write x) (display x))
+(define (display x . opt-port)
+  (let ((p (if (null? opt-port) (current-output-port) (car opt-port))))
+    (cond
+      ((string? x)
+       (let ((len (string-length x)))
+         (letrec ((loop (lambda (i)
+                          (if (< i len)
+                              (begin
+                                (write-char (string-ref x i) p)
+                                (loop (+ i 1)))
+                              (void)))))
+           (loop 0))))
+      ((pair? x)
+       (begin
+         (write-char (integer->char 40) p)
+         (display (car x) p)
+         (letrec ((loop (lambda (lst)
+                          (cond
+                            ((null? lst)
+                             (write-char (integer->char 41) p))
+                            ((pair? lst)
+                             (begin
+                               (write-char (integer->char 32) p)
+                               (display (car lst) p)
+                               (loop (cdr lst))))
+                            (else
+                             (begin
+                               (write-char (integer->char 32) p)
+                               (write-char (integer->char 46) p)
+                               (write-char (integer->char 32) p)
+                               (display lst p)
+                               (write-char (integer->char 41) p)))))))
+           (loop (cdr x)))))
+      (else
+       (cond
+         ((null? x) (begin
+                      (write-char (integer->char 40) p)
+                      (write-char (integer->char 41) p)))
+         ((boolean? x) (if x
+                           (begin
+                             (write-char (integer->char 35) p)
+                             (write-char (integer->char 116) p))
+                           (begin
+                             (write-char (integer->char 35) p)
+                             (write-char (integer->char 102) p))))
+         ((integer? x) (display (number->string x) p))
+         ((symbol? x) (display (symbol->string x) p))
+         ((flonum? x) (display (flonum->string x) p))
+         (else
+          (begin
+            (write-char (integer->char 35) p)
+            (write-char (integer->char 60) p)
+            (display "unknown" p)
+            (write-char (integer->char 62) p))))))))
+
+(define (write x . opt-port)
+  (let ((p (if (null? opt-port) (current-output-port) (car opt-port))))
+    (display x p)))
 (define (newline) (write-char-int 10 (current-output-port)))
 
-;; List-Vector utilities
+(define (make-vector size . opt-fill)
+  (let ((fill (if (null? opt-fill) #f (car opt-fill)))
+        (vec (allocate-raw-nursery-object 4 size)))
+    (letrec ((loop (lambda (i)
+                     (if (= i size)
+                         vec
+                         (begin
+                           (vector-set! vec i fill)
+                           (loop (+ i 1)))))))
+      (loop 0))))
+
+(define (make-bytevector size . opt-fill)
+  (let ((fill (if (null? opt-fill) 0 (car opt-fill)))
+        (bv (allocate-raw-nursery-object 5 (quotient (+ size 7) 8))))
+    (letrec ((loop (lambda (i)
+                     (if (= i size)
+                         bv
+                         (begin
+                           (bytevector-u8-set! bv i fill)
+                           (loop (+ i 1)))))))
+      (loop 0))))
+
 (define (vector->list vec)
   (let ((len (vector-length vec)))
     (letrec ((loop (lambda (i acc)
@@ -656,6 +749,29 @@
                                   (string-append double s)
                                   double))))))))
         (loop k)))))
+
+(define (string-ref-int str idx)
+  (char->integer (string-ref str idx)))
+
+(define (flonum->string x)
+  (if (fl< x 0.0)
+      (string-append "-" (flonum->string (fl- 0.0 x)))
+      (let* ((int-part (flonum->integer x))
+             (frac-part (fl- x (integer->flonum int-part))))
+        (letrec ((frac->string (lambda (f depth)
+                                 (if (or (fl= f 0.0) (>= depth 10))
+                                     ""
+                                     (let* ((mult (fl* f 10.0))
+                                            (digit (flonum->integer mult))
+                                            (next-frac (fl- mult (integer->flonum digit))))
+                                       (string-append (number->string digit)
+                                                      (frac->string next-frac (+ depth 1))))))))
+          (let ((frac-str (frac->string frac-part 0)))
+            (string-append (number->string int-part)
+                           (string-append "." (if (string=? frac-str "") "0" frac-str))))))))
+
+(define (write-char-int code port)
+  (write-char (integer->char code) port))
 
 (define (string . chars)
   (list->string chars))

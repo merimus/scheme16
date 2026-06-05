@@ -189,7 +189,7 @@
                                                                                          (list (list 'comment (string-append-5 "patch letrec closure env for '" (symbol->string var) "' with fv '" (symbol->string fv) "'"))
                                                                                                (list 'movq (list 'offset var-stack-offset '%rbp) '%r11)
                                                                                                (list 'movq (list 'offset fv-stack-offset '%rbp) '%rax)
-                                                                                               (list 'movq '%rax (list 'offset (+ 7 (* idx 8)) '%r11)))
+                                                                                                (list 'movq '%rax (list 'offset (+ 7 (* idx 8)) '%r11)))
                                                                                          port))
                                                                                       #f)
                                                                                   (ploop ploop (cdr fvs) (+ idx 1))))
@@ -241,7 +241,15 @@
                                              (let ((b (assoc fv-sym env)))
                                                (if b
                                                    b
-                                                   (error 'codegen_unbound_variable fv-sym))))
+                                                   (begin
+                                                      (display "Unbound free var: " (current-error-port))
+                                                      (write fv-sym (current-error-port))
+                                                      (newline (current-error-port))
+                                                      (display "In lambda: " (current-error-port))
+                                                      (write expr (current-error-port))
+                                                      (newline (current-error-port))
+                                                      (flush-output-port (current-error-port))
+                                                      (error 'codegen_unbound_variable fv-sym)))))
                                            l-fvs))))
           (let* ((arg-bindings (let ((loop (lambda (loop as idx)
                                              (if (null? as)
@@ -367,7 +375,15 @@
                                              (let ((b (assoc fv-sym env)))
                                                (if b
                                                    b
-                                                   (error 'codegen_unbound_variable fv-sym))))
+                                                   (begin
+                                                      (display "Unbound free var: " (current-error-port))
+                                                      (write fv-sym (current-error-port))
+                                                      (newline (current-error-port))
+                                                      (display "In lambda: " (current-error-port))
+                                                      (write expr (current-error-port))
+                                                      (newline (current-error-port))
+                                                      (flush-output-port (current-error-port))
+                                                      (error 'codegen_unbound_variable fv-sym)))))
                                            l-fvs))))
           (let* ((arg-bindings (let ((loop (lambda (loop as idx)
                                              (if (null? as)

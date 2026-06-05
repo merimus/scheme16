@@ -15,6 +15,7 @@
   (import (scheme base)
           (scheme cxr)
           (scheme file)
+          (scheme write)
           (scheme16 compat))
   (begin
     ;; Helper: string equality
@@ -78,12 +79,16 @@
                                   (let ((path (car paths)))
                                     (let ((base-path (if (lib-string=? path "") rel-path (string-append path (string-append "/" rel-path)))))
                                       (let ((sld-path (string-append base-path ".sld")))
-                                        (if (read-file sld-path)
-                                            sld-path
-                                            (let ((scm-path (string-append base-path ".scm")))
-                                              (if (read-file scm-path)
-                                                  scm-path
-                                                  (try-paths (cdr paths))))))))))))
+                                        (begin
+                                          (display (string-append "Trying sld: " (string-append sld-path "\n")) (current-error-port))
+                                          (if (file-exists? sld-path)
+                                              (begin (display (string-append "Found: " (string-append sld-path "\n")) (current-error-port)) sld-path)
+                                              (let ((scm-path (string-append base-path ".scm")))
+                                                (begin
+                                                  (display (string-append "Trying scm: " (string-append scm-path "\n")) (current-error-port))
+                                                  (if (file-exists? scm-path)
+                                                      (begin (display (string-append "Found: " (string-append scm-path "\n")) (current-error-port)) scm-path)
+                                                      (try-paths (cdr paths))))))))))))))
           (try-paths load-paths))))
 
     ;; Parse a define-library form structure into an association list:
@@ -187,6 +192,22 @@
             (string->symbol (string-append "lib_" (loop name))))))
 
     ;; Find all variables defined in a list of expressions
+    (define (extract-record-type-defined-names expr)
+      (let ((constructor-spec (caddr expr))
+            (predicate (cadddr expr))
+            (field-specs (cddddr expr)))
+        (let ((constructor (car constructor-spec)))
+          (letrec ((loop (lambda (specs)
+                           (if (null? specs)
+                               '()
+                               (let ((spec (car specs)))
+                                 (let ((accessor (cadr spec))
+                                       (mutator (if (= (length spec) 3) (caddr spec) #f)))
+                                   (if mutator
+                                       (cons accessor (cons mutator (loop (cdr specs))))
+                                       (cons accessor (loop (cdr specs))))))))))
+            (cons predicate (cons constructor (loop field-specs)))))))
+
     (define (find-defined-variables body)
       (if (null? body)
           '()
@@ -207,7 +228,10 @@
                           (if (library-primitive? target)
                               (find-defined-variables (cdr body))
                               (cons target (find-defined-variables (cdr body)))))
-                        (find-defined-variables (cdr body))))
+                        (if (eq? (car expr) 'define-record-type)
+                            (append (extract-record-type-defined-names expr)
+                                    (find-defined-variables (cdr body)))
+                            (find-defined-variables (cdr body)))))
                 (find-defined-variables (cdr body))))))
 
     ;; Make a renaming map: alist of (var . lib_prefix_var)
@@ -405,7 +429,7 @@
                 (cons expr (extract-program-body (cdr exprs)))))))
 
     (define (library-primitive? sym)
-      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote gensym display current-output-port symbol->string string->symbol string-length string-ref-int write-char-int char->integer void string-ref write-char integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! make-bytevector string-append code->string command-line get-environment-variable file-exists? delete-file open-input-file open-output-file close-port close-input-port close-output-port read-char port? eof-object? current-input-port current-output-port %primitive-call/cc fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum make-rational make-rectangular real-part imag-part numerator denominator rational? complex? real? flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else =>)))
+      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void string-ref integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! string-append code->string command-line get-environment-variable file-exists? delete-file %primitive-call/cc fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum make-rational make-rectangular real-part imag-part numerator denominator rational? complex? real? flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else => sys-open sys-read sys-write sys-close)))
 
 
     ;; Check if library is a standard system library
@@ -413,7 +437,7 @@
       (if (null? name)
           #f
           (if (equal? name '(scheme16 compat))
-              #t
+              #f
               (let ((head (car name)))
                 (if (eq? head 'scheme)
                       (if (or (equal? name '(scheme base))
@@ -501,7 +525,7 @@
                                                                  (includes (caddr (cdr entry)))
                                                                  (begins (cadddr (cdr entry)))
                                                                  (parent-dir (car (cddddr (cdr entry)))))
-                                                             (let ((body (lib-append (inline-includes includes parent-dir) begins))
+                                                             (let ((body (lib-append begins (inline-includes includes parent-dir)))
                                                                    (prefix (library-name->prefix lib)))
                                                                (let ((defined-vars (find-defined-variables body)))
                                                                  (let ((local-rmap (make-renaming-map defined-vars prefix)))
