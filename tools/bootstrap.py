@@ -41,13 +41,13 @@ def main():
     
     # Stage 2: Compile compiler-expanded.scm using stage1 -> stage2.s -> stage2
     print("\n[Stage 2] Compiling compiler using Stage 1...")
-    run_cmd("SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 < build/compiler-expanded.scm > build/stage2.s")
+    run_cmd("SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 < build/compiler-expanded.scm > build/stage2.s")
     run_cmd("gcc -Wall -g -no-pie -rdynamic runtime/main.c build/stage2.s -o build/stage2 -ldl -lm")
     print("-> Created build/stage2 executable successfully.")
     
     # Stage 3: Compile compiler-expanded.scm using stage2 -> stage3.s -> stage3
     print("\n[Stage 3] Compiling compiler using Stage 2...")
-    run_cmd("SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=268435456 ./build/stage2 < build/compiler-expanded.scm > build/stage3.s")
+    run_cmd("SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage2 < build/compiler-expanded.scm > build/stage3.s")
     run_cmd("gcc -Wall -g -no-pie -rdynamic runtime/main.c build/stage3.s -o build/stage3 -ldl -lm")
     print("-> Created build/stage3 executable successfully.")
     
