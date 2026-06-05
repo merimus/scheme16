@@ -1,4 +1,68 @@
-;; Numeric Tower Implementation
+(define (heap-object-type x)
+  (if (%heap-ptr? x)
+      (%heap-tag x)
+      -1))
+
+(define (rational? x)
+  (or (integer? x)
+      (and (%heap-ptr? x) (%bin= (heap-object-type x) 8))))
+
+(define (real? x)
+  (or (integer? x)
+      (and (%heap-ptr? x)
+           (let ((t (heap-object-type x)))
+             (or (%bin= t 6) (%bin= t 8))))))
+
+(define (complex? x)
+  (or (integer? x)
+      (and (%heap-ptr? x)
+           (let ((t (heap-object-type x)))
+             (or (%bin= t 6) (%bin= t 8) (%bin= t 9))))))
+
+(define (allocate-rational num den)
+  (let ((obj (allocate-raw-nursery-object 8 2)))
+    (%heap-set! obj 0 num)
+    (%heap-set! obj 1 den)
+    obj))
+
+(define (allocate-complex real imag)
+  (let ((obj (allocate-raw-nursery-object 9 2)))
+    (%heap-set! obj 0 real)
+    (%heap-set! obj 1 imag)
+    obj))
+
+(define (numerator x)
+  (cond
+    ((integer? x) x)
+    ((rational? x) (%heap-ref x 0))
+    (else (error "numerator: expects a rational number" x))))
+
+(define (denominator x)
+  (cond
+    ((integer? x) 1)
+    ((rational? x) (%heap-ref x 1))
+    (else (error "denominator: expects a rational number" x))))
+
+(define (real-part x)
+  (cond
+    ((complex? x)
+     (let ((t (heap-object-type x)))
+       (if (%bin= t 9)
+           (%heap-ref x 0)
+           x)))
+    (else x)))
+
+(define (imag-part x)
+  (cond
+    ((complex? x)
+     (let ((t (heap-object-type x)))
+       (if (%bin= t 9)
+           (%heap-ref x 1)
+           (if (%bin= t 6)
+               0.0
+               0))))
+    (else 0)))
+
 (define (exact? x)
   (cond
     ((integer? x) #t)

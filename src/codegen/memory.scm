@@ -13,7 +13,8 @@
           emit-bytevector-u8-ref
           emit-bytevector-u8-set
           emit-make-vector
-          emit-make-bytevector)
+          emit-make-bytevector
+          emit-write-barrier)
   (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat) (codegen dsl) (codegen stackmap))
   (begin
     

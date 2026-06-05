@@ -76,10 +76,10 @@
           ((eq? (car expr) 'Modulo) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'FlonumP) (fv (cadr expr)))
           ((eq? (car expr) 'IntegerToFlonum) (fv (cadr expr)))
-          ((eq? (car expr) 'MakeRational) (append (fv (cadr expr)) (fv (caddr expr))))
-          ((eq? (car expr) 'MakeRectangular) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'AllocateRawNurseryObject) (append (fv (cadr expr)) (fv (caddr expr))))
-          ((memq (car expr) '(RationalP RealP ComplexP Numerator Denominator RealPart ImagPart FlonumToInteger Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP)) (fv (cadr expr)))
+          ((eq? (car expr) 'HeapRef) (append (fv (cadr expr)) (fv (caddr expr))))
+          ((memq (car expr) '(HeapPtrP HeapTag FlonumToInteger Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP)) (fv (cadr expr)))
+          ((eq? (car expr) 'HeapSet) (append (fv (cadr expr)) (append (fv (caddr expr)) (fv (cadddr expr)))))
           ((eq? (car expr) 'Atan2) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'SysOpen) (append (fv (cadr expr)) (append (fv (caddr expr)) (fv (cadddr expr)))))
           ((eq? (car expr) 'FlPlus) (append (fv (cadr expr)) (fv (caddr expr))))
@@ -166,15 +166,15 @@
              (eq? (car expr) 'CurrentJiffy))
          si)
         
-        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort SysClose))
+        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display FlonumToInteger HeapPtrP HeapTag Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort SysClose))
          (max-stack-depth (cadr expr) si))
         
-        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr MakeRational MakeRectangular Atan2 CollectGarbage AllocateRawNurseryObject))
+        ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr HeapRef Atan2 CollectGarbage AllocateRawNurseryObject))
          (let ((depth1 (max-stack-depth (cadr expr) si))
                (depth2 (max-stack-depth (caddr expr) (- si 8))))
            (if (< depth1 depth2) depth1 depth2)))
            
-        ((or (eq? (car expr) 'VectorSet) (eq? (car expr) 'BytevectorU8Set) (eq? (car expr) 'SysOpen))
+        ((or (eq? (car expr) 'VectorSet) (eq? (car expr) 'BytevectorU8Set) (eq? (car expr) 'SysOpen) (eq? (car expr) 'HeapSet))
          (let ((depth1 (max-stack-depth (cadr expr) si))
                (depth2 (max-stack-depth (caddr expr) (- si 8)))
                (depth3 (max-stack-depth (cadddr expr) (- si 16))))
@@ -484,11 +484,11 @@
                 ast))
 
              ;; Unary
-             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort SysClose))
+             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile FlonumToInteger HeapPtrP HeapTag Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort SysClose))
               (list tag (analyze-rec (cadr ast) bound current-depth)))
 
              ;; Binary
-             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef BytevectorU8Ref WithExceptionHandler MakeRational MakeRectangular Atan2 CollectGarbage AllocateRawNurseryObject))
+             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef BytevectorU8Ref WithExceptionHandler HeapRef Atan2 CollectGarbage AllocateRawNurseryObject))
               (list tag (analyze-rec (cadr ast) bound current-depth) (analyze-rec (caddr ast) bound current-depth)))
 
              ;; Ternary
@@ -498,7 +498,7 @@
                     (analyze-rec (caddr ast) bound current-depth)
                     (analyze-rec (cadddr ast) bound current-depth)))
 
-             ((memq tag '(VectorSet BytevectorU8Set SysOpen))
+             ((memq tag '(VectorSet BytevectorU8Set SysOpen HeapSet))
               (list tag
                     (analyze-rec (cadr ast) bound current-depth)
                     (analyze-rec (caddr ast) bound current-depth)

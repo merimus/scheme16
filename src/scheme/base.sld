@@ -9,6 +9,7 @@
 
     ;; Derived Procedures
     not equal? eqv? add1 sub1 map for-each length reverse append member memq memv assoc assq assv list? number? number->string exact? inexact?
+    rational? real? complex? numerator denominator real-part imag-part allocate-rational allocate-complex make-rectangular
     zero? positive? negative? odd? even? abs max min list list-tail list-ref write newline expt
     caar cdar cadr cddr caddr cdddr cadddr
     open-input-file open-output-file close-port close-input-port close-output-port

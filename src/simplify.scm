@@ -156,19 +156,19 @@
               ast)
              
              ;; Unary operations
-             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP FlonumToInteger RationalP RealP ComplexP Numerator Denominator RealPart ImagPart Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort))
+             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP FlonumToInteger HeapPtrP HeapTag Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort))
               (list tag (simplify-rec (cadr ast))))
              
              ;; Binary operations
-             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef WithExceptionHandler MakeRational MakeRectangular Atan2 CollectGarbage AllocateRawNurseryObject))
+             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef WithExceptionHandler Atan2 CollectGarbage HeapRef AllocateRawNurseryObject))
               (list tag (simplify-rec (cadr ast)) (simplify-rec (caddr ast))))
              
              ;; Ternary operations
              ((memq tag '(If))
               (list 'If (simplify-rec (cadr ast)) (simplify-rec (caddr ast)) (simplify-rec (cadddr ast))))
              
-             ((memq tag '(VectorSet))
-              (list 'VectorSet (simplify-rec (cadr ast)) (simplify-rec (caddr ast)) (simplify-rec (cadddr ast))))
+             ((memq tag '(VectorSet HeapSet))
+              (list tag (simplify-rec (cadr ast)) (simplify-rec (caddr ast)) (simplify-rec (cadddr ast))))
              
              ;; Lambda expression
              ((eq? tag 'Lambda)

@@ -5,9 +5,6 @@
     magnitude angle)
   (import (scheme base) (scheme inexact))
   (begin
-    (define (make-rectangular real imag)
-      (allocate-complex real imag))
-
     (define (make-polar r theta)
       (let ((x (* r (cos theta)))
             (y (* r (sin theta))))
