@@ -342,9 +342,24 @@
        (peekable-port-read p-port) ; consume '#'
        (let ((next-c (peekable-port-peek p-port)))
          (cond
-           ((eof-object? next-c)
-            (error "EOF after '#'"))
-           ((= (char->integer next-c) 40) ; '('
+            ((eof-object? next-c)
+             (error "EOF after '#'"))
+            ((= (char->integer next-c) 92) ; '\\'
+             (peekable-port-read p-port) ; consume '\\'
+             (let ((c2 (peekable-port-peek p-port)))
+               (if (eof-object? c2)
+                   (error "EOF after '#\\'")
+                   (if (my-char-delimiter? c2)
+                       (peekable-port-read p-port) ; consume the delimiter character itself
+                       (let ((tok (read-token-string p-port)))
+                         (cond
+                           ((string=? tok "space") (integer->char 32))
+                           ((string=? tok "newline") (integer->char 10))
+                           ((string=? tok "tab") (integer->char 9))
+                           ((string=? tok "return") (integer->char 13))
+                           ((= (string-length tok) 1) (string-ref tok 0))
+                           (else (error "unknown character name" tok))))))))
+            ((= (char->integer next-c) 40) ; '('
             (peekable-port-read p-port) ; consume '('
             (let ((lst (read-list-literal p-port 40)))
                (list->vector lst)))

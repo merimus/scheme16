@@ -110,6 +110,7 @@
         ((real? datum) (list 'Flonum datum))
         ((boolean? datum) (list 'Bool datum))
         ((string? datum) (list 'LitStr datum))
+        ((char? datum) (list 'Int (char->integer datum)))
         ((symbol? datum)
          (if (parse-primitive? datum)
              (error 'parse_keyword_used_as_variable datum)
