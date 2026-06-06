@@ -21,7 +21,7 @@ for b in "${BENCHMARKS[@]}"; do
     SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
     
     # 2. Link with runtime
-    gcc -g -Wall -no-pie -rdynamic -DSTANDALONE runtime/main.c "build/$b.s" -o "build/$b" -ldl -lm
+    gcc -g -Wall -pthread -no-pie -rdynamic -DSTANDALONE runtime/main.c "build/$b.s" -o "build/$b" -ldl -lm
     
     # 3. Execute with timeout and nursery limits
     cp tests/gabriel/input.txt .

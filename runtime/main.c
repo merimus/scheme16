@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -6,6 +7,43 @@
 #include <math.h>
 #include <time.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <ucontext.h>
+#include <semaphore.h>
+#include <sched.h>
+
+// Global register variables for garbage collection/allocation tracking
+register uint8_t* r15 asm("r15");
+register uint8_t* r14 asm("r14");
+
+// Forward declarations
+int is_in_nursery(void* ptr);
+intptr_t forward(intptr_t val);
+
+
+typedef enum {
+    THREAD_RUNNING,
+    THREAD_SUSPEND_PENDING,
+    THREAD_SUSPENDED,
+    THREAD_TERMINATED
+} thread_state_t;
+
+typedef struct {
+    pthread_t sys_thread;
+    uint8_t* nursery_start;
+    uint8_t* nursery_end;
+    void* stack_bottom;
+    void* saved_rbp;
+    void* saved_rsp;
+    volatile thread_state_t state;
+    intptr_t thunk;
+    intptr_t result;
+    intptr_t*** remembered_set_ptr;
+    intptr_t* remembered_set_count_ptr;
+    intptr_t** active_syscall_buffer_ptr;
+} thread_t;
+
 
 // Heap tagging layouts
 #define HEAP_PTR_TAG        1
@@ -26,18 +64,26 @@
 #define TYPE_PORT          7
 #define TYPE_RATIONAL      8
 #define TYPE_COMPLEX       9
+#define TYPE_THREAD        10
+#define TYPE_MUTEX         11
 
 // Extern metadata and frame trackers
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
 extern uint64_t scheme_stackmaps[];
-void* scheme_stack_bottom = NULL;
+__thread void* scheme_stack_bottom = NULL;
 intptr_t scheme_entry_frame_size = 0;
 void scheme_collect_garbage(void);
 
+// Thread-local flags and descriptors
+__thread thread_t* current_thread_descriptor = NULL;
+__thread int in_c_runtime = 0;
+__thread int gc_pending = 0;
+__thread intptr_t* volatile active_syscall_buffer = NULL;
+
 // Generational Heap structures (Nursery + Two-space Old Generation)
-uint8_t* nursery_start = NULL;
-uint8_t* nursery_end = NULL;
-uint8_t* nursery_end_effective = NULL;
+__thread uint8_t* nursery_start = NULL;
+__thread uint8_t* nursery_end = NULL;
+__thread uint8_t* nursery_end_effective = NULL;
 
 uint8_t* old_gen_space1 = NULL;
 uint8_t* old_gen_space2 = NULL;
@@ -52,9 +98,9 @@ uint8_t* old_gen_inactive_start = NULL;
 uint8_t* old_gen_inactive_end = NULL;
 
 // Remembered set for write barriers (Option B)
-intptr_t** remembered_set = NULL;
-intptr_t remembered_set_count = 0;
-intptr_t remembered_set_capacity = 1048576; // 1M entries default
+__thread intptr_t** remembered_set = NULL;
+__thread intptr_t remembered_set_count = 0;
+__thread intptr_t remembered_set_capacity = 1048576; // 1M entries default
 
 void scheme_remembered_set_overflow() {
     fprintf(stderr, "Fatal: Remembered set overflow! capacity = %ld\n", (long)remembered_set_capacity);
@@ -64,9 +110,138 @@ void scheme_remembered_set_overflow() {
 int global_argc = 0;
 char** global_argv = NULL;
 
-// Global register variables for garbage collection/allocation tracking
-register uint8_t* r15 asm("r15");
-register uint8_t* r14 asm("r14");
+#define MAX_THREADS 128
+thread_t* active_threads[MAX_THREADS];
+int active_thread_count = 0;
+thread_t main_thread;
+pthread_mutex_t thread_table_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+sem_t suspend_ack_sem;
+pthread_mutex_t resume_mutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t resume_cond = PTHREAD_COND_INITIALIZER;
+
+void register_thread(thread_t* t) {
+    pthread_mutex_lock(&thread_table_mutex);
+    if (active_thread_count >= MAX_THREADS) {
+        fprintf(stderr, "Fatal Error: Maximum thread limit exceeded!\n");
+        exit(1);
+    }
+    active_threads[active_thread_count++] = t;
+    pthread_mutex_unlock(&thread_table_mutex);
+}
+
+void deregister_thread(thread_t* t) {
+    pthread_mutex_lock(&thread_table_mutex);
+    int found = -1;
+    for (int i = 0; i < active_thread_count; i++) {
+        if (active_threads[i] == t) {
+            found = i;
+            break;
+        }
+    }
+    if (found != -1) {
+        for (int i = found; i < active_thread_count - 1; i++) {
+            active_threads[i] = active_threads[i + 1];
+        }
+        active_thread_count--;
+    }
+    pthread_mutex_unlock(&thread_table_mutex);
+}
+
+void sigusr1_handler(int sig, siginfo_t* info, void* context) {
+    ucontext_t* uc = (ucontext_t*)context;
+    thread_t* self = current_thread_descriptor;
+    if (!self) return;
+    
+    if (in_c_runtime) {
+        self->state = THREAD_SUSPEND_PENDING;
+        gc_pending = 1;
+        return;
+    }
+    
+    self->saved_rbp = (void*)uc->uc_mcontext.gregs[REG_RBP];
+    self->saved_rsp = (void*)uc->uc_mcontext.gregs[REG_RSP];
+    self->state = THREAD_SUSPENDED;
+    
+    // Acknowledge suspension to the coordinator
+    sem_post(&suspend_ack_sem);
+    
+    // Block until coordinator broadcasts resume
+    pthread_mutex_lock(&resume_mutex);
+    while (self->state == THREAD_SUSPENDED) {
+        pthread_cond_wait(&resume_cond, &resume_mutex);
+    }
+    pthread_mutex_unlock(&resume_mutex);
+
+    // Reset nursery registers
+    r15 = nursery_start;
+    r14 = nursery_end_effective;
+}
+
+void check_gc_pending() {
+    thread_t* self = current_thread_descriptor;
+    if (!self) return;
+    
+    pthread_mutex_lock(&resume_mutex);
+    if (gc_pending || self->state == THREAD_SUSPEND_PENDING) {
+        gc_pending = 0;
+        self->state = THREAD_SUSPENDED;
+        
+        // Capture register context
+        void* rbp_val;
+        void* rsp_val;
+        asm("movq %%rbp, %0" : "=r"(rbp_val));
+        asm("movq %%rsp, %0" : "=r"(rsp_val));
+        self->saved_rbp = rbp_val;
+        self->saved_rsp = rsp_val;
+        
+        sem_post(&suspend_ack_sem);
+        
+        while (self->state == THREAD_SUSPENDED) {
+            pthread_cond_wait(&resume_cond, &resume_mutex);
+        }
+        pthread_mutex_unlock(&resume_mutex);
+
+        // Reset nursery registers
+        r15 = nursery_start;
+        r14 = nursery_end_effective;
+    } else {
+        pthread_mutex_unlock(&resume_mutex);
+    }
+}
+
+void suspend_all_threads() {
+    pthread_mutex_lock(&thread_table_mutex);
+    int targets = 0;
+    thread_t* self = current_thread_descriptor;
+    for (int i = 0; i < active_thread_count; i++) {
+        thread_t* t = active_threads[i];
+        if (t != self && (t->state == THREAD_RUNNING || t->state == THREAD_SUSPEND_PENDING)) {
+            pthread_kill(t->sys_thread, SIGUSR1);
+            targets++;
+        }
+    }
+    // Wait for acknowledgements
+    for (int i = 0; i < targets; i++) {
+        sem_wait(&suspend_ack_sem);
+    }
+}
+
+void resume_all_threads() {
+    pthread_mutex_lock(&resume_mutex);
+    thread_t* self = current_thread_descriptor;
+    for (int i = 0; i < active_thread_count; i++) {
+        thread_t* t = active_threads[i];
+        if (t != self && t->state == THREAD_SUSPENDED) {
+            t->state = THREAD_RUNNING;
+        }
+    }
+    pthread_cond_broadcast(&resume_cond);
+    pthread_mutex_unlock(&resume_mutex);
+    
+    pthread_mutex_unlock(&thread_table_mutex);
+}
+
 
 #include <string.h>
 #include <errno.h>
@@ -625,10 +800,12 @@ intptr_t scheme_sys_open(intptr_t path_str, intptr_t flags, intptr_t mode) {
     uint64_t* hdr = (uint64_t*)((uint8_t*)(path_str - 1) - 8);
     if ((*hdr & 15) != 2) return -1 << 3;
     const char* path = (const char*)(path_str - 1);
+    char* path_copy = strdup(path);
     
     int c_flags = flags >> 3;
     int c_mode = mode >> 3;
-    int fd = open(path, c_flags, c_mode);
+    int fd = open(path_copy, c_flags, c_mode);
+    free(path_copy);
     return (intptr_t)fd << 3;
 }
 
@@ -638,34 +815,58 @@ intptr_t scheme_sys_read(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, 
     uint64_t* hdr = (uint64_t*)((uint8_t*)(bv_val - 1) - 8);
     if ((*hdr & 15) != 5) return -1 << 3;
     
-    uint8_t* bv_payload = (uint8_t*)(bv_val - 1);
     int offset = offset_val >> 3;
     int count = count_val >> 3;
     
-    int bytes_read = read(fd, bv_payload + offset, count);
+    uint8_t* temp_buf = malloc(count);
+    if (!temp_buf) {
+        fprintf(stderr, "Fatal: Out of memory in sys_read temp buffer!\n");
+        exit(1);
+    }
+    
+    active_syscall_buffer = &bv_val;
+    
+    int bytes_read = read(fd, temp_buf, count);
+    
+    active_syscall_buffer = NULL;
+    
+    if (bytes_read > 0) {
+        uint8_t* bv_payload = (uint8_t*)(bv_val - 1);
+        memcpy(bv_payload + offset, temp_buf, bytes_read);
+    }
+    
+    free(temp_buf);
     return (intptr_t)bytes_read << 3;
 }
 
 intptr_t scheme_sys_write(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, intptr_t count_val) {
     int fd = fd_val >> 3;
     if ((bv_val & 7) != 1) {
-        fprintf(stderr, "scheme_sys_write error: bv_val tag is not 1 (got %ld)\\n", bv_val & 7);
+        fprintf(stderr, "scheme_sys_write error: bv_val tag is not 1 (got %ld)\n", bv_val & 7);
         return -1 << 3;
     }
     uint64_t* hdr = (uint64_t*)((uint8_t*)(bv_val - 1) - 8);
     if ((*hdr & 15) != 5) {
-        fprintf(stderr, "scheme_sys_write error: bv_val type is not TYPE_BYTEVECTOR (got %ld)\\n", *hdr & 15);
+        fprintf(stderr, "scheme_sys_write error: bv_val type is not TYPE_BYTEVECTOR (got %ld)\n", *hdr & 15);
         return -1 << 3;
     }
     
-    uint8_t* bv_payload = (uint8_t*)(bv_val - 1);
     int offset = offset_val >> 3;
     int count = count_val >> 3;
     
-    int bytes_written = write(fd, bv_payload + offset, count);
-    if (bytes_written < 0) {
-        fprintf(stderr, "scheme_sys_write error: fd=%d offset=%d count=%d err=%s\\n", fd, offset, count, strerror(errno));
+    uint8_t* temp_buf = malloc(count);
+    if (!temp_buf) {
+        fprintf(stderr, "Fatal: Out of memory in sys_write temp buffer!\n");
+        exit(1);
     }
+    memcpy(temp_buf, (uint8_t*)(bv_val - 1) + offset, count);
+    
+    int bytes_written = write(fd, temp_buf, count);
+    if (bytes_written < 0) {
+        fprintf(stderr, "scheme_sys_write error: fd=%d offset=%d count=%d err=%s\n", fd, offset, count, strerror(errno));
+    }
+    
+    free(temp_buf);
     return (intptr_t)bytes_written << 3;
 }
 
@@ -923,7 +1124,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
             uint64_t type = header & HEAP_TYPE_MASK;
             uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
 
-            if (type > 9) { // TYPE_COMPLEX is 9
+            if (type > 11) { // TYPE_MUTEX is 11
                 fprintf(stderr, "GC ERROR: Invalid object type %ld in header 0x%lx at %p for pointer 0x%lx (%s)\n",
                         (long)type, (unsigned long)header, hdr_ptr, (unsigned long)val, context_msg);
                 valid = 0;
@@ -952,11 +1153,17 @@ int gc_in_major_cycle = 0;
 void scheme_collect_garbage_major();
 
 int is_in_nursery(void* ptr) {
-    return (uint8_t*)ptr >= nursery_start && (uint8_t*)ptr < nursery_end;
+    for (int i = 0; i < active_thread_count; i++) {
+        thread_t* t = active_threads[i];
+        if ((uint8_t*)ptr >= t->nursery_start && (uint8_t*)ptr < t->nursery_end) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int should_forward(void* ptr) {
-    if ((uint8_t*)ptr >= nursery_start && (uint8_t*)ptr < nursery_end) {
+    if (is_in_nursery(ptr)) {
         return 1;
     }
     if (gc_in_major_cycle) {
@@ -1109,29 +1316,155 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
     );
 }
 
-void scheme_collect_garbage_internal() {
-    uint8_t* initial_old_gen_active_free = old_gen_active_free;
-    if (gc_verbose == -1) {
-        gc_verbose = getenv("SCHEME16_GC_VERBOSE") ? 1 : 0;
+intptr_t call_scheme_procedure(intptr_t proc_val) {
+    intptr_t* closure = (intptr_t*)(proc_val - 1);
+    void* entry_label = (void*)closure[0];
+    intptr_t res;
+    asm volatile (
+        "movq %1, %%r10\n\t"
+        "movq $0, %%rax\n\t"
+        "call *%2\n\t"
+        "movq %%rax, %0\n\t"
+        : "=r"(res)
+        : "r"(proc_val), "r"(entry_label)
+        : "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"
+    );
+    return res;
+}
+
+void* scheme_thread_entry(void* arg) {
+    thread_t* self = (thread_t*)arg;
+    current_thread_descriptor = self;
+    
+    uint64_t nursery_size = 16 * 1024 * 1024; // 16MB default
+    char* env_size = getenv("SCHEME16_NURSERY_SIZE");
+    if (env_size) {
+        nursery_size = strtoull(env_size, NULL, 10);
     }
-    fprintf(stderr, "[GC] Collection cycle started (Major=%d). Active Old Gen Free/End: %p/%p\n",
-            gc_in_major_cycle, old_gen_active_free, old_gen_active_end);
-
-    // Forward the global current exception handler if it points to the heap!
-    extern intptr_t scheme_current_handler;
-    if (is_heap_ptr(scheme_current_handler)) {
-        validate_heap_pointer(scheme_current_handler, "global current exception handler during GC", &scheme_current_handler);
-        scheme_current_handler = forward(scheme_current_handler);
+    
+    nursery_start = malloc(nursery_size);
+    nursery_end = nursery_start + nursery_size;
+    uint64_t safety_margin = nursery_size / 8;
+    if (safety_margin > 8 * 1024 * 1024) {
+        safety_margin = 8 * 1024 * 1024;
     }
-
-
-
-
+    nursery_end_effective = nursery_end - safety_margin;
+    
+    remembered_set = malloc(remembered_set_capacity * sizeof(intptr_t*));
+    remembered_set_count = 0;
+    
+    self->nursery_start = nursery_start;
+    self->nursery_end = nursery_end;
+    self->remembered_set_ptr = &remembered_set;
+    self->remembered_set_count_ptr = &remembered_set_count;
+    self->active_syscall_buffer_ptr = &active_syscall_buffer;
+    
+    r15 = nursery_start;
+    r14 = nursery_end_effective;
+    
     void* rbp_val;
     asm("movq %%rbp, %0" : "=r"(rbp_val));
+    scheme_stack_bottom = rbp_val;
+    self->stack_bottom = rbp_val;
     
-    // 1. Walk stack and forward direct root heap pointers
+    register_thread(self);
+    
+    self->result = call_scheme_procedure(self->thunk);
+    
+    self->state = THREAD_TERMINATED;
+    deregister_thread(self);
+    free(nursery_start);
+    free(remembered_set);
+    return NULL;
+}
+
+intptr_t scheme_thread_make(intptr_t thunk) {
+    uint8_t* free_ptr = r15;
+    if (free_ptr + 24 > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        if (free_ptr + 24 > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow in thread allocation!\n");
+            exit(1);
+        }
+    }
+    
+    thread_t* t = malloc(sizeof(thread_t));
+    t->sys_thread = 0;
+    t->state = THREAD_SUSPENDED;
+    t->thunk = thunk;
+    t->result = 47;
+    t->stack_bottom = NULL;
+    t->saved_rbp = NULL;
+    t->saved_rsp = NULL;
+    
+    *(uint64_t*)free_ptr = (16ULL << HEAP_TYPE_SHIFT) | TYPE_THREAD;
+    *(thread_t**)(free_ptr + 8) = t;
+    *(intptr_t*)(free_ptr + 16) = thunk;
+    
+    r15 = free_ptr + 24;
+    return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
+}
+
+intptr_t scheme_thread_start(intptr_t thread_obj) {
+    thread_t* t = *(thread_t**)(thread_obj - 1);
+    t->state = THREAD_RUNNING;
+    if (pthread_create(&t->sys_thread, NULL, scheme_thread_entry, t) != 0) {
+        fprintf(stderr, "Fatal Error: Failed to create pthread!\n");
+        exit(1);
+    }
+    return thread_obj;
+}
+
+intptr_t scheme_thread_yield() {
+    sched_yield();
+    return 79;
+}
+
+intptr_t scheme_thread_join(intptr_t thread_obj) {
+    thread_t* t = *(thread_t**)(thread_obj - 1);
+    pthread_join(t->sys_thread, NULL);
+    intptr_t res = t->result;
+    free(t);
+    return res;
+}
+
+intptr_t scheme_mutex_make() {
+    uint8_t* free_ptr = r15;
+    if (free_ptr + 16 > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        if (free_ptr + 16 > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow in mutex allocation!\n");
+            exit(1);
+        }
+    }
+    
+    pthread_mutex_t* m = malloc(sizeof(pthread_mutex_t));
+    pthread_mutex_init(m, NULL);
+    
+    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_MUTEX;
+    *(pthread_mutex_t**)(free_ptr + 8) = m;
+    
+    r15 = free_ptr + 16;
+    return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
+}
+
+intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
+    pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    pthread_mutex_lock(m);
+    return 111;
+}
+
+intptr_t scheme_mutex_unlock(intptr_t mutex_obj) {
+    pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    pthread_mutex_unlock(m);
+    return 111;
+}
+
+void trace_stack_for_thread(thread_t* t, void* rbp_val) {
     void** callee_frame = (void**)rbp_val;
+    if (callee_frame == NULL) return;
     void** curr = (void**)callee_frame[0]; // Scheme frame
     
     while (curr != NULL) {
@@ -1140,18 +1473,14 @@ void scheme_collect_garbage_internal() {
         
         if (sm != NULL) {
             if (gc_verbose == 1) {
-                fprintf(stderr, "[GC Trace] Frame RBP: %p, RetAddr: %p, LocalSlots: %ld, FrameSize: %ld, ArgSlots: %ld\n",
-                       curr, ret_addr, (long)sm->local_count, (long)sm->frame_size_in_words, (long)sm->arg_count);
+                fprintf(stderr, "[GC Trace Thread %p] Frame RBP: %p, RetAddr: %p, LocalSlots: %ld, FrameSize: %ld, ArgSlots: %ld\n",
+                       (void*)t->sys_thread, curr, ret_addr, (long)sm->local_count, (long)sm->frame_size_in_words, (long)sm->arg_count);
                 fflush(stderr);
             }
             // 1. Scan active local slots
             for (uint64_t j = 0; j < sm->local_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 intptr_t val = *slot_ptr;
-                if (gc_verbose == 1) {
-                    fprintf(stderr, "  Local Slot %ld (%p): val=%ld (0x%lx) (is_heap=%d)\n", (long)j, slot_ptr, (long)val, (unsigned long)val, is_heap_ptr(val));
-                    fflush(stderr);
-                }
                 if (is_heap_ptr(val)) {
                     validate_heap_pointer(val, "stack local slot during GC", slot_ptr);
                     *slot_ptr = forward(val);
@@ -1161,34 +1490,23 @@ void scheme_collect_garbage_internal() {
             for (uint64_t j = 0; j < sm->arg_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - sm->frame_size_in_words - 1 - j;
                 intptr_t val = *slot_ptr;
-                if (gc_verbose == 1) {
-                    fprintf(stderr, "  Arg Slot %ld (%p): val=%ld (0x%lx) (is_heap=%d)\n", (long)j, slot_ptr, (long)val, (unsigned long)val, is_heap_ptr(val));
-                    fflush(stderr);
-                }
                 if (is_heap_ptr(val)) {
                     validate_heap_pointer(val, "stack arg slot during GC", slot_ptr);
                     *slot_ptr = forward(val);
                 }
             }
-        } else {
-            if (gc_verbose == 1) {
-                fprintf(stderr, "[GC Trace] Frame RBP: %p, RetAddr: %p (No stackmap registered)\n", curr, ret_addr);
-                fflush(stderr);
-            }
         }
         
-        if (curr == scheme_stack_bottom) {
-            extern intptr_t scheme_entry_frame_size;
-            if (gc_verbose == 1) {
-                fprintf(stderr, "[GC Trace] Entry Frame RBP: %p, Scanning %ld slots\n", curr, (long)scheme_entry_frame_size);
-                fflush(stderr);
-            }
-            for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
-                intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
-                intptr_t val = *slot_ptr;
-                if (is_heap_ptr(val)) {
-                    validate_heap_pointer(val, "stack entry slot during GC", slot_ptr);
-                    *slot_ptr = forward(val);
+        if (curr == t->stack_bottom) {
+            if (callee_frame != NULL) {
+                extern intptr_t scheme_entry_frame_size;
+                for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
+                    intptr_t* slot_ptr = (intptr_t*)callee_frame - 1 - j;
+                    intptr_t val = *slot_ptr;
+                    if (is_heap_ptr(val)) {
+                        validate_heap_pointer(val, "stack entry slot during GC", slot_ptr);
+                        *slot_ptr = forward(val);
+                    }
                 }
             }
             break;
@@ -1196,16 +1514,69 @@ void scheme_collect_garbage_internal() {
         callee_frame = curr;
         curr = (void**)curr[0];
     }
-    
-    // 1.5 Walk Remembered Set (Minor GC only)
-    if (!gc_in_major_cycle) {
-        for (intptr_t i = 0; i < remembered_set_count; i++) {
-            intptr_t* slot_ptr = remembered_set[i];
-            intptr_t val = *slot_ptr;
-            if (is_heap_ptr(val) && is_in_nursery((void*)(val - HEAP_PTR_TAG))) {
-                validate_heap_pointer(val, "remembered set slot during GC", slot_ptr);
-                *slot_ptr = forward(val);
+}
+
+void scheme_collect_garbage_internal() {
+    uint8_t* initial_old_gen_active_free = old_gen_active_free;
+    if (gc_verbose == -1) {
+        gc_verbose = getenv("SCHEME16_GC_VERBOSE") ? 1 : 0;
+    }
+    fprintf(stderr, "[GC] Collection cycle started (Major=%d). Active Old Gen Free/End: %p/%p\n",
+            gc_in_major_cycle, old_gen_active_free, old_gen_active_end);
+
+    // Suspend other threads
+    suspend_all_threads();
+
+    // Forward the global current exception handler if it points to the heap!
+    extern intptr_t scheme_current_handler;
+    if (is_heap_ptr(scheme_current_handler)) {
+        validate_heap_pointer(scheme_current_handler, "global current exception handler during GC", &scheme_current_handler);
+        scheme_current_handler = forward(scheme_current_handler);
+    }
+
+    // 1. Walk stack of all active threads and forward direct root heap pointers
+    for (int i = 0; i < active_thread_count; i++) {
+        thread_t* t = active_threads[i];
+        if (is_heap_ptr(t->thunk)) {
+            validate_heap_pointer(t->thunk, "thread thunk root during GC", &t->thunk);
+            t->thunk = forward(t->thunk);
+        }
+        if (is_heap_ptr(t->result)) {
+            validate_heap_pointer(t->result, "thread result root during GC", &t->result);
+            t->result = forward(t->result);
+        }
+        if (t->active_syscall_buffer_ptr && *(t->active_syscall_buffer_ptr)) {
+            intptr_t* root_ptr = *(t->active_syscall_buffer_ptr);
+            intptr_t val = *root_ptr;
+            if (is_heap_ptr(val)) {
+                validate_heap_pointer(val, "active syscall buffer root during GC", root_ptr);
+                *root_ptr = forward(val);
             }
+        }
+        void* rbp_val;
+        if (t == current_thread_descriptor) {
+            asm("movq %%rbp, %0" : "=r"(rbp_val));
+        } else {
+            rbp_val = t->saved_rbp;
+        }
+        trace_stack_for_thread(t, rbp_val);
+    }
+
+    // 1.5 Walk Remembered Set (Minor GC only) of all active threads
+    if (!gc_in_major_cycle) {
+        for (int t_idx = 0; t_idx < active_thread_count; t_idx++) {
+            thread_t* t = active_threads[t_idx];
+            intptr_t** rem_set = *(t->remembered_set_ptr);
+            intptr_t rem_count = *(t->remembered_set_count_ptr);
+            for (intptr_t i = 0; i < rem_count; i++) {
+                intptr_t* slot_ptr = rem_set[i];
+                intptr_t val = *slot_ptr;
+                if (is_heap_ptr(val) && is_in_nursery((void*)(val - HEAP_PTR_TAG))) {
+                    validate_heap_pointer(val, "remembered set slot during GC", slot_ptr);
+                    *slot_ptr = forward(val);
+                }
+            }
+            *(t->remembered_set_count_ptr) = 0;
         }
     }
     
@@ -1263,17 +1634,20 @@ void scheme_collect_garbage_internal() {
             
             void** w_curr = (void**)scheme_rbp;
             void* curr_ret_addr = (void*)payload[3];
+            void** callee_copied = NULL;
             
             while (w_curr != NULL) {
                 void** curr_copied = (void**)((uint8_t*)w_curr + stack_offset);
                 if (w_curr == (void**)scheme_stack_bottom) {
-                    extern intptr_t scheme_entry_frame_size;
-                    for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
-                        intptr_t* slot_ptr = (intptr_t*)curr_copied - 1 - j;
-                        intptr_t val = *slot_ptr;
-                        if (is_heap_ptr(val)) {
-                            validate_heap_pointer(val, "continuation stack entry slot during GC", slot_ptr);
-                            *slot_ptr = forward(val);
+                    if (callee_copied != NULL) {
+                        extern intptr_t scheme_entry_frame_size;
+                        for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
+                            intptr_t* slot_ptr = (intptr_t*)callee_copied - 1 - j;
+                            intptr_t val = *slot_ptr;
+                            if (is_heap_ptr(val)) {
+                                validate_heap_pointer(val, "continuation stack entry slot during GC", slot_ptr);
+                                *slot_ptr = forward(val);
+                            }
                         }
                     }
                     break;
@@ -1302,6 +1676,7 @@ void scheme_collect_garbage_internal() {
                     }
                 }
                 
+                callee_copied = curr_copied;
                 curr_ret_addr = next_ret_addr;
                 w_curr = (void**)curr_copied[0];
             }
@@ -1320,6 +1695,11 @@ void scheme_collect_garbage_internal() {
                 validate_heap_pointer(payload[1], "port filename during heap scan", &payload[1]);
                 payload[1] = forward(payload[1]);
             }
+        } else if (type == TYPE_THREAD) {
+            if (is_heap_ptr(payload[1])) {
+                validate_heap_pointer(payload[1], "thread thunk during heap scan", &payload[1]);
+                payload[1] = forward(payload[1]);
+            }
         }
 
         
@@ -1332,14 +1712,23 @@ void scheme_collect_garbage_internal() {
     // 3. Reset nursery allocation registers in CPU context
     asm("movq %0, %%r15" : : "r"(nursery_start));
     asm("movq %0, %%r14" : : "r"(nursery_end_effective));
+
+    // Resume other threads
+    resume_all_threads();
 }
 
 void scheme_collect_garbage() {
-    uint64_t nursery_size = nursery_end - nursery_start;
-    if ((uint64_t)(old_gen_active_end - old_gen_active_free) < nursery_size) {
+    uint64_t total_nursery_size = 0;
+    pthread_mutex_lock(&thread_table_mutex);
+    for (int i = 0; i < active_thread_count; i++) {
+        total_nursery_size += (active_threads[i]->nursery_end - active_threads[i]->nursery_start);
+    }
+    pthread_mutex_unlock(&thread_table_mutex);
+
+    if ((uint64_t)(old_gen_active_end - old_gen_active_free) < total_nursery_size) {
         fprintf(stderr, "[GC] Low Old Gen space. Running Major GC first...\n");
         scheme_collect_garbage_major();
-        if ((uint64_t)(old_gen_active_end - old_gen_active_free) < nursery_size) {
+        if ((uint64_t)(old_gen_active_end - old_gen_active_free) < total_nursery_size) {
             fprintf(stderr, "Fatal Error: Out of memory (Old Gen space too small even after Major GC).\n");
             exit(1);
         }
@@ -1511,6 +1900,39 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Runtime Error: Failed to allocate heap.\n");
         return 1;
     }
+
+    // Initialize multi-threading infrastructure
+    sem_init(&suspend_ack_sem, 0, 0);
+    
+    extern thread_t main_thread;
+    main_thread.sys_thread = pthread_self();
+    main_thread.nursery_start = nursery_start;
+    main_thread.nursery_end = nursery_end;
+    main_thread.state = THREAD_RUNNING;
+    main_thread.thunk = 0;
+    main_thread.remembered_set_ptr = &remembered_set;
+    main_thread.remembered_set_count_ptr = &remembered_set_count;
+    main_thread.active_syscall_buffer_ptr = &active_syscall_buffer;
+    
+    current_thread_descriptor = &main_thread;
+    register_thread(&main_thread);
+
+    // Capture main thread stack bottom
+    void* rbp_val;
+    asm("movq %%rbp, %0" : "=r"(rbp_val));
+    scheme_stack_bottom = rbp_val;
+    main_thread.stack_bottom = rbp_val;
+
+    extern void sigusr1_handler(int sig, siginfo_t* info, void* context);
+    struct sigaction sa;
+    sa.sa_sigaction = sigusr1_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGUSR1, &sa, NULL) != 0) {
+        perror("Failed to set up SIGUSR1 handler");
+        return 1;
+    }
+
     
 #ifndef STANDALONE
     if (isatty(0) && argc == 1) {

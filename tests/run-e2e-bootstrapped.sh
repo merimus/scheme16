@@ -130,7 +130,7 @@ Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
     "(do ((i 1 (+ i 1))) ((> i 3) 'done))|done"
 )
 
-gcc -Wall -g -c runtime/main.c -o build/runtime.o
+gcc -Wall -g -pthread -c runtime/main.c -o build/runtime.o
 
 echo "Starting Scheme16 Parallel Bootstrapped (Stage 3) E2E Test Suite..."
 echo "================================================================"
@@ -163,7 +163,7 @@ run_test_case() {
     fi
     
     # Link with GCC
-    if ! gcc -Wall -no-pie -rdynamic build/runtime.o "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
+    if ! gcc -Wall -pthread -no-pie -rdynamic build/runtime.o "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
         {
             echo "FAIL: $expr"
             echo "--- Linker Stderr ---"

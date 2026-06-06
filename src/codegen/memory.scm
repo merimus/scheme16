@@ -64,15 +64,16 @@
           (list 'jae label-pop-done)
           
           ;; 3. Record slot address in remembered_set
-          '(raw "    movq remembered_set_count@GOTPCREL(%rip), %r10\n")
-          '(movq (offset 0 %r10) %r8)
-          '(raw "    movq remembered_set_capacity@GOTPCREL(%rip), %r9\n")
-          '(cmpq (offset 0 %r9) %r8)
+          '(raw "    movq remembered_set_count@gottpoff(%rip), %r10\n")
+          '(raw "    movq %fs:(%r10), %r8\n")
+          '(raw "    movq remembered_set_capacity@gottpoff(%rip), %r9\n")
+          '(raw "    movq %fs:(%r9), %r9\n")
+          '(cmpq %r9 %r8)
           (list 'jae label-overflow)
-          '(raw "    movq remembered_set@GOTPCREL(%rip), %r9\n")
-          '(movq (offset 0 %r9) %r9)
+          '(raw "    movq remembered_set@gottpoff(%rip), %r9\n")
+          '(raw "    movq %fs:(%r9), %r9\n")
           (list 'movq slot-reg (list 'offset 0 '%r9 '%r8 8))
-          '(incq (offset 0 %r10))
+          '(raw "    incq %fs:(%r10)\n")
           
           ;; Normal exit from barrier code: pop and done
           (list 'label label-pop-done)

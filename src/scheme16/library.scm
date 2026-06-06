@@ -429,7 +429,7 @@
                 (cons expr (extract-program-body (cdr exprs)))))))
 
     (define (library-primitive? sym)
-      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void string-ref integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! string-append code->string command-line get-environment-variable file-exists? delete-file %primitive-call/cc fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %heap-ref %heap-set! %heap-ptr? %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else => sys-open sys-read sys-write sys-close)))
+      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void string-ref integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! string-append code->string command-line get-environment-variable file-exists? delete-file %primitive-call/cc fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %heap-ref %heap-set! %heap-ptr? %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else => sys-open sys-read sys-write sys-close sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock!)))
 
 
     ;; Check if library is a standard system library
@@ -451,7 +451,8 @@
                               (equal? name '(scheme case-lambda))
                               (equal? name '(scheme inexact))
                               (equal? name '(scheme complex))
-                              (equal? name '(scheme time)))
+                              (equal? name '(scheme time))
+                              (equal? name '(scheme thread)))
                           #f
                           #t)
                     #f)))))
