@@ -136,3 +136,42 @@
                     (sys-write (port-fd p) single-buf 0 1)
                     (void)))))
         (error 'write-char_expects_output_port p))))
+
+(define (write-string str . args)
+  (let* ((port (if (null? args) (current-output-port) (car args)))
+         (args-tail (if (null? args) '() (cdr args)))
+         (start (if (null? args-tail) 0 (car args-tail)))
+         (args-tail2 (if (null? args-tail) '() (cdr args-tail)))
+         (end (if (null? args-tail2) (string-length str) (car args-tail2))))
+    (if (and (port? port) (not (port-is-input? port)))
+        (if (port-is-closed? port)
+            (error 'write-string_port_is_closed port)
+            (let ((buf (port-write-buffer port))
+                  (fd (port-fd port)))
+              (if buf
+                  ;; Buffered write
+                  (letrec ((loop (lambda (i pos)
+                                   (if (< i end)
+                                       (let ((code (string-ref-int str i)))
+                                         (bytevector-u8-set! buf pos code)
+                                         (let ((new-pos (+ pos 1)))
+                                           (if (= new-pos 1024)
+                                               (begin
+                                                 (sys-write fd buf 0 1024)
+                                                 (loop (+ i 1) 0))
+                                               (loop (+ i 1) new-pos))))
+                                       (begin
+                                         (set-port-write-pos! port pos)
+                                         (void))))))
+                    (loop start (port-write-pos port)))
+                  ;; Unbuffered write
+                  (letrec ((loop (lambda (i)
+                                   (if (< i end)
+                                       (let ((single-buf (make-bytevector 1 0)))
+                                         (bytevector-u8-set! single-buf 0 (string-ref-int str i))
+                                         (sys-write fd single-buf 0 1)
+                                         (loop (+ i 1)))
+                                       (void)))))
+                    (loop start)))))
+        (error 'write-string_expects_output_port port))))
+

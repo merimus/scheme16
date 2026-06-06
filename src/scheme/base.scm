@@ -653,14 +653,7 @@
   (let ((p (if (null? opt-port) (current-output-port) (car opt-port))))
     (cond
       ((string? x)
-       (let ((len (string-length x)))
-         (letrec ((loop (lambda (i)
-                          (if (< i len)
-                              (begin
-                                (write-char (string-ref x i) p)
-                                (loop (+ i 1)))
-                              (void)))))
-           (loop 0))))
+       (write-string x p))
       ((pair? x)
        (begin
          (write-char (integer->char 40) p)

@@ -13,7 +13,7 @@
     zero? positive? negative? odd? even? abs max min list list-tail list-ref write newline expt
     caar cdar cadr cddr caddr cdddr cadddr
     open-input-file open-output-file close-port close-input-port close-output-port
-    read-char write-char write-char-int flush-output-port port? eof-object eof-object? current-input-port current-output-port current-error-port
+    read-char write-char write-string write-char-int flush-output-port port? eof-object eof-object? current-input-port current-output-port current-error-port
     vector->list list->vector vector vector-copy vector-fill! string->list list->string string-copy string=? substring make-string string string-ref-int flonum->string
     char? char=? char<? char>? char<=? char>=? char-alphabetic? char-numeric? char-whitespace?
     char-upper-case? char-lower-case? char-upcase char-downcase char-ci=? char-ci<? char-ci>? char-ci<=? char-ci>=?
