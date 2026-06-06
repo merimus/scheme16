@@ -47,7 +47,7 @@ run_suite() {
     fi
     
     # Link using GCC
-    if ! gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_${target}" "build/chibi_${suite}_${target}.s" runtime/main.c -ldl -lm > "$log_file" 2>&1; then
+    if ! gcc -O2 -fno-omit-frame-pointer -no-pie -o "build/chibi_${suite}_${target}" "build/chibi_${suite}_${target}.s" build/runtime_standalone.o -ldl -lm > "$log_file" 2>&1; then
         echo "FAIL: $suite (${target} Linkage)"
         cat "$log_file" >&2
         return 1
@@ -68,19 +68,25 @@ run_suite() {
     return 0
 }
 
+# Precompile C runtime standalone once
+gcc -O2 -fno-omit-frame-pointer -c runtime/main.c -o build/runtime_standalone.o
+
 echo "================================================="
 echo "Launching Chibi Compliance Tests in Parallel..."
 echo "================================================="
 
-# Launch all host suites
+# Launch all host suites in parallel
 for suite in "${CHIBI_SUITES[@]}"; do
-    run_suite "$suite" "host"
+    run_suite "$suite" "host" &
 done
 
-# Launch all stage3 suites
+# Launch all stage3 suites in parallel
 for suite in "${CHIBI_SUITES[@]}"; do
-    run_suite "$suite" "stage3"
+    run_suite "$suite" "stage3" &
 done
+
+# Wait for all suites to complete
+wait
 
 failed=0
 for target in "host" "stage3"; do

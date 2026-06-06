@@ -25,22 +25,26 @@ def main():
     # Create build directory if it doesn't exist
     os.makedirs("build", exist_ok=True)
     
+    # Precompile C runtime once
+    print("\n[Runtime] Compiling C runtime...")
+    run_cmd("gcc -Wall -g -c runtime/main.c -o build/runtime.o")
+
     # Stage 1: Compile src/compile.scm using host gosh -> stage1.s -> stage1
     print("\n[Stage 1] Compiling compiler using host Gauche...")
     run_cmd("gosh -Isrc src/compile.scm src/compile.scm > build/stage1.s")
-    run_cmd("gcc -Wall -g -no-pie -rdynamic runtime/main.c build/stage1.s -o build/stage1 -ldl -lm")
+    run_cmd("gcc -Wall -g -no-pie -rdynamic build/runtime.o build/stage1.s -o build/stage1 -ldl -lm")
     print("-> Created build/stage1 executable successfully.")
     
     # Stage 2: Compile src/compile.scm using stage1 -> stage2.s -> stage2
     print("\n[Stage 2] Compiling compiler using Stage 1...")
     run_cmd("SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 src/compile.scm > build/stage2.s")
-    run_cmd("gcc -Wall -g -no-pie -rdynamic runtime/main.c build/stage2.s -o build/stage2 -ldl -lm")
+    run_cmd("gcc -Wall -g -no-pie -rdynamic build/runtime.o build/stage2.s -o build/stage2 -ldl -lm")
     print("-> Created build/stage2 executable successfully.")
     
     # Stage 3: Compile src/compile.scm using stage2 -> stage3.s -> stage3
     print("\n[Stage 3] Compiling compiler using Stage 2...")
     run_cmd("SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage2 src/compile.scm > build/stage3.s")
-    run_cmd("gcc -Wall -g -no-pie -rdynamic runtime/main.c build/stage3.s -o build/stage3 -ldl -lm")
+    run_cmd("gcc -Wall -g -no-pie -rdynamic build/runtime.o build/stage3.s -o build/stage3 -ldl -lm")
     print("-> Created build/stage3 executable successfully.")
     
     # Step 4: Assert fixed-point assembly equivalence between stage2.s and stage3.s

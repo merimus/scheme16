@@ -142,6 +142,8 @@ Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
     "(let ((v (allocate-raw-nursery-object 4 2))) (vector-ref v 0))|#f"
 )
 
+gcc -Wall -g -c runtime/main.c -o build/runtime.o
+
 echo "Starting Scheme16 Parallel E2E Test Suite on Host..."
 echo "================================================="
 
@@ -173,7 +175,7 @@ run_test_case() {
     fi
     
     # Link with GCC
-    if ! gcc -Wall -no-pie -rdynamic runtime/main.c "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
+    if ! gcc -Wall -no-pie -rdynamic build/runtime.o "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
         {
             echo "FAIL: $expr"
             echo "--- Linker Stderr ---"

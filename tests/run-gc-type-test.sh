@@ -7,11 +7,14 @@ echo "============================================="
 echo "Building gc_type.scm test with Host Compiler..."
 echo "============================================="
 
+# Precompile C runtime standalone once
+gcc -g -Wall -c -DSTANDALONE runtime/main.c -o build/runtime_standalone.o
+
 # 1. Compile to assembly using host compiler
 gosh -Isrc src/compile.scm tests/gc_type.scm > build/gc_type_host.s
 
 # 2. Link with GCC
-gcc -g -Wall -no-pie -rdynamic -DSTANDALONE runtime/main.c build/gc_type_host.s -o build/gc_type_host -ldl -lm
+gcc -g -Wall -no-pie -rdynamic build/runtime_standalone.o build/gc_type_host.s -o build/gc_type_host -ldl -lm
 
 echo "============================================="
 echo "Running Host-compiled gc_type under Valgrind..."
@@ -30,7 +33,7 @@ make bootstrap
 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 tests/gc_type.scm > build/gc_type_stage3.s
 
 # 4. Link with GCC
-gcc -g -Wall -no-pie -rdynamic -DSTANDALONE runtime/main.c build/gc_type_stage3.s -o build/gc_type_stage3 -ldl -lm
+gcc -g -Wall -no-pie -rdynamic build/runtime_standalone.o build/gc_type_stage3.s -o build/gc_type_stage3 -ldl -lm
 
 echo "============================================="
 echo "Running Stage3-compiled gc_type under Valgrind..."
