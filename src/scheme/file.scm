@@ -14,9 +14,8 @@
   (let ((p (open-input-file string)))
     (if (not p)
         (error 'with-input-from-file_could_not_open_file string)
-        (let ((old (%set-current-input-port! p)))
+        (parameterize ((current-input-port p))
           (let ((res (thunk)))
-            (%set-current-input-port! old)
             (close-port p)
             res)))))
 
@@ -24,9 +23,8 @@
   (let ((p (open-output-file string)))
     (if (not p)
         (error 'with-output-to-file_could_not_open_file string)
-        (let ((old (%set-current-output-port! p)))
+        (parameterize ((current-output-port p))
           (let ((res (thunk)))
-            (%set-current-output-port! old)
             (close-port p)
             res)))))
 

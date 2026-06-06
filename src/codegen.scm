@@ -202,6 +202,9 @@
                                         '(shlq (imm 3) %rax))
                                   port))
 
+              ((eq? (car expr) 'EofObject)
+               (emit-instructions (list '(movq (imm 63) %rax)) port))
+
               ((eq? (car expr) 'HeapRef)
                (let ((obj-expr (cadr expr))
                      (idx-expr (caddr expr)))
@@ -427,59 +430,7 @@
               (emit-c-call "scheme_display" port)
               (emit-instructions (list '(movq (imm 79) %rax)) port))
 
-             ((eq? (car expr) 'CurrentOutputPort)
-              (emit-c-call "scheme_current_output_port" port))
-             
-             ((eq? (car expr) 'CurrentInputPort)
-              (emit-c-call "scheme_current_input_port" port))
 
-             ((eq? (car expr) 'SetCurrentInputPort)
-              (emit-expr (cadr expr) env si)
-              (emit-instructions (list '(movq %rax %rdi)) port)
-              (emit-c-call "scheme_set_current_input_port" port))
-
-             ((eq? (car expr) 'SetCurrentOutputPort)
-              (emit-expr (cadr expr) env si)
-              (emit-instructions (list '(movq %rax %rdi)) port)
-              (emit-c-call "scheme_set_current_output_port" port))
-
-             ((eq? (car expr) 'OpenInputFile)
-              (emit-expr (cadr expr) env si)
-              (emit-instructions (list '(movq %rax %rdi)) port)
-              (let ((label (gensym)))
-                (let ((local-count (calculate-stackmap-local-count))
-                      (arg-count (calculate-stackmap-arg-count si 0)))
-                  (set-car! stackmaps-box (cons (list label local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
-                (emit-c-call-with-label "scheme_open_input_file" label port)))
-
-             ((eq? (car expr) 'OpenOutputFile)
-              (emit-expr (cadr expr) env si)
-              (emit-instructions (list '(movq %rax %rdi)) port)
-              (let ((label (gensym)))
-                (let ((local-count (calculate-stackmap-local-count))
-                      (arg-count (calculate-stackmap-arg-count si 0)))
-                  (set-car! stackmaps-box (cons (list label local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
-                (emit-c-call-with-label "scheme_open_output_file" label port)))
-
-             ((eq? (car expr) 'ClosePort)
-              (emit-expr (cadr expr) env si)
-              (emit-instructions (list '(movq %rax %rdi)) port)
-              (emit-c-call "scheme_close_port" port))
-
-             ((eq? (car expr) 'ReadChar)
-              (emit-expr (cadr expr) env si)
-              (emit-instructions (list '(movq %rax %rdi)) port)
-              (emit-c-call "scheme_read_char" port))
-
-             ((eq? (car expr) 'PortP)
-              (emit-expr (cadr expr) env si)
-              (emit-instructions (list '(movq %rax %rdi)) port)
-              (emit-c-call "scheme_is_port" port))
-
-             ((eq? (car expr) 'EofObjectP)
-              (emit-expr (cadr expr) env si)
-              (emit-instructions (list '(movq %rax %rdi)) port)
-              (emit-c-call "scheme_is_eof_object" port))
 
              ((eq? (car expr) 'SysOpen)
               (emit-expr (cadr expr) env si)
@@ -1019,7 +970,6 @@
                                    '(movq %rdi %r15)
                                    '(movq %rsi %r14))
                              port)
-          (emit-c-call "scheme_init_ports" port)
           (emit-instructions (list '(movq %rbp %rdi)
                                    (list 'subq (list 'imm frame-size) '%rdi)
                                    (list 'movq (list 'imm word-count) '%rcx)

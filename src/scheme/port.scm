@@ -19,24 +19,18 @@
 ;; Global parameters for current input/output ports
 (define current-input-port
   (let ((p-init stdin-port))
-    (%set-current-input-port! stdin-port)
     (make-parameter p-init
                     (lambda (new-port)
                       (if (port? new-port)
-                          (begin
-                            (%set-current-input-port! new-port)
-                            new-port)
+                          new-port
                           (error 'current-input-port_expects_port new-port))))))
 
 (define current-output-port
   (let ((p-init stdout-port))
-    (%set-current-output-port! stdout-port)
     (make-parameter p-init
                     (lambda (new-port)
                       (if (port? new-port)
-                          (begin
-                            (%set-current-output-port! new-port)
-                            new-port)
+                          new-port
                           (error 'current-output-port_expects_port new-port))))))
 (define stderr-port (make-port 2 #f #f "<stderr>" #f 0 0 #f 0))
 
@@ -75,15 +69,18 @@
 (define (close-input-port p) (close-port p))
 (define (close-output-port p) (close-port p))
 
+(define (eof-object)
+  (%eof-object))
+
 (define (eof-object? obj)
-  (eq? obj -1)) ;; -1 is the EOF object tag value
+  (eq? obj (%eof-object)))
 
 ;; Buffered Read Character
 (define (read-char . opt-port)
   (let ((p (if (null? opt-port) (current-input-port) (car opt-port))))
     (if (and (port? p) (port-is-input? p))
         (if (port-is-closed? p)
-            -1 ;; EOF if closed
+            (%eof-object) ;; EOF if closed
             (let ((pos (port-read-pos p))
                   (limit (port-read-limit p))
                   (buf (port-read-buffer p)))
@@ -91,7 +88,7 @@
                   ;; Buffer empty, refill
                   (let ((n (sys-read (port-fd p) buf 0 1024)))
                     (if (<= n 0)
-                        -1 ;; EOF
+                        (%eof-object) ;; EOF
                         (begin
                           (set-port-read-limit! p n)
                           (set-port-read-pos! p 1)

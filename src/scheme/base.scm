@@ -697,6 +697,13 @@
          ((integer? x) (display (number->string x) p))
          ((symbol? x) (display (symbol->string x) p))
          ((flonum? x) (display (flonum->string x) p))
+         ((eof-object? x) (begin
+                            (write-char (integer->char 35) p)
+                            (write-char (integer->char 60) p)
+                            (write-char (integer->char 101) p)
+                            (write-char (integer->char 111) p)
+                            (write-char (integer->char 102) p)
+                            (write-char (integer->char 62) p)))
          (else
           (begin
             (write-char (integer->char 35) p)

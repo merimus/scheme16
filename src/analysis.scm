@@ -91,7 +91,7 @@
           ((eq? (car expr) 'FlGreater) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'FlLessEqual) (append (fv (cadr expr)) (fv (caddr expr))))
           ((eq? (car expr) 'FlGreaterEqual) (append (fv (cadr expr)) (fv (caddr expr))))
-          ((eq? (car expr) 'CommandLine) '())
+          ((memq (car expr) '(CommandLine EofObject)) '())
           ((eq? (car expr) 'GetEnvironmentVariable) (fv (cadr expr)))
           ((eq? (car expr) 'FileExists) (fv (cadr expr)))
           ((eq? (car expr) 'DeleteFile) (fv (cadr expr)))
@@ -157,16 +157,15 @@
              (eq? (car expr) 'Var)
              (eq? (car expr) 'Null)
              (eq? (car expr) 'Void)
-             (eq? (car expr) 'CurrentOutputPort)
-             (eq? (car expr) 'CurrentInputPort)
              (eq? (car expr) 'Gensym)
              (eq? (car expr) 'CommandLine)
+             (eq? (car expr) 'EofObject)
              (eq? (car expr) 'ReadDatum)
              (eq? (car expr) 'CurrentSecond)
              (eq? (car expr) 'CurrentJiffy))
          si)
         
-        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile Display FlonumToInteger HeapPtrP HeapTag Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort SysClose))
+        ((memq (car expr) '(Add1 Sub1 Car Cdr IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP SymbolToString StringToSymbol StringLength CharToInteger VectorP BytevectorP VectorLength BytevectorLength IntegerToFlonum FlonumP Raise CallCC CodeToString ReadFile GetEnvironmentVariable FileExists DeleteFile Display FlonumToInteger HeapPtrP HeapTag Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SysClose))
          (max-stack-depth (cadr expr) si))
         
         ((memq (car expr) '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons Eq StringRefInt WriteCharInt Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual VectorRef BytevectorU8Ref StringAppend ReadFile CodeToString SetCar SetCdr HeapRef Atan2 CollectGarbage AllocateRawNurseryObject))
@@ -458,7 +457,7 @@
          (let ((tag (car ast)))
            (cond
              ;; Leaves
-             ((memq tag '(Int Flonum Bool LitStr Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy))
+             ((memq tag '(Int Flonum Bool LitStr Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy EofObject))
               ast)
 
              ((eq? tag 'Var)
@@ -484,7 +483,7 @@
                 ast))
 
              ;; Unary
-             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger OpenInputFile OpenOutputFile ClosePort ReadChar PortP EofObjectP GetEnvironmentVariable FileExists DeleteFile FlonumToInteger HeapPtrP HeapTag Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SetCurrentInputPort SetCurrentOutputPort SysClose))
+             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger GetEnvironmentVariable FileExists DeleteFile FlonumToInteger HeapPtrP HeapTag Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP SysClose))
               (list tag (analyze-rec (cadr ast) bound current-depth)))
 
              ;; Binary
