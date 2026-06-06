@@ -151,49 +151,24 @@
         (else
          (let ((tag (car ast)))
            (cond
-             ;; Immediate values (leaf nodes)
-             ((memq tag '(Int Flonum Bool LitStr Var Null LitSym Void CommandLine Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy EofObject))
-              ast)
-             
-             ;; Unary operations
-             ((memq tag '(Add1 Sub1 Car Cdr ReadFile CodeToString FlonumP IntegerToFlonum CallCC Raise IntegerP BooleanP SymbolP PairP StringP ProcedureP NullP Display SymbolToString StringToSymbol StringLength VectorP VectorLength BytevectorP CharToInteger FlonumToInteger HeapPtrP HeapTag Sin Cos Tan Asin Acos Atan Log Exp Sqrt NanP InfiniteP FiniteP))
-              (list tag (simplify-rec (cadr ast))))
-             
-             ;; Binary operations
-             ((memq tag '(Plus Minus Times LessEqual GreaterEqual Equal Less Greater Cons SetCar SetCdr StringAppend Quotient Remainder Modulo FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq Error StringRefInt WriteCharInt VectorRef WithExceptionHandler Atan2 CollectGarbage HeapRef AllocateRawNurseryObject))
-              (list tag (simplify-rec (cadr ast)) (simplify-rec (caddr ast))))
-             
-             ;; Ternary operations
-             ((memq tag '(If))
-              (list 'If (simplify-rec (cadr ast)) (simplify-rec (caddr ast)) (simplify-rec (cadddr ast))))
-             
-             ((memq tag '(VectorSet HeapSet))
-              (list tag (simplify-rec (cadr ast)) (simplify-rec (caddr ast)) (simplify-rec (cadddr ast))))
-             
-             ;; Lambda expression
+             ((eq? tag 'SetVar)
+              (list 'SetVar (cadr ast) (simplify-rec (caddr ast))))
              ((eq? tag 'Lambda)
               (list 'Lambda (cadr ast) (simplify-rec (caddr ast))))
-             
              ((eq? tag 'LambdaRest)
               (list 'LambdaRest (cadr ast) (caddr ast) (simplify-rec (cadddr ast))))
-             
-             ;; Let expression
              ((eq? tag 'Let)
               (let ((bindings (cadr ast))
                     (body (caddr ast)))
                 (list 'Let
                       (map (lambda (b) (list (car b) (simplify-rec (cadr b)))) bindings)
                       (simplify-rec body))))
-             
-             ;; Letrec expression
              ((eq? tag 'Letrec)
               (let ((bindings (cadr ast))
                     (body (caddr ast)))
                 (list 'Letrec
                       (map (lambda (b) (list (car b) (simplify-rec (cadr b)))) bindings)
                       (simplify-rec body))))
-             
-             ;; Procedure application (App)
              ((eq? tag 'App)
               (let ((op (simplify-rec (cadr ast)))
                     (operands (map simplify-rec (caddr ast))))
@@ -207,8 +182,8 @@
                                 body)
                           (list 'App op operands)))
                     (list 'App op operands))))
-             
-             (else ast))))))
+             (else
+              (cons tag (map simplify-rec (cdr ast)))))))))
 
     (define (simplify-ast ast)
       (simplify-rec (box-convert ast '())))
