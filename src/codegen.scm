@@ -74,19 +74,19 @@
                                  (* (quotient (+ n 1 7) 8) 8)))
                  (emit-escaped-string-payload (lambda (val)
                                                 (let ((len (string-length val)))
-                                                  (let ((loop (lambda (loop i)
-                                                                (if (< i len)
-                                                                    (let ((c (string-ref-int val i)))
-                                                                      (if (= c 10)
-                                                                          (display "\\n" port)
-                                                                          (if (= c 34)
-                                                                              (display "\\\"" port)
-                                                                              (if (= c 92)
-                                                                                  (display "\\\\" port)
-                                                                                  (write-char-int c port))))
-                                                                      (loop loop (+ i 1)))
-                                                                    #f))))
-                                                    (loop loop 0)))))
+                                                   (letrec ((loop (lambda (i)
+                                                                    (if (< i len)
+                                                                        (let ((c (string-ref-int val i)))
+                                                                          (if (= c 10)
+                                                                              (display "\\n" port)
+                                                                              (if (= c 34)
+                                                                                  (display "\\\"" port)
+                                                                                  (if (= c 92)
+                                                                                      (display "\\\\" port)
+                                                                                      (write-char-int c port))))
+                                                                          (loop (+ i 1)))
+                                                                        #f))))
+                                                     (loop 0)))))
                   (div-8 (lambda (val) (quotient (if (< val 0) (- 0 val) val) 8)))
                  (calculate-stackmap-local-count (lambda ()
                                                    (car current-frame-size-in-words-box)))
@@ -97,13 +97,13 @@
                                                    (+ (if (< 0 outer-args) outer-args 0)
                                                       excess-args))))
                  (emit-clear-slots (lambda (start-si count)
-                                      (letrec ((loop (lambda (loop i current-si)
+                                      (letrec ((loop (lambda (i current-si)
                                                        (if (< i count)
                                                            (begin
                                                              (emit-instructions (list (list 'movq '(imm 19) (list 'offset current-si '%rbp))) port)
-                                                              (loop loop (+ i 1) (- current-si 8)))
+                                                              (loop (+ i 1) (- current-si 8)))
                                                             #f))))
-                                        (loop loop 0 start-si))))
+                                        (loop 0 start-si))))
                  (emit-expr (lambda (expr env si . rest)
                               (let ((tail? (if (null? rest) #f (car rest))))
                                 (cond
@@ -117,12 +117,12 @@
             
             ((eq? (car expr) 'LitStr)
              (let ((val (cadr expr)))
-              (let ((lbl (let ((loop (lambda (loop lst)
-                                       (cond
-                                         ((null? lst) #f)
-                                         ((equal? (caar lst) val) (cadar lst))
-                                         (else (loop loop (cdr lst)))))))
-                           (loop loop (car strings-list-box)))))
+               (let ((lbl (letrec ((loop (lambda (lst)
+                                           (cond
+                                             ((null? lst) #f)
+                                             ((equal? (caar lst) val) (cadar lst))
+                                             (else (loop (cdr lst)))))))
+                            (loop (car strings-list-box)))))
                 (if lbl
                     (emit-instructions (list (list 'leaq (list 'offset (string-append (symbol->string lbl) "+1") '%rip) '%rax)) port)
                     (let ((new-lbl (gensym)))
@@ -131,12 +131,12 @@
 
              ((eq? (car expr) 'Flonum)
               (let ((val (cadr expr)))
-                (let ((lbl (let ((loop (lambda (loop lst)
-                                         (cond
-                                           ((null? lst) #f)
-                                           ((equal? (caar lst) val) (cdar lst))
-                                           (else (loop loop (cdr lst)))))))
-                             (loop loop (car flonums-list-box)))))
+                 (let ((lbl (letrec ((loop (lambda (lst)
+                                            (cond
+                                              ((null? lst) #f)
+                                              ((equal? (caar lst) val) (cdar lst))
+                                              (else (loop (cdr lst)))))))
+                              (loop (car flonums-list-box)))))
                   (if lbl
                       (begin
                         (emit-instructions (list (list 'movsd (list 'offset lbl '%rip) '%xmm0)) port)
@@ -741,12 +741,12 @@
             
              ((eq? (car expr) 'LitSym)
               (let ((sym (cadr expr)))
-                (let ((lbl (let ((loop (lambda (loop lst)
-                                         (cond
-                                           ((null? lst) #f)
-                                           ((eq? (caar lst) sym) (cdar lst))
-                                           (else (loop loop (cdr lst)))))))
-                             (loop loop (car symbols-list-box)))))
+                 (let ((lbl (letrec ((loop (lambda (lst)
+                                            (cond
+                                              ((null? lst) #f)
+                                              ((eq? (caar lst) sym) (cdar lst))
+                                              (else (loop (cdr lst)))))))
+                              (loop (car symbols-list-box)))))
                   (let ((actual-lbl (if lbl
                                         lbl
                                         (let ((new-lbl (gensym)))
@@ -985,15 +985,15 @@
                              port))
         
         ;; 1. Emit compiled lambdas in .text
-         (let ((loop (lambda (loop)
-                       (if (not (null? (car lambdas-to-emit-box)))
-                           (let ((p (car (car lambdas-to-emit-box))))
-                             (set-car! lambdas-to-emit-box (cdr (car lambdas-to-emit-box)))
-                             (let ((thunk (cadr p)))
-                               (thunk))
-                             (loop loop))
-                           #f))))
-           (loop loop))
+          (letrec ((loop (lambda ()
+                           (if (not (null? (car lambdas-to-emit-box)))
+                               (let ((p (car (car lambdas-to-emit-box))))
+                                 (set-car! lambdas-to-emit-box (cdr (car lambdas-to-emit-box)))
+                                 (let ((thunk (cadr p)))
+                                   (thunk))
+                                 (loop))
+                               #f))))
+            (loop))
          
          ;; 2. Switch to .rodata for symbol names
          (display ".section .rodata\n" port)
