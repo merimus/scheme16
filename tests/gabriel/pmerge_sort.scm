@@ -60,7 +60,7 @@
       (if (< i (- len 1))
           (if (<= (vector-ref vec i) (vector-ref vec (+ i 1)))
               (loop (+ i 1))
-              #f)
+              (error "Verification: FAILED" i (vector-ref vec i) (vector-ref vec (+ i 1))))
           #t))))
 
 (let ((args (command-line)))
@@ -82,6 +82,5 @@
           
           (par-sort! src dest 0 size 0 depth-limit)
           
-          (if (verify-sorted dest)
-              (display "Verification: PASSED\n")
-                (error "Verification: FAILED"))))))))
+          (verify-sorted dest)
+          (display "Verification: PASSED\n"))))))))

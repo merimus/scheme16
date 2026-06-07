@@ -38,7 +38,7 @@ build/runtime.o: runtime/main.c | build-dir
 	$(CC) $(CFLAGS) -c $< -o $@
 
 build/runtime_standalone.o: runtime/main.c | build-dir
-	$(CC) -O2 -fno-omit-frame-pointer -pthread -DSTANDALONE -c $< -o $@
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -DSTANDALONE -c $< -o $@
 
 # 2. Bootstrap Stages
 build/stage1.s: $(COMPILER_SOURCES) | build-dir
@@ -130,10 +130,24 @@ test: build/.verification_ok \
       $(CHIBI_HOST_PASS) \
       $(CHIBI_STAGE3_PASS) \
       build/repl_tests.passed \
-      build/gc_type_valgrind.passed
+      build/gc_type_valgrind.passed \
+      build/thread_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
+
+# 8. Thread Tests
+build/test-threads.s: tests/test-threads.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 $< > $@
+
+build/test-threads: build/test-threads.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/thread_tests.passed: build/test-threads
+	@echo "--- Running Native Threading Tests ---"
+	$< > build/thread_tests_run.log 2>&1
+	@echo "PASS: Thread tests"
+	@touch $@
 
 # Benchmark Target
 benchmark: build/stage3

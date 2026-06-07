@@ -43,6 +43,7 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
 - **Steps 12-14**: 4-bit heap tagging, parallel binding macros (`let-values`), arity-based dispatch (`case-lambda`), and library graph.
 - **Steps 15-17**: Time interfaces, IEEE NaNs/Infinity reader/writer formats, proper tail-call optimization (TCO), and binary operator/inlining specialization passes.
 - **Step 18**: Symbolic assembly annotations for step-by-step debug visibility.
+- **Step 19**: Native POSIX Multithreading & Synchronization (TDD verified, GC stabilized, evaluated under thread counts 1-16).
 
 ---
 
@@ -217,4 +218,25 @@ To simplify debugging compiled assembly code, the Scheme16 compiler can emit inl
      # store free var 'x' in closure slot 0
      # return tagged closure pointer
      ```
+
+---
+
+## 11. Multithreaded Garbage Collection & Dynamic Thread Lifecycle
+
+To ensure GC stability in multithreaded programs, Scheme16 uses a signal-based cooperative suspension system combined with a dynamic thread lifecycle state machine:
+
+1. **Dynamic Initialization Flag (`t->initialized`)**:
+   - A newly spawned thread remains marked as uninitialized (`initialized = 0`) while it executes C runtime startup code (such as allocating its private nursery).
+   - During this window, the thread is ignored by the GC coordinator's suspension and resumption passes, preventing signal delivery during critical libc operations (like `malloc`), which would otherwise result in deadlocks on internal libc locks.
+   - Once C setup is complete, the thread sets `initialized = 1` under `thread_table_mutex` before invoking the Scheme entry point.
+
+2. **Recursive Table Mutex (`thread_table_mutex`)**:
+   - The thread table mutex is initialized with `PTHREAD_MUTEX_RECURSIVE`.
+   - This prevents self-deadlock when the coordinator thread recursively queries nursery limits, thread state lists, or triggers sub-allocations during GC safe point tracking.
+
+3. **Signal-Deferred Cooperative Suspension**:
+   - Instead of suspending threads immediately inside signal handlers (which can happen at non-safe-points and leave frames in un-forwardable states), the signal handler only sets a `gc_pending = 1` flag and returns.
+   - The Scheme compiler inserts a cooperative GC safepoint check at the beginning of every `Lambda` and `LambdaRest` entry sequence immediately after local slots are initialized to void.
+   - This guarantees that executing loops (which are recursive function calls) cooperatively yield at safe points with 100% precise stackmaps.
+
 

@@ -26,7 +26,8 @@ typedef enum {
     THREAD_RUNNING,
     THREAD_SUSPEND_PENDING,
     THREAD_SUSPENDED,
-    THREAD_TERMINATED
+    THREAD_TERMINATED,
+    THREAD_BLOCKED
 } thread_state_t;
 
 typedef struct {
@@ -42,6 +43,10 @@ typedef struct {
     intptr_t*** remembered_set_ptr;
     intptr_t* remembered_set_count_ptr;
     intptr_t** active_syscall_buffer_ptr;
+    void* last_scheme_rbp;
+    volatile int initialized;
+    intptr_t** remembered_set_base;
+    ucontext_t* saved_context;
 } thread_t;
 
 
@@ -114,7 +119,7 @@ char** global_argv = NULL;
 thread_t* active_threads[MAX_THREADS];
 int active_thread_count = 0;
 thread_t main_thread;
-pthread_mutex_t thread_table_mutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t thread_table_mutex;
 
 sem_t suspend_ack_sem;
 pthread_mutex_t resume_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -149,33 +154,12 @@ void deregister_thread(thread_t* t) {
 }
 
 void sigusr1_handler(int sig, siginfo_t* info, void* context) {
-    ucontext_t* uc = (ucontext_t*)context;
     thread_t* self = current_thread_descriptor;
     if (!self) return;
+    if (self->state != THREAD_RUNNING && self->state != THREAD_SUSPEND_PENDING) return;
     
-    if (in_c_runtime) {
-        self->state = THREAD_SUSPEND_PENDING;
-        gc_pending = 1;
-        return;
-    }
-    
-    self->saved_rbp = (void*)uc->uc_mcontext.gregs[REG_RBP];
-    self->saved_rsp = (void*)uc->uc_mcontext.gregs[REG_RSP];
-    self->state = THREAD_SUSPENDED;
-    
-    // Acknowledge suspension to the coordinator
-    sem_post(&suspend_ack_sem);
-    
-    // Block until coordinator broadcasts resume
-    pthread_mutex_lock(&resume_mutex);
-    while (self->state == THREAD_SUSPENDED) {
-        pthread_cond_wait(&resume_cond, &resume_mutex);
-    }
-    pthread_mutex_unlock(&resume_mutex);
-
-    // Reset nursery registers
-    r15 = nursery_start;
-    r14 = nursery_end_effective;
+    self->state = THREAD_SUSPEND_PENDING;
+    gc_pending = 1;
 }
 
 void check_gc_pending() {
@@ -210,13 +194,29 @@ void check_gc_pending() {
     }
 }
 
+void scheme_enter_blocking_call() {
+    thread_t* self = current_thread_descriptor;
+    if (!self) return;
+    pthread_mutex_lock(&thread_table_mutex);
+    self->state = THREAD_BLOCKED;
+    pthread_mutex_unlock(&thread_table_mutex);
+}
+
+void scheme_exit_blocking_call() {
+    thread_t* self = current_thread_descriptor;
+    if (!self) return;
+    pthread_mutex_lock(&thread_table_mutex);
+    self->state = THREAD_RUNNING;
+    pthread_mutex_unlock(&thread_table_mutex);
+}
+
 void suspend_all_threads() {
     pthread_mutex_lock(&thread_table_mutex);
     int targets = 0;
     thread_t* self = current_thread_descriptor;
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
-        if (t != self && (t->state == THREAD_RUNNING || t->state == THREAD_SUSPEND_PENDING)) {
+        if (t != self && t->initialized && (t->state == THREAD_RUNNING || t->state == THREAD_SUSPEND_PENDING)) {
             pthread_kill(t->sys_thread, SIGUSR1);
             targets++;
         }
@@ -232,7 +232,7 @@ void resume_all_threads() {
     thread_t* self = current_thread_descriptor;
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
-        if (t != self && t->state == THREAD_SUSPENDED) {
+        if (t != self && t->initialized && t->state == THREAD_SUSPENDED) {
             t->state = THREAD_RUNNING;
         }
     }
@@ -1088,7 +1088,16 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
     if (valid) {
         extern char __executable_start[];
         extern char _end[];
-        int in_nursery = (ptr >= nursery_start && ptr < nursery_end);
+        int in_nursery = 0;
+        pthread_mutex_lock(&thread_table_mutex);
+        for (int i = 0; i < active_thread_count; i++) {
+            thread_t* t = active_threads[i];
+            if (t->initialized && t->nursery_start && ptr >= t->nursery_start && ptr < t->nursery_end) {
+                in_nursery = 1;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&thread_table_mutex);
         int in_old_gen_active = (ptr >= old_gen_active_start && ptr < old_gen_active_end);
         int in_old_gen_inactive = (ptr >= old_gen_inactive_start && ptr < old_gen_inactive_end);
         int in_static_segment = (ptr >= (uint8_t*)__executable_start && ptr < (uint8_t*)_end);
@@ -1155,7 +1164,7 @@ void scheme_collect_garbage_major();
 int is_in_nursery(void* ptr) {
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
-        if ((uint8_t*)ptr >= t->nursery_start && (uint8_t*)ptr < t->nursery_end) {
+        if (t->nursery_start && (uint8_t*)ptr >= t->nursery_start && (uint8_t*)ptr < t->nursery_end) {
             return 1;
         }
     }
@@ -1261,7 +1270,7 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
     }
     
     int stack_words = stack_bytes / 8;
-    int payload_words = 4 + stack_words;
+    int payload_words = 5 + stack_words;
     int total_bytes = (payload_words + 1) * 8; // +1 for header word
     
     if (free_ptr + total_bytes > r14) {
@@ -1283,9 +1292,10 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
     payload[1] = (intptr_t)scheme_rsp;
     payload[2] = (intptr_t)stack_bytes;
     payload[3] = ret_addr;
+    payload[4] = (intptr_t)scheme_stack_bottom;
     
     // Copy stack memory
-    memcpy(&payload[4], scheme_rsp, stack_bytes);
+    memcpy(&payload[5], scheme_rsp, stack_bytes);
     
     r15 = free_ptr + total_bytes;
     return (intptr_t)payload | HEAP_PTR_TAG;
@@ -1297,7 +1307,7 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
     intptr_t* scheme_rsp = (intptr_t*)payload[1];
     intptr_t stack_bytes = payload[2];
     intptr_t ret_addr = payload[3];
-    void* stack_src = &payload[4];
+    void* stack_src = &payload[5];
     
     asm volatile (
         "movq %0, %%rsi\n\t" // Source stack data
@@ -1316,18 +1326,47 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
     );
 }
 
+intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_start, void* nursery_end) {
+    intptr_t res;
+    asm volatile (
+        "pushq %%rbx\n\t"
+        "pushq %%r12\n\t"
+        "pushq %%r13\n\t"
+        "subq $8, %%rsp\n\t" // Align to 16 bytes (3 pushes = 24 bytes, + 8 = 32 bytes)
+        "call *%3\n\t"
+        "addq $8, %%rsp\n\t"
+        "popq %%r13\n\t"
+        "popq %%r12\n\t"
+        "popq %%rbx\n\t"
+        : "=a"(res), "+D"(nursery_start), "+S"(nursery_end)
+        : "r"(entry)
+        : "rcx", "rdx", "r8", "r9", "r10", "r11"
+    );
+    return res;
+}
+
 intptr_t call_scheme_procedure(intptr_t proc_val) {
     intptr_t* closure = (intptr_t*)(proc_val - 1);
     void* entry_label = (void*)closure[0];
+    
+    register intptr_t r10_val asm("r10") = proc_val;
+    register void* rdx_val asm("rdx") = entry_label;
+    register intptr_t rax_val asm("rax") = 0;
+    
     intptr_t res;
     asm volatile (
-        "movq %1, %%r10\n\t"
-        "movq $0, %%rax\n\t"
+        "pushq %%rbx\n\t"
+        "pushq %%r12\n\t"
+        "pushq %%r13\n\t"
+        "subq $8, %%rsp\n\t" // Align to 16 bytes (3 pushes = 24 bytes, + 8 = 32 bytes)
         "call *%2\n\t"
-        "movq %%rax, %0\n\t"
-        : "=r"(res)
-        : "r"(proc_val), "r"(entry_label)
-        : "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"
+        "addq $8, %%rsp\n\t"
+        "popq %%r13\n\t"
+        "popq %%r12\n\t"
+        "popq %%rbx\n\t"
+        : "=a"(res), "+r"(r10_val), "+r"(rdx_val)
+        : "r"(rax_val)
+        : "rcx", "rsi", "rdi", "r8", "r9", "r11"
     );
     return res;
 }
@@ -1358,6 +1397,7 @@ void* scheme_thread_entry(void* arg) {
     self->remembered_set_ptr = &remembered_set;
     self->remembered_set_count_ptr = &remembered_set_count;
     self->active_syscall_buffer_ptr = &active_syscall_buffer;
+    self->remembered_set_base = remembered_set;
     
     r15 = nursery_start;
     r14 = nursery_end_effective;
@@ -1367,14 +1407,18 @@ void* scheme_thread_entry(void* arg) {
     scheme_stack_bottom = rbp_val;
     self->stack_bottom = rbp_val;
     
-    register_thread(self);
+    pthread_mutex_lock(&thread_table_mutex);
+    self->state = THREAD_RUNNING;
+    self->initialized = 1;
+    pthread_mutex_unlock(&thread_table_mutex);
     
     self->result = call_scheme_procedure(self->thunk);
     
     self->state = THREAD_TERMINATED;
-    deregister_thread(self);
-    free(nursery_start);
-    free(remembered_set);
+    self->stack_bottom = NULL;
+    self->remembered_set_ptr = NULL;
+    self->remembered_set_count_ptr = NULL;
+    self->active_syscall_buffer_ptr = NULL;
     return NULL;
 }
 
@@ -1389,7 +1433,7 @@ intptr_t scheme_thread_make(intptr_t thunk) {
         }
     }
     
-    thread_t* t = malloc(sizeof(thread_t));
+    thread_t* t = calloc(1, sizeof(thread_t));
     t->sys_thread = 0;
     t->state = THREAD_SUSPENDED;
     t->thunk = thunk;
@@ -1397,6 +1441,9 @@ intptr_t scheme_thread_make(intptr_t thunk) {
     t->stack_bottom = NULL;
     t->saved_rbp = NULL;
     t->saved_rsp = NULL;
+    t->initialized = 0;
+    
+    register_thread(t);
     
     *(uint64_t*)free_ptr = (16ULL << HEAP_TYPE_SHIFT) | TYPE_THREAD;
     *(thread_t**)(free_ptr + 8) = t;
@@ -1408,7 +1455,6 @@ intptr_t scheme_thread_make(intptr_t thunk) {
 
 intptr_t scheme_thread_start(intptr_t thread_obj) {
     thread_t* t = *(thread_t**)(thread_obj - 1);
-    t->state = THREAD_RUNNING;
     if (pthread_create(&t->sys_thread, NULL, scheme_thread_entry, t) != 0) {
         fprintf(stderr, "Fatal Error: Failed to create pthread!\n");
         exit(1);
@@ -1425,6 +1471,15 @@ intptr_t scheme_thread_join(intptr_t thread_obj) {
     thread_t* t = *(thread_t**)(thread_obj - 1);
     pthread_join(t->sys_thread, NULL);
     intptr_t res = t->result;
+    
+    if (t->nursery_start) {
+        free(t->nursery_start);
+    }
+    if (t->remembered_set_base) {
+        free(t->remembered_set_base);
+    }
+    
+    deregister_thread(t);
     free(t);
     return res;
 }
@@ -1498,14 +1553,16 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
         }
         
         if (curr == t->stack_bottom) {
-            if (callee_frame != NULL) {
-                extern intptr_t scheme_entry_frame_size;
-                for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
-                    intptr_t* slot_ptr = (intptr_t*)callee_frame - 1 - j;
-                    intptr_t val = *slot_ptr;
-                    if (is_heap_ptr(val)) {
-                        validate_heap_pointer(val, "stack entry slot during GC", slot_ptr);
-                        *slot_ptr = forward(val);
+            if (t == &main_thread) {
+                if (callee_frame != NULL) {
+                    extern intptr_t scheme_entry_frame_size;
+                    for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
+                        intptr_t* slot_ptr = (intptr_t*)callee_frame - 1 - j;
+                        intptr_t val = *slot_ptr;
+                        if (is_heap_ptr(val)) {
+                            validate_heap_pointer(val, "stack entry slot during GC", slot_ptr);
+                            *slot_ptr = forward(val);
+                        }
                     }
                 }
             }
@@ -1534,7 +1591,6 @@ void scheme_collect_garbage_internal() {
         scheme_current_handler = forward(scheme_current_handler);
     }
 
-    // 1. Walk stack of all active threads and forward direct root heap pointers
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
         if (is_heap_ptr(t->thunk)) {
@@ -1544,6 +1600,25 @@ void scheme_collect_garbage_internal() {
         if (is_heap_ptr(t->result)) {
             validate_heap_pointer(t->result, "thread result root during GC", &t->result);
             t->result = forward(t->result);
+        }
+        if (t->saved_context) {
+            greg_t* gregs = t->saved_context->uc_mcontext.gregs;
+            int reg_indices[] = {
+                REG_RAX, REG_RBX, REG_RCX, REG_RDX, REG_RSI, REG_RDI,
+                REG_RBP, REG_RSP, REG_R8, REG_R9, REG_R10, REG_R11,
+                REG_R12, REG_R13, REG_R14, REG_R15
+            };
+            for (int r = 0; r < 16; r++) {
+                int idx = reg_indices[r];
+                intptr_t val = (intptr_t)gregs[idx];
+                if (is_heap_ptr(val)) {
+                    validate_heap_pointer(val, "register root during GC", (void*)&gregs[idx]);
+                    gregs[idx] = (greg_t)forward(val);
+                }
+            }
+        }
+        if (t->stack_bottom == NULL) {
+            continue;
         }
         if (t->active_syscall_buffer_ptr && *(t->active_syscall_buffer_ptr)) {
             intptr_t* root_ptr = *(t->active_syscall_buffer_ptr);
@@ -1556,6 +1631,8 @@ void scheme_collect_garbage_internal() {
         void* rbp_val;
         if (t == current_thread_descriptor) {
             asm("movq %%rbp, %0" : "=r"(rbp_val));
+        } else if (t->last_scheme_rbp) {
+            rbp_val = t->last_scheme_rbp;
         } else {
             rbp_val = t->saved_rbp;
         }
@@ -1566,17 +1643,19 @@ void scheme_collect_garbage_internal() {
     if (!gc_in_major_cycle) {
         for (int t_idx = 0; t_idx < active_thread_count; t_idx++) {
             thread_t* t = active_threads[t_idx];
-            intptr_t** rem_set = *(t->remembered_set_ptr);
-            intptr_t rem_count = *(t->remembered_set_count_ptr);
-            for (intptr_t i = 0; i < rem_count; i++) {
-                intptr_t* slot_ptr = rem_set[i];
-                intptr_t val = *slot_ptr;
-                if (is_heap_ptr(val) && is_in_nursery((void*)(val - HEAP_PTR_TAG))) {
-                    validate_heap_pointer(val, "remembered set slot during GC", slot_ptr);
-                    *slot_ptr = forward(val);
+            if (t->remembered_set_ptr && t->remembered_set_count_ptr) {
+                intptr_t** rem_set = *(t->remembered_set_ptr);
+                intptr_t rem_count = *(t->remembered_set_count_ptr);
+                for (intptr_t i = 0; i < rem_count; i++) {
+                    intptr_t* slot_ptr = rem_set[i];
+                    intptr_t val = *slot_ptr;
+                    if (is_heap_ptr(val) && is_in_nursery((void*)(val - HEAP_PTR_TAG))) {
+                        validate_heap_pointer(val, "remembered set slot during GC", slot_ptr);
+                        *slot_ptr = forward(val);
+                    }
                 }
+                *(t->remembered_set_count_ptr) = 0;
             }
-            *(t->remembered_set_count_ptr) = 0;
         }
     }
     
@@ -1629,8 +1708,9 @@ void scheme_collect_garbage_internal() {
             intptr_t* scheme_rbp = (intptr_t*)payload[0];
             intptr_t* scheme_rsp = (intptr_t*)payload[1];
             
-            uint8_t* stack_buf = (uint8_t*)&payload[4];
+            uint8_t* stack_buf = (uint8_t*)&payload[5];
             intptr_t stack_offset = stack_buf - (uint8_t*)scheme_rsp;
+            void* cont_stack_bottom = (void*)payload[4];
             
             void** w_curr = (void**)scheme_rbp;
             void* curr_ret_addr = (void*)payload[3];
@@ -1638,7 +1718,7 @@ void scheme_collect_garbage_internal() {
             
             while (w_curr != NULL) {
                 void** curr_copied = (void**)((uint8_t*)w_curr + stack_offset);
-                if (w_curr == (void**)scheme_stack_bottom) {
+                if (w_curr == (void**)cont_stack_bottom) {
                     if (callee_copied != NULL) {
                         extern intptr_t scheme_entry_frame_size;
                         for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
@@ -1849,7 +1929,7 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
     }
     
     void* old_bottom = scheme_stack_bottom;
-    intptr_t val = entry(nursery_start, nursery_end_effective);
+    intptr_t val = safe_call_scheme_entry(entry, nursery_start, nursery_end_effective);
     scheme_stack_bottom = old_bottom;
     
     if (registered_index != -1) {
@@ -1902,6 +1982,12 @@ int main(int argc, char** argv) {
     }
 
     // Initialize multi-threading infrastructure
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&thread_table_mutex, &attr);
+    pthread_mutexattr_destroy(&attr);
+    
     sem_init(&suspend_ack_sem, 0, 0);
     
     extern thread_t main_thread;
@@ -1909,6 +1995,7 @@ int main(int argc, char** argv) {
     main_thread.nursery_start = nursery_start;
     main_thread.nursery_end = nursery_end;
     main_thread.state = THREAD_RUNNING;
+    main_thread.initialized = 1;
     main_thread.thunk = 0;
     main_thread.remembered_set_ptr = &remembered_set;
     main_thread.remembered_set_count_ptr = &remembered_set_count;
@@ -2034,7 +2121,7 @@ int main(int argc, char** argv) {
     }
 #endif
     
-    intptr_t val = scheme_entry(nursery_start, nursery_end_effective);
+    intptr_t val = safe_call_scheme_entry(scheme_entry, nursery_start, nursery_end_effective);
     if (val != 79) {
         print_value(val);
         printf("\n");
