@@ -8,7 +8,9 @@ echo "Building gc_type.scm test with Host Compiler..."
 echo "============================================="
 
 # Precompile C runtime standalone once
-gcc -g -Wall -pthread -c -DSTANDALONE runtime/main.c -o build/runtime_standalone.o
+if [ ! -f build/runtime_standalone.o ]; then
+    gcc -g -Wall -pthread -c -DSTANDALONE runtime/main.c -o build/runtime_standalone.o
+fi
 
 # 1. Compile to assembly using host compiler
 gosh -Isrc src/compile.scm tests/gc_type.scm > build/gc_type_host.s

@@ -1,20 +1,142 @@
-# Scheme16 Compiler Makefile
+# Scheme16 Compiler Makefile with Full Dependency Tracking
 
 GOSH = gosh
 CC = gcc
-CFLAGS = -Wall
+CFLAGS = -Wall -g -pthread
 
-.PHONY: all bootstrap test benchmark clean
+COMPILER_SOURCES = src/compile.scm \
+                   src/parse.scm \
+                   src/simplify.scm \
+                   src/analysis.scm \
+                   src/codegen.scm \
+                   src/macro.scm \
+                   src/scheme16/library.scm \
+                   src/codegen/dsl.scm \
+                   src/codegen/stackmap.scm \
+                   src/codegen/memory.scm \
+                   src/codegen/arithmetic.scm \
+                   src/codegen/closure.scm
 
-all: bootstrap test
+CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
+               lazy process-context records file exceptions read write \
+               values parameters case-lambda inexact complex time
 
-bootstrap:
-	@python3 tools/bootstrap.py
+CHIBI_HOST_PASS = $(patsubst %,build/chibi_%_host.passed,$(CHIBI_SUITES))
+CHIBI_STAGE3_PASS = $(patsubst %,build/chibi_%_stage3.passed,$(CHIBI_SUITES))
 
-test: bootstrap
-	@./tests/run-all-tests.sh
+.PHONY: all bootstrap test clean benchmark chibi-tests
+.SECONDARY:
 
-benchmark: bootstrap
+all: test
+
+# Create build directory
+build-dir:
+	@mkdir -p build
+
+# 1. C Runtime Objects
+build/runtime.o: runtime/main.c | build-dir
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/runtime_standalone.o: runtime/main.c | build-dir
+	$(CC) -O2 -fno-omit-frame-pointer -pthread -DSTANDALONE -c $< -o $@
+
+# 2. Bootstrap Stages
+build/stage1.s: $(COMPILER_SOURCES) | build-dir
+	$(GOSH) -Isrc src/compile.scm src/compile.scm > $@
+
+build/stage1: build/runtime.o build/stage1.s
+	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
+
+build/stage2.s: build/stage1 $(COMPILER_SOURCES)
+	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 src/compile.scm > $@
+
+build/stage2: build/runtime.o build/stage2.s
+	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
+
+build/stage3.s: build/stage2 $(COMPILER_SOURCES)
+	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage2 src/compile.scm > $@
+
+build/stage3: build/runtime.o build/stage3.s
+	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
+
+bootstrap: build/stage3 build/.verification_ok
+
+# 3. Bootstrap Verification
+build/.verification_ok: build/stage2.s build/stage3.s
+	@echo "[Verification] Comparing Stage 2 and Stage 3 assembly..."
+	diff -u build/stage2.s build/stage3.s
+	@echo "SUCCESS: FIXED-POINT BINARY EQUIVALENCE REACHED!"
+	@touch $@
+
+# 4. E2E Test Runs
+build/e2e_host.passed: build/stage1
+	@echo "--- Running E2E tests on Host Compiler ---"
+	./tests/run-e2e.sh
+	@touch $@
+
+build/e2e_bootstrapped.passed: build/stage3
+	@echo "--- Running E2E tests on Bootstrapped Compiler ---"
+	./tests/run-e2e-bootstrapped.sh
+	@touch $@
+
+# 5. Chibi Compliance Tests
+build/chibi_%_host.s: tests/chibi/run-%.scm build/stage1
+	$(GOSH) -Isrc src/compile.scm $< > $@
+
+build/chibi_%_host: build/chibi_%_host.s build/runtime_standalone.o
+	$(CC) -O2 -fno-omit-frame-pointer -pthread -no-pie -o $@ $^ -ldl -lm
+
+build/chibi_%_host.passed: build/chibi_%_host
+	@SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 $< < /dev/null > build/chibi_$*_host_run.log 2>&1
+	@echo "PASS: $* (host)"
+	@touch $@
+
+build/chibi_%_stage3.s: tests/chibi/run-%.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 $< > $@
+
+build/chibi_%_stage3: build/chibi_%_stage3.s build/runtime_standalone.o
+	$(CC) -O2 -fno-omit-frame-pointer -pthread -no-pie -o $@ $^ -ldl -lm
+
+build/chibi_%_stage3.passed: build/chibi_%_stage3
+	@SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 $< < /dev/null > build/chibi_$*_stage3_run.log 2>&1
+	@echo "PASS: $* (stage3)"
+	@touch $@
+
+chibi-tests: $(CHIBI_HOST_PASS) $(CHIBI_STAGE3_PASS)
+
+# 6. Native REPL Tests
+build/repl_tests.passed: build/stage3
+	@echo "--- Running JIT REPL tests ---"
+	python3 tests/run-repl-tests.py
+	@touch $@
+
+# 7. GC Type Valgrind Test
+build/gc_type_stage3.s: tests/gc_type.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 $< > $@
+
+build/gc_type_stage3: build/gc_type_stage3.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
+
+build/gc_type_valgrind.passed: build/gc_type_stage3
+	@echo "--- Running GC Type Valgrind Tests ---"
+	valgrind --error-exitcode=1 --leak-check=full $< > build/gc_type_valgrind.log 2>&1
+	@echo "PASS: GC Type Valgrind Test"
+	@touch $@
+
+# Central Test Target aggregating all test logs
+test: build/.verification_ok \
+      build/e2e_host.passed \
+      build/e2e_bootstrapped.passed \
+      $(CHIBI_HOST_PASS) \
+      $(CHIBI_STAGE3_PASS) \
+      build/repl_tests.passed \
+      build/gc_type_valgrind.passed
+	@echo "=================================================="
+	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
+	@echo "=================================================="
+
+# Benchmark Target
+benchmark: build/stage3
 	@./tests/run-benchmarks.sh
 
 clean:

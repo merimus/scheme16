@@ -142,7 +142,9 @@ Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
     "(let ((v (allocate-raw-nursery-object 4 2))) (vector-ref v 0))|#f"
 )
 
-gcc -Wall -g -pthread -c runtime/main.c -o build/runtime.o
+if [ ! -f build/runtime.o ]; then
+    gcc -Wall -g -pthread -c runtime/main.c -o build/runtime.o
+fi
 
 echo "Starting Scheme16 Parallel E2E Test Suite on Host..."
 echo "================================================="

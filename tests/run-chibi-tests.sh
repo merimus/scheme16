@@ -69,7 +69,9 @@ run_suite() {
 }
 
 # Precompile C runtime standalone once
-gcc -O2 -fno-omit-frame-pointer -pthread -c runtime/main.c -o build/runtime_standalone.o
+if [ ! -f build/runtime_standalone.o ]; then
+    gcc -O2 -fno-omit-frame-pointer -pthread -c runtime/main.c -o build/runtime_standalone.o
+fi
 
 echo "================================================="
 echo "Launching Chibi Compliance Tests in Parallel..."

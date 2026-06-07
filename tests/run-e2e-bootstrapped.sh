@@ -130,7 +130,9 @@ Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
     "(do ((i 1 (+ i 1))) ((> i 3) 'done))|done"
 )
 
-gcc -Wall -g -pthread -c runtime/main.c -o build/runtime.o
+if [ ! -f build/runtime.o ]; then
+    gcc -Wall -g -pthread -c runtime/main.c -o build/runtime.o
+fi
 
 echo "Starting Scheme16 Parallel Bootstrapped (Stage 3) E2E Test Suite..."
 echo "================================================================"
