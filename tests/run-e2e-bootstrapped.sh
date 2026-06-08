@@ -48,7 +48,7 @@ TEST_CASES=(
     "(let ((make-adder (lambda (x) (lambda (y) (+ x y))))) (let ((add10 (make-adder 10))) (add10 20)))|30"
     "(let ((p1 (cons 1 2))) (let ((raw 42)) (let ((p2 (cons 3 4))) (let ((unused (trigger-stackmap-dump))) 99))))|--- Stackmap Dump Start ---
 Frame Safe Point RetAddr: 0xHEX
-Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
+Active Local Slots Count: 34, FrameSize: 34, ArgSlots: 0
   Local Slot [-2] ROOT Pointer: #<procedure>
   Local Slot [-3] ROOT Pointer: #<procedure>
   Local Slot [-4] ROOT Pointer: #<procedure>
@@ -59,8 +59,25 @@ Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
   Local Slot [-9] ROOT Pointer: #<procedure>
   Local Slot [-10] ROOT Pointer: #<procedure>
   Local Slot [-11] ROOT Pointer: #<procedure>
-  Local Slot [-12] ROOT Pointer: (1 . 2)
-  Local Slot [-14] ROOT Pointer: (3 . 4)
+  Local Slot [-12] ROOT Pointer: #<procedure>
+  Local Slot [-13] ROOT Pointer: #<procedure>
+  Local Slot [-14] ROOT Pointer: #<procedure>
+  Local Slot [-15] ROOT Pointer: #<procedure>
+  Local Slot [-16] ROOT Pointer: #<procedure>
+  Local Slot [-17] ROOT Pointer: #<procedure>
+  Local Slot [-18] ROOT Pointer: #<procedure>
+  Local Slot [-19] ROOT Pointer: #<procedure>
+  Local Slot [-20] ROOT Pointer: #<procedure>
+  Local Slot [-21] ROOT Pointer: #<procedure>
+  Local Slot [-22] ROOT Pointer: #<procedure>
+  Local Slot [-23] ROOT Pointer: #<procedure>
+  Local Slot [-24] ROOT Pointer: #<procedure>
+  Local Slot [-25] ROOT Pointer: #<procedure>
+  Local Slot [-26] ROOT Pointer: #<procedure>
+  Local Slot [-27] ROOT Pointer: #<procedure>
+  Local Slot [-28] ROOT Pointer: #<procedure>
+  Local Slot [-29] ROOT Pointer: (1 . 2)
+  Local Slot [-31] ROOT Pointer: (3 . 4)
 --- Stackmap Dump End ---
 
 99"
@@ -128,6 +145,23 @@ Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
     "(fl> 2.5 1.5)|#t"
     "(do ((i 0 (+ i 1)) (sum 0 (+ sum i))) ((= i 5) sum))|10"
     "(do ((i 1 (+ i 1))) ((> i 3) 'done))|done"
+    "(char? #\\a)|#t"
+    "(char? 97)|#f"
+    "(char->integer #\\a)|97"
+    "(integer->char 97)|#\\a"
+    "(char=? #\\a #\\a)|#t"
+    "(char=? #\\a #\\b)|#f"
+    "(char<? #\\a #\\b)|#t"
+    "(char-alphabetic? #\\a)|#t"
+    "(char-numeric? #\\0)|#t"
+    "(char-whitespace? #\\space)|#t"
+    "(char-upcase #\\a)|#\\A"
+    "(char-downcase #\\A)|#\\a"
+    "(string-ref \"abc\" 1)|#\\b"
+    "(make-string 3 #\\x)|xxx"
+    "(list->string (list #\\y #\\z))|yz"
+    "(write #\\a)|#\\a"
+    "(write (cons #\\a #\\b))|(#\\a . #\\b)"
 )
 
 if [ ! -f build/runtime.o ]; then

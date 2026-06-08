@@ -48,7 +48,7 @@ TEST_CASES=(
     "(let ((make-adder (lambda (x) (lambda (y) (+ x y))))) (let ((add10 (make-adder 10))) (add10 20)))|30"
     "(let ((p1 (cons 1 2))) (let ((raw 42)) (let ((p2 (cons 3 4))) (let ((unused (trigger-stackmap-dump))) 99))))|--- Stackmap Dump Start ---
 Frame Safe Point RetAddr: 0xHEX
-Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
+Active Local Slots Count: 34, FrameSize: 34, ArgSlots: 0
   Local Slot [-2] ROOT Pointer: #<procedure>
   Local Slot [-3] ROOT Pointer: #<procedure>
   Local Slot [-4] ROOT Pointer: #<procedure>
@@ -59,8 +59,25 @@ Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
   Local Slot [-9] ROOT Pointer: #<procedure>
   Local Slot [-10] ROOT Pointer: #<procedure>
   Local Slot [-11] ROOT Pointer: #<procedure>
-  Local Slot [-12] ROOT Pointer: (1 . 2)
-  Local Slot [-14] ROOT Pointer: (3 . 4)
+  Local Slot [-12] ROOT Pointer: #<procedure>
+  Local Slot [-13] ROOT Pointer: #<procedure>
+  Local Slot [-14] ROOT Pointer: #<procedure>
+  Local Slot [-15] ROOT Pointer: #<procedure>
+  Local Slot [-16] ROOT Pointer: #<procedure>
+  Local Slot [-17] ROOT Pointer: #<procedure>
+  Local Slot [-18] ROOT Pointer: #<procedure>
+  Local Slot [-19] ROOT Pointer: #<procedure>
+  Local Slot [-20] ROOT Pointer: #<procedure>
+  Local Slot [-21] ROOT Pointer: #<procedure>
+  Local Slot [-22] ROOT Pointer: #<procedure>
+  Local Slot [-23] ROOT Pointer: #<procedure>
+  Local Slot [-24] ROOT Pointer: #<procedure>
+  Local Slot [-25] ROOT Pointer: #<procedure>
+  Local Slot [-26] ROOT Pointer: #<procedure>
+  Local Slot [-27] ROOT Pointer: #<procedure>
+  Local Slot [-28] ROOT Pointer: #<procedure>
+  Local Slot [-29] ROOT Pointer: (1 . 2)
+  Local Slot [-31] ROOT Pointer: (3 . 4)
 --- Stackmap Dump End ---
 
 99"
@@ -140,6 +157,23 @@ Active Local Slots Count: 16, FrameSize: 16, ArgSlots: 0
     "(vector? (allocate-raw-nursery-object 4 2))|#t"
     "(vector-length (allocate-raw-nursery-object 4 2))|2"
     "(let ((v (allocate-raw-nursery-object 4 2))) (vector-ref v 0))|#f"
+    "(char? #\\a)|#t"
+    "(char? 97)|#f"
+    "(char->integer #\\a)|97"
+    "(integer->char 97)|#\\a"
+    "(char=? #\\a #\\a)|#t"
+    "(char=? #\\a #\\b)|#f"
+    "(char<? #\\a #\\b)|#t"
+    "(char-alphabetic? #\\a)|#t"
+    "(char-numeric? #\\0)|#t"
+    "(char-whitespace? #\\space)|#t"
+    "(char-upcase #\\a)|#\\A"
+    "(char-downcase #\\A)|#\\a"
+    "(string-ref \"abc\" 1)|#\\b"
+    "(make-string 3 #\\x)|xxx"
+    "(list->string (list #\\y #\\z))|yz"
+    "(write #\\a)|#\\a"
+    "(write (cons #\\a #\\b))|(#\\a . #\\b)"
 )
 
 if [ ! -f build/runtime.o ]; then
@@ -166,10 +200,12 @@ run_test_case() {
     
     # Compile using host compiler
     if ! gosh -Isrc src/compile.scm < "$scm_file" > "$s_file" 2> "$log_file"; then
+        local err_msg
+        err_msg=$(cat "$log_file")
         {
             echo "FAIL: $expr"
             echo "--- Compiler Stderr ---"
-            cat "$log_file"
+            echo "$err_msg"
             echo "-----------------------"
         } > "$log_file"
         rm -f "$scm_file" "$s_file"
@@ -178,10 +214,12 @@ run_test_case() {
     
     # Link with GCC
     if ! gcc -Wall -pthread -no-pie -rdynamic build/runtime.o "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
+        local err_msg
+        err_msg=$(cat "$log_file")
         {
             echo "FAIL: $expr"
             echo "--- Linker Stderr ---"
-            cat "$log_file"
+            echo "$err_msg"
             echo "---------------------"
         } > "$log_file"
         rm -f "$scm_file" "$s_file"
@@ -191,10 +229,12 @@ run_test_case() {
     # Run native binary
     local output
     if ! output=$(echo "(1 . 2)" | SCHEME16_NURSERY_SIZE=16777216 SCHEME16_OLD_GEN_SIZE=134217728 timeout 10s "./$bin_file" 2>> "$log_file" | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/'); then
+        local err_msg
+        err_msg=$(cat "$log_file")
         {
             echo "FAIL: $expr"
             echo "--- Runtime Stderr ---"
-            cat "$log_file"
+            echo "$err_msg"
             echo "----------------------"
         } > "$log_file"
         rm -f "$scm_file" "$s_file" "$bin_file"

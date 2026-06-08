@@ -652,6 +652,8 @@
 (define (display x . opt-port)
   (let ((p (if (null? opt-port) (current-output-port) (car opt-port))))
     (cond
+      ((char? x)
+       (write-char x p))
       ((string? x)
        (write-string x p))
       ((pair? x)
@@ -704,9 +706,57 @@
             (display "unknown" p)
             (write-char (integer->char 62) p))))))))
 
+(define (write-char-representation c p)
+  (let ((code (char->integer c)))
+    (cond
+      ((= code 10) (write-string "#\\newline" p))
+      ((= code 32) (write-string "#\\space" p))
+      ((= code 9)  (write-string "#\\tab" p))
+      ((= code 13) (write-string "#\\return" p))
+      (else
+       (write-char (integer->char 35) p)
+       (write-char (integer->char 92) p)
+       (write-char c p)))))
+
 (define (write x . opt-port)
   (let ((p (if (null? opt-port) (current-output-port) (car opt-port))))
-    (display x p)))
+    (cond
+      ((char? x) (write-char-representation x p))
+      ((pair? x)
+       (begin
+         (write-char (integer->char 40) p)
+         (write (car x) p)
+         (letrec ((loop (lambda (lst)
+                          (cond
+                            ((null? lst)
+                             (write-char (integer->char 41) p))
+                            ((pair? lst)
+                             (begin
+                               (write-char (integer->char 32) p)
+                               (write (car lst) p)
+                               (loop (cdr lst))))
+                            (else
+                             (begin
+                               (write-char (integer->char 32) p)
+                               (write-char (integer->char 46) p)
+                               (write-char (integer->char 32) p)
+                               (write lst p)
+                               (write-char (integer->char 41) p)))))))
+           (loop (cdr x)))))
+      ((vector? x)
+       (let ((len (vector-length x)))
+         (write-char (integer->char 35) p)
+         (write-char (integer->char 40) p)
+         (letrec ((loop (lambda (i)
+                          (if (= i len)
+                              (write-char (integer->char 41) p)
+                              (begin
+                               (if (> i 0) (write-char (integer->char 32) p) (void))
+                               (write (vector-ref x i) p)
+                               (loop (+ i 1)))))))
+           (loop 0))))
+      (else (display x p)))))
+
 (define (newline) (write-char-int 10 (current-output-port)))
 
 (define (make-vector size . opt-fill)
@@ -786,7 +836,7 @@
 (define (list->string lst)
   (if (null? lst)
       ""
-      (string-append (code->string (car lst)) (list->string (cdr lst)))))
+      (string-append (code->string (char->integer (car lst))) (list->string (cdr lst)))))
 
 (define (string-copy str)
   (string-append str ""))
@@ -800,7 +850,7 @@
     (loop start)))
 
 (define (make-string k . opt-char)
-  (let ((c (if (null? opt-char) 32 (car opt-char))))
+  (let ((c (if (null? opt-char) 32 (char->integer (car opt-char)))))
     (let ((s (code->string c)))
       (letrec ((loop (lambda (n)
                        (cond
@@ -815,7 +865,10 @@
         (loop k)))))
 
 (define (string-ref-int str idx)
-  (char->integer (string-ref str idx)))
+  (string-ref-int str idx))
+
+(define (string-ref str idx)
+  (integer->char (string-ref-int str idx)))
 
 (define (flonum->string x)
   (if (fl< x 0.0)
@@ -857,49 +910,58 @@
            (fl-power (if (flonum? power) power (integer->flonum power))))
        (%exp (fl* fl-power (%log fl-base)))))))
 ;; ASCII Character operations
-(define (char? x) (and (integer? x) (>= x 0) (<= x 127)))
+(define (char? x) (char? x))
+(define (char->integer c) (char->integer c))
+(define (integer->char n) (integer->char n))
 
-(define (char=? x y) (= x y))
-(define (char<? x y) (< x y))
-(define (char>? x y) (> x y))
-(define (char<=? x y) (<= x y))
-(define (char>=? x y) (>= x y))
+(define (char=? x y) (= (char->integer x) (char->integer y)))
+(define (char<? x y) (< (char->integer x) (char->integer y)))
+(define (char>? x y) (> (char->integer x) (char->integer y)))
+(define (char<=? x y) (<= (char->integer x) (char->integer y)))
+(define (char>=? x y) (>= (char->integer x) (char->integer y)))
 
 (define (char-alphabetic? c)
-  (or (and (>= c 65) (<= c 90))
-      (and (>= c 97) (<= c 122))))
+  (let ((val (char->integer c)))
+    (or (and (>= val 65) (<= val 90))
+        (and (>= val 97) (<= val 122)))))
 
 (define (char-numeric? c)
-  (and (>= c 48) (<= c 57)))
+  (let ((val (char->integer c)))
+    (and (>= val 48) (<= val 57))))
 
 (define (char-whitespace? c)
-  (or (= c 32)  ; space
-      (= c 9)   ; tab
-      (= c 10)  ; newline
-      (= c 13)  ; carriage return
-      (= c 12))) ; page
+  (let ((val (char->integer c)))
+    (or (= val 32)  ; space
+        (= val 9)   ; tab
+        (= val 10)  ; newline
+        (= val 13)  ; carriage return
+        (= val 12)))) ; page
 
 (define (char-upper-case? c)
-  (and (>= c 65) (<= c 90)))
+  (let ((val (char->integer c)))
+    (and (>= val 65) (<= val 90))))
 
 (define (char-lower-case? c)
-  (and (>= c 97) (<= c 122)))
+  (let ((val (char->integer c)))
+    (and (>= val 97) (<= val 122))))
 
 (define (char-upcase c)
-  (if (and (>= c 97) (<= c 122))
-      (- c 32)
-      c))
+  (let ((val (char->integer c)))
+    (if (and (>= val 97) (<= val 122))
+        (integer->char (- val 32))
+        c)))
 
 (define (char-downcase c)
-  (if (and (>= c 65) (<= c 90))
-      (+ c 32)
-      c))
+  (let ((val (char->integer c)))
+    (if (and (>= val 65) (<= val 90))
+        (integer->char (+ val 32))
+        c)))
 
-(define (char-ci=? x y) (= (char-downcase x) (char-downcase y)))
-(define (char-ci<? x y) (< (char-downcase x) (char-downcase y)))
-(define (char-ci>? x y) (> (char-downcase x) (char-downcase y)))
-(define (char-ci<=? x y) (<= (char-downcase x) (char-downcase y)))
-(define (char-ci>=? x y) (>= (char-downcase x) (char-downcase y)))
+(define (char-ci=? x y) (char=? (char-downcase x) (char-downcase y)))
+(define (char-ci<? x y) (char<? (char-downcase x) (char-downcase y)))
+(define (char-ci>? x y) (char>? (char-downcase x) (char-downcase y)))
+(define (char-ci<=? x y) (char<=? (char-downcase x) (char-downcase y)))
+(define (char-ci>=? x y) (char>=? (char-downcase x) (char-downcase y)))
 
 ;; Lazy promises
 (define (promise? x)

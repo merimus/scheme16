@@ -53,6 +53,8 @@ typedef struct {
 // Heap tagging layouts
 #define HEAP_PTR_TAG        1
 #define HEAP_PTR_MASK       7
+#define CHAR_TAG            2
+#define CHAR_MASK           7
 
 // Heap object header layout (post 4-bit tag migration)
 #define HEAP_TYPE_SHIFT     4
@@ -78,6 +80,8 @@ extern uint64_t scheme_stackmaps[];
 __thread void* scheme_stack_bottom = NULL;
 intptr_t scheme_entry_frame_size = 0;
 void scheme_collect_garbage(void);
+int is_heap_ptr(intptr_t val);
+int is_char(intptr_t val);
 
 // Thread-local flags and descriptors
 __thread thread_t* current_thread_descriptor = NULL;
@@ -905,6 +909,19 @@ void print_value(intptr_t val) {
         printf("()");
     } else if (val == 63) {
         printf("#<eof>");
+    } else if (is_char(val)) {
+        intptr_t c = val >> 3;
+        if (c == '\n') {
+            printf("#\\newline");
+        } else if (c == ' ') {
+            printf("#\\space");
+        } else if (c == '\t') {
+            printf("#\\tab");
+        } else if (c == '\r') {
+            printf("#\\return");
+        } else {
+            printf("#\\%c", (char)c);
+        }
     } else if ((val & HEAP_PTR_MASK) == 0) {
         printf("%ld", val >> 3);
     } else if ((val & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
@@ -1185,6 +1202,10 @@ int should_forward(void* ptr) {
 
 int is_heap_ptr(intptr_t val) {
     return (val & HEAP_PTR_MASK) == HEAP_PTR_TAG;
+}
+
+int is_char(intptr_t val) {
+    return (val & CHAR_MASK) == CHAR_TAG;
 }
 
 uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {

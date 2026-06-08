@@ -185,6 +185,10 @@
               (let ((val (cadr expr)))
                 (emit-instructions (list (list 'movq (list 'imm (* val 8)) '%rax)) port)))
              
+             ((eq? (car expr) 'Char)
+              (let ((val (cadr expr)))
+                (emit-instructions (list (list 'movq (list 'imm (+ (* val 8) 2)) '%rax)) port)))
+
              ((eq? (car expr) 'Bool)
               (let ((val (cadr expr)))
                 (emit-instructions (list (list 'movq (list 'imm (if val 111 47)) '%rax)) port)))
@@ -791,7 +795,12 @@
               (emit-c-call "scheme_string_length" port))
              
              ((eq? (car expr) 'CharToInteger)
-              (emit-expr (cadr expr) env si))
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list '(andq (imm -8) %rax)) port))
+
+             ((eq? (car expr) 'IntegerToChar)
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list '(orq (imm 2) %rax)) port))
              
              ((eq? (car expr) 'Void)
                (emit-instructions (list '(movq (imm 79) %rax)) port))
@@ -812,7 +821,7 @@
               (emit-instructions (list '(movq %rax %rsi)
                                        '(popq %rdi))
                                  port)
-              (emit-c-call "scheme_write_char" port)
+              (emit-c-call "scheme_write_char_int" port)
               (emit-instructions (list '(movq (imm 79) %rax)) port))
             
             ((eq? (car expr) 'TriggerStackmapDump)
@@ -894,6 +903,13 @@
               (emit-expr (cadr expr) env si)
               (emit-instructions (list '(andq (imm 7) %rax)
                                        '(cmpq (imm 0) %rax))
+                                 port)
+              (emit-boolean-convert port))
+
+             ((eq? (car expr) 'CharP)
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list '(andq (imm 7) %rax)
+                                       '(cmpq (imm 2) %rax))
                                  port)
               (emit-boolean-convert port))
              
