@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <dlfcn.h>
 #include <unistd.h>
 #include <math.h>
@@ -47,6 +48,10 @@ typedef struct {
     volatile int initialized;
     intptr_t** remembered_set_base;
     ucontext_t* saved_context;
+    intptr_t saved_rbx;
+    intptr_t saved_r12;
+    intptr_t saved_r13;
+    void* blocking_c_call_return_address;
 } thread_t;
 
 
@@ -836,7 +841,8 @@ intptr_t scheme_sys_read(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, 
     active_syscall_buffer = NULL;
     
     if (bytes_read > 0) {
-        uint8_t* bv_payload = (uint8_t*)(bv_val - 1);
+        intptr_t updated_bv_val = *(volatile intptr_t*)&bv_val;
+        uint8_t* bv_payload = (uint8_t*)(updated_bv_val - 1);
         memcpy(bv_payload + offset, temp_buf, bytes_read);
     }
     
@@ -1351,15 +1357,17 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
 intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_start, void* nursery_end) {
     intptr_t res;
     asm volatile (
-        "pushq %%rbx\n\t"
-        "pushq %%r12\n\t"
-        "pushq %%r13\n\t"
-        "subq $8, %%rsp\n\t" // Align to 16 bytes (3 pushes = 24 bytes, + 8 = 32 bytes)
+        "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
+        "movq %%fs:(%%r11), %%r11\n\t"
+        "movq %%rbx, 128(%%r11)\n\t"
+        "movq %%r12, 136(%%r11)\n\t"
+        "movq %%r13, 144(%%r11)\n\t"
         "call *%3\n\t"
-        "addq $8, %%rsp\n\t"
-        "popq %%r13\n\t"
-        "popq %%r12\n\t"
-        "popq %%rbx\n\t"
+        "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
+        "movq %%fs:(%%r11), %%r11\n\t"
+        "movq 128(%%r11), %%rbx\n\t"
+        "movq 136(%%r11), %%r12\n\t"
+        "movq 144(%%r11), %%r13\n\t"
         : "=a"(res), "+D"(nursery_start), "+S"(nursery_end)
         : "r"(entry)
         : "rcx", "rdx", "r8", "r9", "r10", "r11"
@@ -1377,15 +1385,17 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
     
     intptr_t res;
     asm volatile (
-        "pushq %%rbx\n\t"
-        "pushq %%r12\n\t"
-        "pushq %%r13\n\t"
-        "subq $8, %%rsp\n\t" // Align to 16 bytes (3 pushes = 24 bytes, + 8 = 32 bytes)
+        "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
+        "movq %%fs:(%%r11), %%r11\n\t"
+        "movq %%rbx, 128(%%r11)\n\t"
+        "movq %%r12, 136(%%r11)\n\t"
+        "movq %%r13, 144(%%r11)\n\t"
         "call *%2\n\t"
-        "addq $8, %%rsp\n\t"
-        "popq %%r13\n\t"
-        "popq %%r12\n\t"
-        "popq %%rbx\n\t"
+        "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
+        "movq %%fs:(%%r11), %%r11\n\t"
+        "movq 128(%%r11), %%rbx\n\t"
+        "movq 136(%%r11), %%r12\n\t"
+        "movq 144(%%r11), %%r13\n\t"
         : "=a"(res), "+r"(r10_val), "+r"(rdx_val)
         : "r"(rax_val)
         : "rcx", "rsi", "rdi", "r8", "r9", "r11"
@@ -1464,6 +1474,10 @@ intptr_t scheme_thread_make(intptr_t thunk) {
     t->saved_rbp = NULL;
     t->saved_rsp = NULL;
     t->initialized = 0;
+    t->saved_rbx = 0;
+    t->saved_r12 = 0;
+    t->saved_r13 = 0;
+    t->blocking_c_call_return_address = NULL;
     
     register_thread(t);
     
@@ -1575,7 +1589,15 @@ intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj) {
 }
 
 void trace_stack_for_thread(thread_t* t, void* rbp_val) {
-    void** callee_frame = (void**)rbp_val;
+    void* fake_frame[2];
+    void** callee_frame;
+    if (t->state == THREAD_BLOCKED && t->blocking_c_call_return_address) {
+        fake_frame[0] = t->last_scheme_rbp;
+        fake_frame[1] = t->blocking_c_call_return_address;
+        callee_frame = fake_frame;
+    } else {
+        callee_frame = (void**)rbp_val;
+    }
     if (callee_frame == NULL) return;
     void** curr = (void**)callee_frame[0]; // Scheme frame
     
@@ -1673,6 +1695,18 @@ void scheme_collect_garbage_internal() {
                     gregs[idx] = (greg_t)forward(val);
                 }
             }
+        }
+        if (is_heap_ptr(t->saved_rbx)) {
+            validate_heap_pointer(t->saved_rbx, "saved_rbx root during GC", &t->saved_rbx);
+            t->saved_rbx = forward(t->saved_rbx);
+        }
+        if (is_heap_ptr(t->saved_r12)) {
+            validate_heap_pointer(t->saved_r12, "saved_r12 root during GC", &t->saved_r12);
+            t->saved_r12 = forward(t->saved_r12);
+        }
+        if (is_heap_ptr(t->saved_r13)) {
+            validate_heap_pointer(t->saved_r13, "saved_r13 root during GC", &t->saved_r13);
+            t->saved_r13 = forward(t->saved_r13);
         }
         if (t->stack_bottom == NULL) {
             continue;
@@ -1998,6 +2032,26 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
 }
 
 int main(int argc, char** argv) {
+    if (offsetof(thread_t, last_scheme_rbp) != 96) {
+        fprintf(stderr, "Fatal: thread_t offset of last_scheme_rbp is not 96, got %ld\n", offsetof(thread_t, last_scheme_rbp));
+        exit(1);
+    }
+    if (offsetof(thread_t, saved_rbx) != 128) {
+        fprintf(stderr, "Fatal: thread_t offset of saved_rbx is not 128, got %ld\n", offsetof(thread_t, saved_rbx));
+        exit(1);
+    }
+    if (offsetof(thread_t, saved_r12) != 136) {
+        fprintf(stderr, "Fatal: thread_t offset of saved_r12 is not 136, got %ld\n", offsetof(thread_t, saved_r12));
+        exit(1);
+    }
+    if (offsetof(thread_t, saved_r13) != 144) {
+        fprintf(stderr, "Fatal: thread_t offset of saved_r13 is not 144, got %ld\n", offsetof(thread_t, saved_r13));
+        exit(1);
+    }
+    if (offsetof(thread_t, blocking_c_call_return_address) != 152) {
+        fprintf(stderr, "Fatal: thread_t offset of blocking_c_call_return_address is not 152, got %ld\n", offsetof(thread_t, blocking_c_call_return_address));
+        exit(1);
+    }
     // setbuf(stdout, NULL);
     global_argc = argc;
     global_argv = argv;
@@ -2057,6 +2111,10 @@ int main(int argc, char** argv) {
     main_thread.remembered_set_ptr = &remembered_set;
     main_thread.remembered_set_count_ptr = &remembered_set_count;
     main_thread.active_syscall_buffer_ptr = &active_syscall_buffer;
+    main_thread.saved_rbx = 0;
+    main_thread.saved_r12 = 0;
+    main_thread.saved_r13 = 0;
+    main_thread.blocking_c_call_return_address = NULL;
     
     current_thread_descriptor = &main_thread;
     register_thread(&main_thread);

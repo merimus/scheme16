@@ -65,6 +65,8 @@
       (emit-instructions (list '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11\n")
                                '(raw "    movq %fs:(%r11), %r11\n")
                                '(raw "    movq %rbp, 96(%r11)\n")
+                               (list 'leaq (list 'offset label '%rip) '%rax)
+                               '(raw "    movq %rax, 152(%r11)\n")
                                
                                '(pushq %rdi)
                                '(pushq %rsi)
@@ -100,7 +102,8 @@
                                
                                '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11\n")
                                '(raw "    movq %fs:(%r11), %r11\n")
-                               '(raw "    movq $0, 96(%r11)\n"))
+                               '(raw "    movq $0, 96(%r11)\n")
+                               '(raw "    movq $0, 152(%r11)\n"))
                          port))
 
     (define (emit-static-link-traversal depth port)
