@@ -131,7 +131,8 @@ test: build/.verification_ok \
       $(CHIBI_STAGE3_PASS) \
       build/repl_tests.passed \
       build/gc_type_valgrind.passed \
-      build/thread_tests.passed
+      build/thread_tests.passed \
+      build/condvar_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -147,6 +148,19 @@ build/thread_tests.passed: build/test-threads
 	@echo "--- Running Native Threading Tests ---"
 	$< > build/thread_tests_run.log 2>&1
 	@echo "PASS: Thread tests"
+	@touch $@
+
+# 9. Condition Variable Tests
+build/test-condvars.s: tests/test-condvars.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+
+build/test-condvars: build/test-condvars.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/condvar_tests.passed: build/test-condvars
+	@echo "--- Running Native Condition Variable Tests ---"
+	build/test-condvars > build/condvar_tests_run.log 2>&1
+	@echo "PASS: Condition Variable tests"
 	@touch $@
 
 # Benchmark Target

@@ -602,6 +602,29 @@
                 (register-stackmap! stackmaps-box label (calculate-stackmap-local-count) (car current-frame-size-in-words-box) (calculate-stackmap-arg-count si 0))
                 (emit-c-call-blocking "scheme_mutex_unlock" label port)))
 
+             ((eq? (car expr) 'SysCondvarMake)
+              (emit-c-call "scheme_sys_condvar_make" port))
+
+             ((eq? (car expr) 'SysCondvarWait)
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list (list 'movq '%rax (list 'offset si '%rbp))) port)
+              (emit-expr (caddr expr) env (- si 8))
+              (emit-instructions (list '(movq %rax %rsi)
+                                       (list 'movq (list 'offset si '%rbp) '%rdi)) port)
+              (let ((label (gensym)))
+                (register-stackmap! stackmaps-box label (calculate-stackmap-local-count) (car current-frame-size-in-words-box) (calculate-stackmap-arg-count si 0))
+                (emit-c-call-blocking "scheme_sys_condvar_wait" label port)))
+
+             ((eq? (car expr) 'SysCondvarSignal)
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list '(movq %rax %rdi)) port)
+              (emit-c-call "scheme_sys_condvar_signal" port))
+
+             ((eq? (car expr) 'SysCondvarBroadcast)
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list '(movq %rax %rdi)) port)
+              (emit-c-call "scheme_sys_condvar_broadcast" port))
+
             
             ((eq? (car expr) 'Var)
              (let ((sym (cadr expr)))

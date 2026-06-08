@@ -73,6 +73,7 @@ typedef struct {
 #define TYPE_COMPLEX       9
 #define TYPE_THREAD        10
 #define TYPE_MUTEX         11
+#define TYPE_CONDVAR       12
 
 // Extern metadata and frame trackers
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
@@ -1150,7 +1151,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
             uint64_t type = header & HEAP_TYPE_MASK;
             uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
 
-            if (type > 11) { // TYPE_MUTEX is 11
+            if (type > 12) { // TYPE_CONDVAR is 12
                 fprintf(stderr, "GC ERROR: Invalid object type %ld in header 0x%lx at %p for pointer 0x%lx (%s)\n",
                         (long)type, (unsigned long)header, hdr_ptr, (unsigned long)val, context_msg);
                 valid = 0;
@@ -1535,6 +1536,41 @@ intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
 intptr_t scheme_mutex_unlock(intptr_t mutex_obj) {
     pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
     pthread_mutex_unlock(m);
+    return 111;
+}
+
+intptr_t scheme_sys_condvar_make(void) {
+    pthread_cond_t* cv = malloc(sizeof(pthread_cond_t));
+    pthread_cond_init(cv, NULL);
+    
+    uint8_t* free_ptr = r15;
+    if (free_ptr + 16 > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+    }
+    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_CONDVAR;
+    *(pthread_cond_t**)(free_ptr + 8) = cv;
+    
+    r15 = free_ptr + 16;
+    return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
+}
+
+intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
+    pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
+    pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    pthread_cond_wait(cv, m);
+    return 111;
+}
+
+intptr_t scheme_sys_condvar_signal(intptr_t cond_obj) {
+    pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
+    pthread_cond_signal(cv);
+    return 111;
+}
+
+intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj) {
+    pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
+    pthread_cond_broadcast(cv);
     return 111;
 }
 

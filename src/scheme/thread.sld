@@ -1,6 +1,8 @@
 (define-library (scheme thread)
   (export make-thread thread-start! thread-yield! thread-join!
-          make-mutex mutex-lock! mutex-unlock!)
+          make-mutex mutex-lock! mutex-unlock!
+          make-condition-variable condition-variable-wait!
+          condition-variable-signal! condition-variable-broadcast!)
   (import (scheme base))
   (begin
     (define (make-thread thunk)
@@ -16,4 +18,12 @@
     (define (mutex-lock! m)
       (sys-mutex-lock! m))
     (define (mutex-unlock! m)
-      (sys-mutex-unlock! m))))
+      (sys-mutex-unlock! m))
+    (define (make-condition-variable)
+      (sys-condvar-make))
+    (define (condition-variable-wait! cv m)
+      (sys-condvar-wait! cv m))
+    (define (condition-variable-signal! cv)
+      (sys-condvar-signal! cv))
+    (define (condition-variable-broadcast! cv)
+      (sys-condvar-broadcast! cv))))
