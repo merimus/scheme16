@@ -48,7 +48,7 @@ TEST_CASES=(
     "(let ((make-adder (lambda (x) (lambda (y) (+ x y))))) (let ((add10 (make-adder 10))) (add10 20)))|30"
     "(let ((p1 (cons 1 2))) (let ((raw 42)) (let ((p2 (cons 3 4))) (let ((unused (trigger-stackmap-dump))) 99))))|--- Stackmap Dump Start ---
 Frame Safe Point RetAddr: 0xHEX
-Active Local Slots Count: 34, FrameSize: 34, ArgSlots: 0
+Active Local Slots Count: 66, FrameSize: 66, ArgSlots: 0
   Local Slot [-2] ROOT Pointer: #<procedure>
   Local Slot [-3] ROOT Pointer: #<procedure>
   Local Slot [-4] ROOT Pointer: #<procedure>
@@ -76,8 +76,41 @@ Active Local Slots Count: 34, FrameSize: 34, ArgSlots: 0
   Local Slot [-26] ROOT Pointer: #<procedure>
   Local Slot [-27] ROOT Pointer: #<procedure>
   Local Slot [-28] ROOT Pointer: #<procedure>
-  Local Slot [-29] ROOT Pointer: (1 . 2)
-  Local Slot [-31] ROOT Pointer: (3 . 4)
+  Local Slot [-29] ROOT Pointer: #<procedure>
+  Local Slot [-30] ROOT Pointer: #<procedure>
+  Local Slot [-31] ROOT Pointer: #<procedure>
+  Local Slot [-32] ROOT Pointer: #<procedure>
+  Local Slot [-33] ROOT Pointer: #<procedure>
+  Local Slot [-34] ROOT Pointer: #<procedure>
+  Local Slot [-35] ROOT Pointer: #<procedure>
+  Local Slot [-36] ROOT Pointer: #<procedure>
+  Local Slot [-37] ROOT Pointer: #<procedure>
+  Local Slot [-38] ROOT Pointer: #<procedure>
+  Local Slot [-39] ROOT Pointer: #<procedure>
+  Local Slot [-40] ROOT Pointer: #<procedure>
+  Local Slot [-41] ROOT Pointer: #<procedure>
+  Local Slot [-42] ROOT Pointer: #<procedure>
+  Local Slot [-43] ROOT Pointer: #<procedure>
+  Local Slot [-44] ROOT Pointer: #<procedure>
+  Local Slot [-45] ROOT Pointer: #<procedure>
+  Local Slot [-46] ROOT Pointer: #<procedure>
+  Local Slot [-47] ROOT Pointer: #<procedure>
+  Local Slot [-48] ROOT Pointer: #<procedure>
+  Local Slot [-49] ROOT Pointer: #<procedure>
+  Local Slot [-50] ROOT Pointer: #<procedure>
+  Local Slot [-51] ROOT Pointer: #<procedure>
+  Local Slot [-52] ROOT Pointer: #<procedure>
+  Local Slot [-53] ROOT Pointer: #<procedure>
+  Local Slot [-54] ROOT Pointer: #<procedure>
+  Local Slot [-55] ROOT Pointer: #<procedure>
+  Local Slot [-56] ROOT Pointer: #<procedure>
+  Local Slot [-57] ROOT Pointer: #<procedure>
+  Local Slot [-58] ROOT Pointer: #<procedure>
+  Local Slot [-59] ROOT Pointer: #<procedure>
+  Local Slot [-60] ROOT Pointer: #<procedure>
+  Local Slot [-61] ROOT Pointer: #<procedure>
+  Local Slot [-62] ROOT Pointer: (1 . 2)
+  Local Slot [-64] ROOT Pointer: (3 . 4)
 --- Stackmap Dump End ---
 
 99"
@@ -174,6 +207,11 @@ Active Local Slots Count: 34, FrameSize: 34, ArgSlots: 0
     "(list->string (list #\\y #\\z))|yz"
     "(write #\\a)|#\\a"
     "(write (cons #\\a #\\b))|(#\\a . #\\b)"
+    "(let ((p (open-input-string \"hello\"))) (let ((c1 (read-char p)) (c2 (read-char p))) (close-port p) (cons c1 c2)))|(#\\h . #\\e)"
+    "(let ((p (open-output-string))) (write-char #\\a p) (write-char #\\b p) (let ((s (get-output-string p))) (close-port p) s))|ab"
+    "(let ((p (open-output-string))) (write-string \"hello\" p) (let ((s (get-output-string p))) (close-port p) s))|hello"
+    "(let ((p (open-input-bytevector (make-bytevector 3 65)))) (let ((c1 (read-char p)) (c2 (read-char p))) (close-port p) (cons c1 c2)))|(#\\A . #\\A)"
+    "(let ((p (open-output-bytevector))) (write-char #\\x p) (let ((bv (get-output-bytevector p))) (close-port p) (bytevector-u8-ref bv 0)))|120"
 )
 
 if [ ! -f build/runtime.o ]; then

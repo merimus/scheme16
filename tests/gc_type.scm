@@ -8,11 +8,13 @@
 (define (assert-equal expected actual msg)
   (if (equal? expected actual)
       (begin
-        (display "PASS: ") (display msg) (newline))
+        (display "PASS: ") (display msg) (newline)
+        (flush-output-port))
       (begin
-        (display "FAIL: ") (display msg)
-        (display " - Expected: ") (display expected)
-        (display ", Got: ") (display actual) (newline)
+        (display "FAIL: ") (display msg) (newline)
+        (display "  Expected: ") (write expected) (newline)
+        (display "  Got:      ") (write actual) (newline)
+        (flush-output-port)
         (error 'assertion_failed msg))))
 
 (define (test-gc-types)
@@ -52,10 +54,14 @@
           
           ;; Store everything in a nested structure (p-nest) to verify traversal of complex graph
           (let ((p-nest (cons (cons v1 r1) (cons closure-1 port-in))))
-            
+            (display "p-nest before GC: ") (write p-nest) (newline)
+            (flush-output-port)
             (display "2. Triggering Minor GC (promotion to Old Gen)...") (newline)
+            (flush-output-port)
             (collect-garbage 'minor #t)
+            (display "p-nest after GC: ") (write p-nest) (newline)
             (display "Minor GC complete. Verifying data integrity...") (newline)
+            (flush-output-port)
 
             ;; Verify all structures are correct post-minor-GC
             (assert-equal 'pair-car (car (vector-ref (car (car p-nest)) 0)) "Car of pair inside vector")
@@ -68,7 +74,7 @@
             (assert-equal 2.71828 (real-part (vector-ref (car (car p-nest)) 3)) "Complex real part (flonum)")
             (assert-equal 12345.0 (imag-part (vector-ref (car (car p-nest)) 3)) "Complex imag part (flonum)")
             (assert-equal "secret-message-suffix" ((car (cdr p-nest)) "-suffix") "Closure execution")
-            (assert-equal 88 (read-char (cdr (cdr p-nest))) "Port read char")
+            (assert-equal #\X (read-char (cdr (cdr p-nest))) "Port read char")
 
             (display "3. Triggering Major GC...") (newline)
             (collect-garbage 'major #t)
