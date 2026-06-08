@@ -1025,19 +1025,18 @@
              (else (error 'call-with-values_too_many_values vals)))))
         (consumer res))))
 
-(define *active-wind-handlers* '())
-
 (define (dynamic-wind before thunk after)
   (before)
-  (set! *active-wind-handlers* (cons (cons before after) *active-wind-handlers*))
-  (let ((res (thunk)))
-    (set! *active-wind-handlers* (cdr *active-wind-handlers*))
-    (after)
-    res))
+  (let ((prev (sys-get-active-winds)))
+    (sys-set-active-winds! (cons (cons before after) prev))
+    (let ((res (thunk)))
+      (sys-set-active-winds! prev)
+      (after)
+      res)))
 
 
 (define (call/cc receiver)
-  (let ((captured-winds *active-wind-handlers*))
+  (let ((captured-winds (sys-get-active-winds)))
     (%primitive-call/cc
       (lambda (k)
         (receiver
@@ -1054,8 +1053,8 @@
                                  (else
                                   ((cdr (car current)))
                                   (rewind (cdr current) target))))))
-              (rewind *active-wind-handlers* captured-winds)
-              (set! *active-wind-handlers* captured-winds)
+              (rewind (sys-get-active-winds) captured-winds)
+              (sys-set-active-winds! captured-winds)
               (k val))))))))
 
 (define call-with-current-continuation call/cc)

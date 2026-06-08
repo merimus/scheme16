@@ -52,6 +52,8 @@ typedef struct {
     intptr_t saved_r12;
     intptr_t saved_r13;
     void* blocking_c_call_return_address;
+    intptr_t exception_handler;
+    intptr_t active_wind_handlers;
 } thread_t;
 
 
@@ -1088,6 +1090,34 @@ void scheme_trigger_stackmap_dump() {
     printf("--- Stackmap Dump End ---\n\n");
 }
 
+int is_valid_heap_address(uint8_t* ptr) {
+    extern char __executable_start[];
+    extern char _end[];
+    int in_nursery = 0;
+    
+    // GC is active, thread_table is stable. No mutex lock is needed as other threads are suspended,
+    // but we can query safely.
+    for (int i = 0; i < active_thread_count; i++) {
+        thread_t* t = active_threads[i];
+        if (t->initialized && t->nursery_start && ptr >= t->nursery_start && ptr < t->nursery_end) {
+            in_nursery = 1;
+            break;
+        }
+    }
+    int in_old_gen_active = (ptr >= old_gen_active_start && ptr < old_gen_active_end);
+    int in_old_gen_inactive = (ptr >= old_gen_inactive_start && ptr < old_gen_inactive_end);
+    int in_static_segment = (ptr >= (uint8_t*)__executable_start && ptr < (uint8_t*)_end);
+    
+    return (in_nursery || in_old_gen_active || in_old_gen_inactive || in_static_segment);
+}
+
+int is_valid_heap_ptr(intptr_t val) {
+    if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) return 0;
+    uint8_t* ptr = (uint8_t*)(val - HEAP_PTR_TAG);
+    if (((uintptr_t)ptr & 7) != 0) return 0;
+    return is_valid_heap_address(ptr);
+}
+
 int gc_verbose = -1;
 int gc_validate = -1;
 
@@ -1111,22 +1141,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
 
     // 2. Bounds Check
     if (valid) {
-        extern char __executable_start[];
-        extern char _end[];
-        int in_nursery = 0;
-        pthread_mutex_lock(&thread_table_mutex);
-        for (int i = 0; i < active_thread_count; i++) {
-            thread_t* t = active_threads[i];
-            if (t->initialized && t->nursery_start && ptr >= t->nursery_start && ptr < t->nursery_end) {
-                in_nursery = 1;
-                break;
-            }
-        }
-        pthread_mutex_unlock(&thread_table_mutex);
-        int in_old_gen_active = (ptr >= old_gen_active_start && ptr < old_gen_active_end);
-        int in_old_gen_inactive = (ptr >= old_gen_inactive_start && ptr < old_gen_inactive_end);
-        int in_static_segment = (ptr >= (uint8_t*)__executable_start && ptr < (uint8_t*)_end);
-        if (!in_nursery && !in_old_gen_active && !in_old_gen_inactive && !in_static_segment) {
+        if (!is_valid_heap_address(ptr)) {
             fprintf(stderr, "GC ERROR: Out-of-bounds heap pointer 0x%lx in slot %p (%s)\n", (unsigned long)val, slot_addr, context_msg);
             valid = 0;
         }
@@ -1265,25 +1280,36 @@ intptr_t forward(intptr_t val) {
     return new_val;
 }
 
-intptr_t scheme_current_handler = 47; // Default to #f (empty handler stack)
-
 intptr_t allocate_pair(intptr_t car, intptr_t cdr);
 
 void scheme_push_exception_handler(intptr_t handler) {
-    scheme_current_handler = allocate_pair(handler, scheme_current_handler);
+    thread_t* self = current_thread_descriptor;
+    self->exception_handler = allocate_pair(handler, self->exception_handler);
 }
 
 void scheme_pop_exception_handler() {
-    if (scheme_current_handler != 47) { // not #f
-        intptr_t* payload = (intptr_t*)(scheme_current_handler - 1);
-        scheme_current_handler = payload[1]; // cdr
+    thread_t* self = current_thread_descriptor;
+    if (self->exception_handler != 47) { // not #f
+        intptr_t* payload = (intptr_t*)(self->exception_handler - 1);
+        self->exception_handler = payload[1]; // cdr
     }
 }
 
 intptr_t scheme_get_current_handler() {
-    if (scheme_current_handler == 47) return 47; // #f
-    intptr_t* payload = (intptr_t*)(scheme_current_handler - 1);
+    thread_t* self = current_thread_descriptor;
+    if (self->exception_handler == 47) return 47; // #f
+    intptr_t* payload = (intptr_t*)(self->exception_handler - 1);
     return payload[0]; // car
+}
+
+intptr_t scheme_get_active_winds(void) {
+    thread_t* self = current_thread_descriptor;
+    return self->active_wind_handlers;
+}
+
+void scheme_set_active_winds(intptr_t winds) {
+    thread_t* self = current_thread_descriptor;
+    self->active_wind_handlers = winds;
 }
 
 void scheme_collect_garbage();
@@ -1479,6 +1505,8 @@ intptr_t scheme_thread_make(intptr_t thunk) {
     t->saved_r12 = 0;
     t->saved_r13 = 0;
     t->blocking_c_call_return_address = NULL;
+    t->exception_handler = 47; // #f
+    t->active_wind_handlers = 19; // '()
     
     register_thread(t);
     
@@ -1632,20 +1660,7 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
             }
         }
         
-        if (curr == t->stack_bottom) {
-            if (t == &main_thread) {
-                if (callee_frame != NULL) {
-                    extern intptr_t scheme_entry_frame_size;
-                    for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
-                        intptr_t* slot_ptr = (intptr_t*)callee_frame - 1 - j;
-                        intptr_t val = *slot_ptr;
-                        if (is_heap_ptr(val)) {
-                            validate_heap_pointer(val, "stack entry slot during GC", slot_ptr);
-                            *slot_ptr = forward(val);
-                        }
-                    }
-                }
-            }
+        if (curr[0] == t->stack_bottom) {
             break;
         }
         callee_frame = curr;
@@ -1664,15 +1679,16 @@ void scheme_collect_garbage_internal() {
     // Suspend other threads
     suspend_all_threads();
 
-    // Forward the global current exception handler if it points to the heap!
-    extern intptr_t scheme_current_handler;
-    if (is_heap_ptr(scheme_current_handler)) {
-        validate_heap_pointer(scheme_current_handler, "global current exception handler during GC", &scheme_current_handler);
-        scheme_current_handler = forward(scheme_current_handler);
-    }
-
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
+        if (is_heap_ptr(t->exception_handler)) {
+            validate_heap_pointer(t->exception_handler, "thread exception handler during GC", &t->exception_handler);
+            t->exception_handler = forward(t->exception_handler);
+        }
+        if (is_heap_ptr(t->active_wind_handlers)) {
+            validate_heap_pointer(t->active_wind_handlers, "thread active wind handlers during GC", &t->active_wind_handlers);
+            t->active_wind_handlers = forward(t->active_wind_handlers);
+        }
         if (is_heap_ptr(t->thunk)) {
             validate_heap_pointer(t->thunk, "thread thunk root during GC", &t->thunk);
             t->thunk = forward(t->thunk);
@@ -1691,21 +1707,21 @@ void scheme_collect_garbage_internal() {
             for (int r = 0; r < 16; r++) {
                 int idx = reg_indices[r];
                 intptr_t val = (intptr_t)gregs[idx];
-                if (is_heap_ptr(val)) {
+                if (is_valid_heap_ptr(val)) {
                     validate_heap_pointer(val, "register root during GC", (void*)&gregs[idx]);
                     gregs[idx] = (greg_t)forward(val);
                 }
             }
         }
-        if (is_heap_ptr(t->saved_rbx)) {
+        if (is_valid_heap_ptr(t->saved_rbx)) {
             validate_heap_pointer(t->saved_rbx, "saved_rbx root during GC", &t->saved_rbx);
             t->saved_rbx = forward(t->saved_rbx);
         }
-        if (is_heap_ptr(t->saved_r12)) {
+        if (is_valid_heap_ptr(t->saved_r12)) {
             validate_heap_pointer(t->saved_r12, "saved_r12 root during GC", &t->saved_r12);
             t->saved_r12 = forward(t->saved_r12);
         }
-        if (is_heap_ptr(t->saved_r13)) {
+        if (is_valid_heap_ptr(t->saved_r13)) {
             validate_heap_pointer(t->saved_r13, "saved_r13 root during GC", &t->saved_r13);
             t->saved_r13 = forward(t->saved_r13);
         }
@@ -2119,6 +2135,8 @@ int main(int argc, char** argv) {
     main_thread.saved_r12 = 0;
     main_thread.saved_r13 = 0;
     main_thread.blocking_c_call_return_address = NULL;
+    main_thread.exception_handler = 47; // #f
+    main_thread.active_wind_handlers = 19; // '()
     
     current_thread_descriptor = &main_thread;
     register_thread(&main_thread);

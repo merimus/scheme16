@@ -132,7 +132,8 @@ test: build/.verification_ok \
       build/repl_tests.passed \
       build/gc_type_valgrind.passed \
       build/thread_tests.passed \
-      build/condvar_tests.passed
+      build/condvar_tests.passed \
+      build/dynamic_wind_threads.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -161,6 +162,19 @@ build/condvar_tests.passed: build/test-condvars
 	@echo "--- Running Native Condition Variable Tests ---"
 	build/test-condvars > build/condvar_tests_run.log 2>&1
 	@echo "PASS: Condition Variable tests"
+	@touch $@
+
+# 10. Thread-Safe Dynamic Wind & Exceptions Tests
+build/test-dynamic-wind-threads.s: tests/test-dynamic-wind-threads.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+
+build/test-dynamic-wind-threads: build/test-dynamic-wind-threads.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/dynamic_wind_threads.passed: build/test-dynamic-wind-threads
+	@echo "--- Running Dynamic Wind & Exception Threading Tests ---"
+	$< > build/dynamic_wind_threads_run.log 2>&1
+	@echo "PASS: Dynamic wind and exception threading tests"
 	@touch $@
 
 # Benchmark Target

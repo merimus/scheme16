@@ -568,6 +568,13 @@
                 (register-stackmap! stackmaps-box label (calculate-stackmap-local-count) (car current-frame-size-in-words-box) (calculate-stackmap-arg-count si 0))
                 (emit-c-call-blocking "scheme_sys_close" label port)))
 
+             ((eq? (car expr) 'SysExit)
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list '(sarq (imm 3) %rax)
+                                       '(movq %rax %rdi))
+                                 port)
+              (emit-c-call "exit" port))
+
              ((eq? (car expr) 'SysThreadMake)
               (emit-expr (cadr expr) env si)
               (emit-instructions (list '(movq %rax %rdi)) port)
@@ -631,6 +638,14 @@
               (emit-c-call "scheme_sys_condvar_broadcast" port))
 
             
+             ((eq? (car expr) 'SysGetActiveWinds)
+              (emit-c-call "scheme_get_active_winds" port))
+
+             ((eq? (car expr) 'SysSetActiveWinds)
+              (emit-expr (cadr expr) env si)
+              (emit-instructions (list '(movq %rax %rdi)) port)
+              (emit-c-call "scheme_set_active_winds" port))
+
             ((eq? (car expr) 'Var)
              (let ((sym (cadr expr)))
                (let ((binding (assoc sym env)))
