@@ -864,6 +864,18 @@
                                   double))))))))
         (loop k)))))
 
+(define (string-append . args)
+  (let ((p (open-output-string)))
+    (letrec ((loop (lambda (lst)
+                     (if (null? lst)
+                         (let ((res (get-output-string p)))
+                           (close-port p)
+                           res)
+                         (begin
+                           (write-string (car lst) p)
+                           (loop (cdr lst)))))))
+      (loop args))))
+
 (define (string-ref-int str idx)
   (string-ref-int str idx))
 

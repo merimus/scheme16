@@ -133,6 +133,7 @@
         (let ((wrapped `(letrec ((+ (lambda (a b) (%bin+ a b)))
                                  (- (lambda (a b) (%bin- a b)))
                                  (* (lambda (a b) (%bin* a b)))
+                                 (string-append (lambda (a b) (%string-append a b)))
                                  (= (lambda (a b) (%bin= a b)))
                                  (< (lambda (a b) (%bin< a b)))
                                  (> (lambda (a b) (%bin> a b)))
@@ -197,9 +198,9 @@
                                                                        ((= n 1) s)
                                                                        (else
                                                                         (let ((half (loop (quotient n 2))))
-                                                                          (let ((double (string-append half half)))
+                                                                          (let ((double (%string-append half half)))
                                                                             (if (if (= (* (quotient n 2) 2) n) #f #t)
-                                                                                (string-append double s)
+                                                                                (%string-append double s)
                                                                                 double))))))))
                                                       (loop k))))))
                                  (list (lambda args args))
@@ -207,7 +208,7 @@
                                                  (letrec ((loop (lambda (l)
                                                                   (if (null? l)
                                                                       ""
-                                                                      (string-append (code->string (char->integer (car l)))
+                                                                      (%string-append (code->string (char->integer (car l)))
                                                                                      (loop (cdr l)))))))
                                                    (loop lst))))
                                  (write-string (lambda (str . opt-port)
@@ -248,13 +249,13 @@
                                  (number->string (lambda (n)
                                                     (cond
                                                       ((= n 0) "0")
-                                                      ((< n 0) (string-append "-" (number->string (- 0 n))))
+                                                      ((< n 0) (%string-append "-" (number->string (- 0 n))))
                                                       (else
                                                        (letrec ((loop (lambda (num acc)
                                                                         (if (= num 0)
                                                                             acc
                                                                             (loop (quotient num 10)
-                                                                                  (string-append (code->string (+ 48 (remainder num 10)))
+                                                                                  (%string-append (code->string (+ 48 (remainder num 10)))
                                                                                                  acc))))))
                                                          (loop n ""))))))
                                  (write (lambda (x)
@@ -359,7 +360,7 @@
                                                                                    ((= len 1) (code->string (bytevector-u8-ref bv s)))
                                                                                    (else
                                                                                     (let ((mid (+ s (quotient len 2))))
-                                                                                      (string-append (loop s mid) (loop mid e)))))))))
+                                                                                      (%string-append (loop s mid) (loop mid e)))))))))
                                                                 (loop start end))))
                                   (open-input-string (lambda (str)
                                                        (make-port -1 #t #f "<string-input-port>" str 0 (string-length str) #f 0)))

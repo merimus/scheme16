@@ -244,7 +244,7 @@
                        ((= len 1) (code->string (bytevector-u8-ref bv s)))
                        (else
                         (let ((mid (+ s (quotient len 2))))
-                          (string-append (loop s mid) (loop mid e)))))))))
+                          (%string-append (loop s mid) (loop mid e)))))))))
     (loop start end)))
 
 (define (open-input-string str)
