@@ -226,7 +226,7 @@ run_test_case() {
     echo "$expr" > "$scm_file"
     
     # Compile using bootstrapped Stage 3 compiler
-    if ! SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 < "$scm_file" > "$s_file" 2> "$log_file"; then
+    if ! SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 < "$scm_file" > "$s_file" 2> "$log_file"; then
         {
             echo "FAIL: $expr"
             echo "--- Compiler Stderr ---"
@@ -251,7 +251,7 @@ run_test_case() {
     
     # Run native binary
     local output
-    if ! output=$(echo "(1 . 2)" | SCHEME16_NURSERY_SIZE=16777216 SCHEME16_OLD_GEN_SIZE=134217728 timeout 10s "./$bin_file" 2>> "$log_file" | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/'); then
+    if ! output=$(echo "(1 . 2)" | SCHEME16_NURSERY_SIZE=4194304 SCHEME16_OLD_GEN_SIZE=16777216 timeout 10s "./$bin_file" 2>> "$log_file" | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/'); then
         {
             echo "FAIL: $expr"
             echo "--- Runtime Stderr ---"

@@ -48,13 +48,13 @@ build/stage1: build/runtime.o build/stage1.s
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 build/stage2.s: build/stage1 $(COMPILER_SOURCES)
-	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 src/compile.scm > $@
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage1 src/compile.scm > $@
 
 build/stage2: build/runtime.o build/stage2.s
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 build/stage3.s: build/stage2 $(COMPILER_SOURCES)
-	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage2 src/compile.scm > $@
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage2 src/compile.scm > $@
 
 build/stage3: build/runtime.o build/stage3.s
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
@@ -87,18 +87,18 @@ build/chibi_%_host: build/chibi_%_host.s build/runtime_standalone.o
 	$(CC) -O2 -fno-omit-frame-pointer -pthread -no-pie -o $@ $^ -ldl -lm
 
 build/chibi_%_host.passed: build/chibi_%_host
-	@SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 $< < /dev/null > build/chibi_$*_host_run.log 2>&1
+	@SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 $< < /dev/null > build/chibi_$*_host_run.log 2>&1
 	@echo "PASS: $* (host)"
 	@touch $@
 
 build/chibi_%_stage3.s: tests/chibi/run-%.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 $< > $@
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
 
 build/chibi_%_stage3: build/chibi_%_stage3.s build/runtime_standalone.o
 	$(CC) -O2 -fno-omit-frame-pointer -pthread -no-pie -o $@ $^ -ldl -lm
 
 build/chibi_%_stage3.passed: build/chibi_%_stage3
-	@SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 $< < /dev/null > build/chibi_$*_stage3_run.log 2>&1
+	@SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 $< < /dev/null > build/chibi_$*_stage3_run.log 2>&1
 	@echo "PASS: $* (stage3)"
 	@touch $@
 
@@ -112,7 +112,7 @@ build/repl_tests.passed: build/stage3
 
 # 7. GC Type Valgrind Test
 build/gc_type_stage3.s: tests/gc_type.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 $< > $@
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
 
 build/gc_type_stage3: build/gc_type_stage3.s build/runtime_standalone.o
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
@@ -138,7 +138,7 @@ test: build/.verification_ok \
 
 # 8. Thread Tests
 build/test-threads.s: tests/test-threads.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 $< > $@
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
 
 build/test-threads: build/test-threads.s build/runtime_standalone.o
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm

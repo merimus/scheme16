@@ -18,7 +18,7 @@ for b in "${BENCHMARKS[@]}"; do
     echo -n "Running benchmark: $b ... "
     
     # 1. Compile to assembly
-    SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
+    SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
     
     if [ ! -f build/runtime_standalone.o ]; then
         gcc -g -Wall -pthread -c -DSTANDALONE runtime/main.c -o build/runtime_standalone.o
@@ -31,7 +31,7 @@ for b in "${BENCHMARKS[@]}"; do
     cp tests/gabriel/input.txt .
     START_TIME=$(date +%s.%N)
     set +e
-    RESULT=$(SCHEME16_NURSERY_SIZE=$NURSERY_LIMIT SCHEME16_OLD_GEN_SIZE=1073741824 timeout $TIMEOUT_LIMIT "./build/$b" 2>&1)
+    RESULT=$(SCHEME16_NURSERY_SIZE=$NURSERY_LIMIT SCHEME16_OLD_GEN_SIZE=268435456 timeout $TIMEOUT_LIMIT "./build/$b" 2>&1)
     EXIT_CODE=$?
     set -e
     END_TIME=$(date +%s.%N)
@@ -66,7 +66,7 @@ for b in "${PARALLEL_BENCHMARKS[@]}"; do
     echo "Benchmark: $b"
     
     # 1. Compile to assembly
-    SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
+    SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
     
     if [ ! -f build/runtime_standalone.o ]; then
         gcc -g -Wall -pthread -c -DSTANDALONE runtime/main.c -o build/runtime_standalone.o
@@ -88,7 +88,7 @@ for b in "${PARALLEL_BENCHMARKS[@]}"; do
         
         START_TIME=$(date +%s.%N)
         set +e
-        RESULT=$(SCHEME16_NURSERY_SIZE=$NURSERY_LIMIT SCHEME16_OLD_GEN_SIZE=1073741824 timeout $TIMEOUT_LIMIT "./build/$b" $ARGS 2>&1)
+        RESULT=$(SCHEME16_NURSERY_SIZE=$NURSERY_LIMIT SCHEME16_OLD_GEN_SIZE=268435456 timeout $TIMEOUT_LIMIT "./build/$b" $ARGS 2>&1)
         EXIT_CODE=$?
         set -e
         END_TIME=$(date +%s.%N)

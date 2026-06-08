@@ -18,7 +18,7 @@ mkdir -p build
 
 for b in "${BENCHMARKS[@]}"; do
     echo "Compiling $b.scm..."
-    SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s"
+    SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s"
     gcc -O2 -Wall -pthread -no-pie -rdynamic build/runtime.o "build/$b.s" -o "build/$b" -ldl -lm
 done
 

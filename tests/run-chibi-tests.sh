@@ -39,7 +39,7 @@ run_suite() {
         fi
     else
         # Compile using Stage 3 bootstrapped compiler
-        if ! SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage3 "tests/chibi/run-${suite}.scm" > "build/chibi_${suite}_stage3.s" 2> "$log_file"; then
+        if ! SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 "tests/chibi/run-${suite}.scm" > "build/chibi_${suite}_stage3.s" 2> "$log_file"; then
             echo "FAIL: $suite (Stage 3 Compilation)"
             cat "$log_file" >&2
             return 1
@@ -54,7 +54,7 @@ run_suite() {
     fi
     
     # Run and verify
-    if ! SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 "build/chibi_${suite}_${target}" < /dev/null > "$run_log" 2>&1; then
+    if ! SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 "build/chibi_${suite}_${target}" < /dev/null > "$run_log" 2>&1; then
         echo "FAIL: $suite (${target} Execution)"
         cat "$run_log" >&2
         rm -f "$run_log"

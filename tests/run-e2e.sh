@@ -267,7 +267,7 @@ run_test_case() {
     
     # Run native binary
     local output
-    if ! output=$(echo "(1 . 2)" | SCHEME16_NURSERY_SIZE=16777216 SCHEME16_OLD_GEN_SIZE=134217728 timeout 10s "./$bin_file" 2>> "$log_file" | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/'); then
+    if ! output=$(echo "(1 . 2)" | SCHEME16_NURSERY_SIZE=4194304 SCHEME16_OLD_GEN_SIZE=16777216 timeout 10s "./$bin_file" 2>> "$log_file" | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/'); then
         local err_msg
         err_msg=$(cat "$log_file")
         {
