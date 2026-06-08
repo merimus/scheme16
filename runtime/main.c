@@ -262,6 +262,7 @@ int dynamic_symbols_count = 0;
 
 #define MAX_DYNAMIC_SO 256
 uint64_t* dynamic_so_stackmaps[MAX_DYNAMIC_SO];
+uint64_t* dynamic_so_closure_maps[MAX_DYNAMIC_SO];
 int dynamic_so_count = 0;
 
 typedef struct symbol_entry {
@@ -2013,10 +2014,13 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
     }
     
     uint64_t* so_maps = (uint64_t*)dlsym(handle, "scheme_stackmaps");
+    uint64_t* so_closure_maps = (uint64_t*)dlsym(handle, "scheme_closure_maps");
     int registered_index = -1;
     if (so_maps && dynamic_so_count < MAX_DYNAMIC_SO) {
         registered_index = dynamic_so_count;
-        dynamic_so_stackmaps[dynamic_so_count++] = so_maps;
+        dynamic_so_stackmaps[dynamic_so_count] = so_maps;
+        dynamic_so_closure_maps[dynamic_so_count] = so_closure_maps;
+        dynamic_so_count++;
     }
     
     void* old_bottom = scheme_stack_bottom;

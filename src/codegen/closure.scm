@@ -247,7 +247,8 @@
             (body (caddr expr))
             (lambdas-to-emit-box (car ctx))
             (stackmaps-box (cadr ctx))
-            (current-frame-size-in-words-box (caddr ctx)))
+            (current-frame-size-in-words-box (caddr ctx))
+            (closure-metadata-box (list-ref ctx 3)))
         (let* ((l-fvs (remove-duplicates (cadddr expr)))
                (optimized? (not (null? rest)))
                (label (if optimized? (car rest) (gensym)))
@@ -286,9 +287,13 @@
                                                           (loop loop (cdr fvs) (+ idx 1)))))))
                                     (loop loop l-fvs 0))))
                  (lambda-env (append arg-bindings fv-bindings)))
-            (set-car! lambdas-to-emit-box
-                      (cons (list label
-                                  (lambda ()
+            (begin
+              (if (not optimized?)
+                  (set-car! closure-metadata-box (cons (list label l-fvs lambda-env) (car closure-metadata-box)))
+                  #f)
+              (set-car! lambdas-to-emit-box
+                        (cons (list label
+                                    (lambda ()
                                     (let* ((arg-count (length args))
                                            (reg-count (if (< arg-count 6) arg-count 6))
                                            (init-si (- 0 (* (+ reg-count 2) 8)))
@@ -332,7 +337,7 @@
                                                            (popq %rbp)
                                                            (ret))
                                                          port))))
-                            (car lambdas-to-emit-box))))
+                            (car lambdas-to-emit-box)))))
           (if optimized?
               #f
               (let* ((payload-words (+ (length captured-bindings) 1))
@@ -381,7 +386,8 @@
             (body (cadddr expr))
             (lambdas-to-emit-box (car ctx))
             (stackmaps-box (cadr ctx))
-            (current-frame-size-in-words-box (caddr ctx)))
+            (current-frame-size-in-words-box (caddr ctx))
+            (closure-metadata-box (list-ref ctx 3)))
         (let* ((args (append fixed-args (list rest-arg)))
                (l-fvs (remove-duplicates (car (cddddr expr))))
                (optimized? (not (null? rest)))
@@ -421,9 +427,13 @@
                                                           (loop loop (cdr fvs) (+ idx 1)))))))
                                     (loop loop l-fvs 0))))
                  (lambda-env (append arg-bindings fv-bindings)))
-            (set-car! lambdas-to-emit-box
-                      (cons (list label
-                                  (lambda ()
+            (begin
+              (if (not optimized?)
+                  (set-car! closure-metadata-box (cons (list label l-fvs lambda-env) (car closure-metadata-box)))
+                  #f)
+              (set-car! lambdas-to-emit-box
+                        (cons (list label
+                                    (lambda ()
                                     (let* ((fixed-count (length fixed-args))
                                            (init-si -64)
                                            (word-count (list-ref expr 5))
@@ -550,7 +560,7 @@
                                                            (popq %rbp)
                                                            (ret))
                                                          port))))
-                            (car lambdas-to-emit-box))))
+                            (car lambdas-to-emit-box)))))
           (if optimized?
               #f
               (let* ((payload-words (+ (length captured-bindings) 1))

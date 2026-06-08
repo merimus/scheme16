@@ -44,7 +44,7 @@ def decode_symbol(sym_id):
                 s_bytes = bytearray()
                 addr = sym_name_ptr
                 while len(s_bytes) < 1000:
-                    b = inf.read_memory(addr, 1)[0]
+                    b = bytes(inf.read_memory(addr, 1))[0]
                     if b == 0:
                         break
                     s_bytes.append(b)
@@ -59,7 +59,7 @@ def decode_symbol(sym_id):
                 s_bytes = bytearray()
                 addr = dyn_name_ptr
                 while len(s_bytes) < 1000:
-                    b = inf.read_memory(addr, 1)[0]
+                    b = bytes(inf.read_memory(addr, 1))[0]
                     if b == 0:
                         break
                     s_bytes.append(b)
@@ -136,12 +136,19 @@ def decode_value_inner(val, visited, depth):
                 else:
                     sym = sym.split()[0]
                 
+                closure_maps = load_closure_maps()
+                fvs = closure_maps.get(code_ptr, None)
+                
                 captured = []
                 if captured_count > 0:
                     cap_bytes = inf.read_memory(payload_addr + 8, captured_count * 8)
                     for i in range(captured_count):
                         cap_val = struct.unpack("<q", cap_bytes[i*8 : i*8 + 8])[0]
-                        captured.append(decode_value_inner(cap_val, visited.copy(), depth + 1))
+                        val_str = decode_value_inner(cap_val, visited.copy(), depth + 1)
+                        if fvs is not None and i < len(fvs):
+                            captured.append(f"{fvs[i]}={val_str}")
+                        else:
+                            captured.append(val_str)
                 return f"#<closure code={sym} captured=[{', '.join(captured)}]>"
             except Exception:
                 return f"#<closure at 0x{payload_addr:x}>"
@@ -150,7 +157,7 @@ def decode_value_inner(val, visited, depth):
                 s_bytes = bytearray()
                 addr = payload_addr
                 while len(s_bytes) < 1000:
-                    b = inf.read_memory(addr, 1)[0]
+                    b = bytes(inf.read_memory(addr, 1))[0]
                     if b == 0:
                         break
                     s_bytes.append(b)
@@ -286,6 +293,78 @@ def load_stackmaps():
         pass
         
     return stackmaps
+
+def load_closure_maps():
+    closure_maps = {}
+    try:
+        inf = gdb.selected_inferior()
+        addr = int(gdb.parse_and_eval("&scheme_closure_maps"))
+        count_bytes = inf.read_memory(addr, 8)
+        map_count = struct.unpack("<Q", count_bytes)[0]
+    except gdb.error:
+        map_count = 0
+    
+    if map_count > 0:
+        try:
+            # Each entry is 24 bytes: label (8 bytes), fvs_ptr (8 bytes), count (8 bytes)
+            entries_bytes = inf.read_memory(addr + 8, map_count * 24)
+            for i in range(map_count):
+                offset = i * 24
+                label, fvs_ptr, count = struct.unpack("<QQQ", entries_bytes[offset : offset + 24])
+                
+                fvs = []
+                if count > 0 and fvs_ptr != 0:
+                    fvs_ptrs_bytes = inf.read_memory(fvs_ptr, count * 8)
+                    fvs_ptrs = struct.unpack(f"<{count}Q", fvs_ptrs_bytes)
+                    for fv_str_ptr in fvs_ptrs:
+                        s_bytes = bytearray()
+                        s_addr = fv_str_ptr
+                        while len(s_bytes) < 100:
+                            b = bytes(inf.read_memory(s_addr, 1))[0]
+                            if b == 0:
+                                break
+                            s_bytes.append(b)
+                            s_addr += 1
+                        fvs.append(s_bytes.decode("utf-8", errors="replace"))
+                closure_maps[label] = fvs
+        except Exception:
+            pass
+            
+    try:
+        so_count = int(gdb.parse_and_eval("dynamic_so_count"))
+        if so_count > 0:
+            so_maps_array_addr = int(gdb.parse_and_eval("&dynamic_so_closure_maps"))
+            so_maps_ptrs_bytes = inf.read_memory(so_maps_array_addr, so_count * 8)
+            for j in range(so_count):
+                so_maps_ptr = struct.unpack("<Q", so_maps_ptrs_bytes[j*8 : j*8 + 8])[0]
+                if so_maps_ptr != 0:
+                    dyn_count_bytes = inf.read_memory(so_maps_ptr, 8)
+                    dyn_count = struct.unpack("<Q", dyn_count_bytes)[0]
+                    if dyn_count > 0:
+                        dyn_entries_bytes = inf.read_memory(so_maps_ptr + 8, dyn_count * 24)
+                        for i in range(dyn_count):
+                            offset = i * 24
+                            label, fvs_ptr, count = struct.unpack("<QQQ", dyn_entries_bytes[offset : offset + 24])
+                            
+                            fvs = []
+                            if count > 0 and fvs_ptr != 0:
+                                fvs_ptrs_bytes = inf.read_memory(fvs_ptr, count * 8)
+                                fvs_ptrs = struct.unpack(f"<{count}Q", fvs_ptrs_bytes)
+                                for fv_str_ptr in fvs_ptrs:
+                                    s_bytes = bytearray()
+                                    s_addr = fv_str_ptr
+                                    while len(s_bytes) < 100:
+                                        b = bytes(inf.read_memory(s_addr, 1))[0]
+                                        if b == 0:
+                                            break
+                                        s_bytes.append(b)
+                                        s_addr += 1
+                                    fvs.append(s_bytes.decode("utf-8", errors="replace"))
+                            closure_maps[label] = fvs
+    except gdb.error:
+        pass
+        
+    return closure_maps
 
 class SchemePrint(gdb.Command):
     """Print a Scheme16 tagged value."""
@@ -446,10 +525,87 @@ class SchemeHeap(gdb.Command):
         else:
             print("Inactive Old Gen: Not initialized")
 
+class SchemeClosure(gdb.Command):
+    """Inspect a Scheme16 closure structure and its captured free variables."""
+    def __init__(self):
+        super(SchemeClosure, self).__init__("scheme-closure", gdb.COMMAND_USER)
+        
+    def invoke(self, arg, from_tty):
+        if not arg:
+            print("Usage: scheme-closure <expression>")
+            return
+        try:
+            val_expr = gdb.parse_and_eval(arg)
+            try:
+                val = int(val_expr.cast(gdb.lookup_type("intptr_t")))
+            except gdb.error:
+                val = int(val_expr.cast(gdb.lookup_type("long")))
+        except gdb.error as e:
+            print(f"Error: {e}")
+            return
+            
+        if (val & 7) != 1:
+            print(f"Error: Value {decode_value(val)} (0x{val:x}) is not a heap pointer.")
+            return
+            
+        payload_addr = val - 1
+        inf = gdb.selected_inferior()
+        try:
+            header_bytes = inf.read_memory(payload_addr - 8, 8)
+            header_val = struct.unpack("<Q", header_bytes)[0]
+        except Exception as e:
+            print(f"Error reading heap object header at 0x{payload_addr-8:x}: {e}")
+            return
+            
+        type_tag = header_val & 15
+        payload_size = header_val >> 4
+        
+        if type_tag != 1:
+            print(f"Error: Object at 0x{payload_addr:x} is not a closure (type tag is {type_tag}, expected 1).")
+            return
+            
+        captured_count = (payload_size // 8) - 1
+        
+        try:
+            code_ptr_bytes = inf.read_memory(payload_addr, 8)
+            code_ptr = struct.unpack("<q", code_ptr_bytes)[0]
+        except Exception as e:
+            print(f"Error reading closure code pointer: {e}")
+            return
+            
+        sym = gdb.execute(f"info symbol {code_ptr}", to_string=True).strip()
+        if "No symbol" in sym:
+            sym_name = f"0x{code_ptr:x}"
+        else:
+            sym_name = sym.split()[0]
+            
+        print(f"Closure at 0x{payload_addr:x} (code={sym_name})")
+        print(f"   Header: 0x{header_val:x} (TYPE_CLOSURE, size={payload_size} bytes)")
+        print(f"   Captured Variables ({captured_count}):")
+        
+        closure_maps = load_closure_maps()
+        fvs = closure_maps.get(code_ptr, None)
+        
+        if captured_count > 0:
+            try:
+                cap_bytes = inf.read_memory(payload_addr + 8, captured_count * 8)
+                for i in range(captured_count):
+                    cap_val = struct.unpack("<q", cap_bytes[i*8 : i*8 + 8])[0]
+                    decoded = decode_value(cap_val)
+                    slot_addr = payload_addr + 8 + i * 8
+                    
+                    fv_name = fvs[i] if (fvs is not None and i < len(fvs)) else f"slot_{i}"
+                    print(f"      Slot[{i}] ({fv_name}) (0x{slot_addr:x}): {decoded} (0x{cap_val & 0xffffffffffffffff:x})")
+            except Exception as e:
+                print(f"      Error reading captured payload: {e}")
+        else:
+            print("      [None]")
+
 # Register the commands
 SchemePrint()
 SchemeBacktrace()
 SchemeHeap()
+SchemeClosure()
 
 # Add aliases
 class SchemePrintAlias(gdb.Command):
@@ -476,8 +632,22 @@ class SchemeHeapAlias(gdb.Command):
     def invoke(self, arg, from_tty):
         gdb.execute(f"scheme-heap", from_tty)
 
+class SchemeClosureAlias(gdb.Command):
+    def __init__(self):
+        super(SchemeClosureAlias, self).__init__("sclosure", gdb.COMMAND_USER)
+    def invoke(self, arg, from_tty):
+        gdb.execute(f"scheme-closure {arg}", from_tty)
+
+class SchemeClosureAliasShort(gdb.Command):
+    def __init__(self):
+        super(SchemeClosureAliasShort, self).__init__("sc", gdb.COMMAND_USER)
+    def invoke(self, arg, from_tty):
+        gdb.execute(f"scheme-closure {arg}", from_tty)
+
 SchemePrintAlias()
 SchemePrintAliasShort()
 SchemeBacktraceAlias()
 SchemeHeapAlias()
-print("Loaded Scheme16 GDB Extensions: scheme-print (sprint, sp), scheme-backtrace (sbt), scheme-heap (sheap)")
+SchemeClosureAlias()
+SchemeClosureAliasShort()
+print("Loaded Scheme16 GDB Extensions: scheme-print (sprint, sp), scheme-backtrace (sbt), scheme-heap (sheap), scheme-closure (sclosure, sc)")
