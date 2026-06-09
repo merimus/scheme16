@@ -437,7 +437,7 @@
                                                     (error 'close-port_expects_port p)))))
                           ,datum)))
           (let ((ast (analyze-ast (simplify-ast (parse (macro-expand wrapped))))))
-            (codegen ast (current-output-port))
+            (codegen ast (current-output-port) #f)
             (void)))))
       ;; Whole-Program Library Bundling Compilation
       (begin

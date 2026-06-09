@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <stdio.h>
+#include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stddef.h>
@@ -66,6 +67,7 @@ typedef struct {
 // Heap object header layout (post 4-bit tag migration)
 #define HEAP_TYPE_SHIFT     4
 #define HEAP_TYPE_MASK      15
+#define GET_PAYLOAD_SIZE(header) (((header) >> HEAP_TYPE_SHIFT) & 0xFFFFFFFFULL)
 
 // Type tags for heap objects
 #define TYPE_PAIR          0
@@ -137,6 +139,8 @@ pthread_mutex_t thread_table_mutex;
 sem_t suspend_ack_sem;
 pthread_mutex_t resume_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t resume_cond = PTHREAD_COND_INITIALIZER;
+volatile int gc_in_progress = 0;
+
 
 void register_thread(thread_t* t) {
     pthread_mutex_lock(&thread_table_mutex);
@@ -210,31 +214,59 @@ void check_gc_pending() {
 void scheme_enter_blocking_call() {
     thread_t* self = current_thread_descriptor;
     if (!self) return;
-    pthread_mutex_lock(&thread_table_mutex);
-    self->state = THREAD_BLOCKED;
-    pthread_mutex_unlock(&thread_table_mutex);
+    
+    while (1) {
+        thread_state_t expected = THREAD_RUNNING;
+        if (__atomic_compare_exchange_n(&self->state, &expected, THREAD_BLOCKED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            break;
+        }
+        if (expected == THREAD_SUSPEND_PENDING) {
+            if (__atomic_compare_exchange_n(&self->state, &expected, THREAD_BLOCKED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                sem_post(&suspend_ack_sem);
+                break;
+            }
+        } else if (expected == THREAD_SUSPENDED) {
+            if (__atomic_compare_exchange_n(&self->state, &expected, THREAD_BLOCKED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                sem_post(&suspend_ack_sem);
+                break;
+            }
+        } else if (expected == THREAD_BLOCKED) {
+            break;
+        }
+    }
 }
 
 void scheme_exit_blocking_call() {
     thread_t* self = current_thread_descriptor;
     if (!self) return;
-    pthread_mutex_lock(&thread_table_mutex);
-    self->state = THREAD_RUNNING;
-    pthread_mutex_unlock(&thread_table_mutex);
+    
+    pthread_mutex_lock(&resume_mutex);
+    while (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
+        pthread_cond_wait(&resume_cond, &resume_mutex);
+    }
+    __atomic_store_n(&self->state, THREAD_RUNNING, __ATOMIC_SEQ_CST);
+    pthread_mutex_unlock(&resume_mutex);
 }
 
 void suspend_all_threads() {
+    __atomic_store_n(&gc_in_progress, 1, __ATOMIC_SEQ_CST);
+    
     pthread_mutex_lock(&thread_table_mutex);
     int targets = 0;
     thread_t* self = current_thread_descriptor;
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
-        if (t != self && t->initialized && (t->state == THREAD_RUNNING || t->state == THREAD_SUSPEND_PENDING)) {
-            pthread_kill(t->sys_thread, SIGUSR1);
-            targets++;
+        if (t != self && t->initialized) {
+            thread_state_t expected = THREAD_RUNNING;
+            if (__atomic_compare_exchange_n(&t->state, &expected, THREAD_SUSPEND_PENDING, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                pthread_kill(t->sys_thread, SIGUSR1);
+                targets++;
+            } else if (expected == THREAD_SUSPEND_PENDING) {
+                targets++;
+            }
         }
     }
-    // Wait for acknowledgements
+    
     for (int i = 0; i < targets; i++) {
         sem_wait(&suspend_ack_sem);
     }
@@ -242,6 +274,8 @@ void suspend_all_threads() {
 
 void resume_all_threads() {
     pthread_mutex_lock(&resume_mutex);
+    __atomic_store_n(&gc_in_progress, 0, __ATOMIC_SEQ_CST);
+    
     thread_t* self = current_thread_descriptor;
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
@@ -249,10 +283,10 @@ void resume_all_threads() {
             t->state = THREAD_RUNNING;
         }
     }
+    pthread_mutex_unlock(&thread_table_mutex);
+    
     pthread_cond_broadcast(&resume_cond);
     pthread_mutex_unlock(&resume_mutex);
-    
-    pthread_mutex_unlock(&thread_table_mutex);
 }
 
 
@@ -410,7 +444,7 @@ intptr_t scheme_code_to_string(intptr_t code_val) {
 
 
 
-intptr_t scheme_make_vector(intptr_t size, intptr_t init_val) {
+intptr_t scheme_make_vector(intptr_t size, intptr_t init_val, uint64_t asid) {
     uint8_t* free_ptr = r15;
     intptr_t element_count = size >> 3;
     intptr_t payload_bytes = element_count * 8;
@@ -421,7 +455,7 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val) {
         exit(1);
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | TYPE_VECTOR);
+    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | TYPE_VECTOR | (asid << 36));
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     for (intptr_t i = 0; i < element_count; i++) {
         payload[i] = init_val;
@@ -462,7 +496,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val) {
     return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
 }
 
-intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {
+intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val, uint64_t asid) {
     uint8_t* free_ptr = r15;
     intptr_t byte_count = size >> 3;
     intptr_t aligned_bytes = (byte_count + 7) & ~7;
@@ -473,7 +507,7 @@ intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {
         exit(1);
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((byte_count << HEAP_TYPE_SHIFT) | TYPE_BYTEVECTOR);
+    *(uint64_t*)free_ptr = (uint64_t)((byte_count << HEAP_TYPE_SHIFT) | TYPE_BYTEVECTOR | (asid << 36));
     uint8_t* payload = free_ptr + 8;
     uint8_t raw_byte = (uint8_t)(init_val >> 3);
     memset(payload, raw_byte, aligned_bytes);
@@ -483,7 +517,7 @@ intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {
     return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
-intptr_t allocate_flonum(double val) {
+intptr_t allocate_flonum(double val, uint64_t asid) {
     uint8_t* free_ptr = r15;
     if (free_ptr + 16 > r14) {
         scheme_collect_garbage();
@@ -493,7 +527,7 @@ intptr_t allocate_flonum(double val) {
             exit(1);
         }
     }
-    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_FLONUM;
+    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_FLONUM | (asid << 36);
     *(double*)(free_ptr + 8) = val;
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + 16;
@@ -503,9 +537,9 @@ intptr_t allocate_flonum(double val) {
 intptr_t scheme_current_second(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
-        return allocate_flonum(0.0);
+        return allocate_flonum(0.0, 0);
     }
-    return allocate_flonum(ts.tv_sec + (double)ts.tv_nsec / 1000000000.0);
+    return allocate_flonum(ts.tv_sec + (double)ts.tv_nsec / 1000000000.0, 0);
 }
 
 intptr_t scheme_current_jiffy(void) {
@@ -558,7 +592,7 @@ intptr_t scheme_sin(intptr_t x) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
         if ((header & 15) == 6) {
             double val = *(double*)(x - 1);
-            return allocate_flonum(sin(val));
+            return allocate_flonum(sin(val), 0);
         }
     }
     fprintf(stderr, "Error: sin expects flonum\n");
@@ -570,7 +604,7 @@ intptr_t scheme_cos(intptr_t x) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
         if ((header & 15) == 6) {
             double val = *(double*)(x - 1);
-            return allocate_flonum(cos(val));
+            return allocate_flonum(cos(val), 0);
         }
     }
     fprintf(stderr, "Error: cos expects flonum\n");
@@ -582,7 +616,7 @@ intptr_t scheme_tan(intptr_t x) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
         if ((header & 15) == 6) {
             double val = *(double*)(x - 1);
-            return allocate_flonum(tan(val));
+            return allocate_flonum(tan(val), 0);
         }
     }
     fprintf(stderr, "Error: tan expects flonum\n");
@@ -594,7 +628,7 @@ intptr_t scheme_asin(intptr_t x) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
         if ((header & 15) == 6) {
             double val = *(double*)(x - 1);
-            return allocate_flonum(asin(val));
+            return allocate_flonum(asin(val), 0);
         }
     }
     fprintf(stderr, "Error: asin expects flonum\n");
@@ -606,7 +640,7 @@ intptr_t scheme_acos(intptr_t x) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
         if ((header & 15) == 6) {
             double val = *(double*)(x - 1);
-            return allocate_flonum(acos(val));
+            return allocate_flonum(acos(val), 0);
         }
     }
     fprintf(stderr, "Error: acos expects flonum\n");
@@ -618,7 +652,7 @@ intptr_t scheme_atan(intptr_t x) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
         if ((header & 15) == 6) {
             double val = *(double*)(x - 1);
-            return allocate_flonum(atan(val));
+            return allocate_flonum(atan(val), 0);
         }
     }
     fprintf(stderr, "Error: atan expects flonum\n");
@@ -640,7 +674,7 @@ intptr_t scheme_atan2(intptr_t y, intptr_t x) {
     } else if ((x & 7) == 0) {
         dx = (double)(x >> 3);
     }
-    return allocate_flonum(atan2(dy, dx));
+    return allocate_flonum(atan2(dy, dx), 0);
 }
 
 intptr_t scheme_log(intptr_t x) {
@@ -648,7 +682,7 @@ intptr_t scheme_log(intptr_t x) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
         if ((header & 15) == 6) {
             double val = *(double*)(x - 1);
-            return allocate_flonum(log(val));
+            return allocate_flonum(log(val), 0);
         }
     }
     fprintf(stderr, "Error: log expects flonum\n");
@@ -660,7 +694,7 @@ intptr_t scheme_exp(intptr_t x) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
         if ((header & 15) == 6) {
             double val = *(double*)(x - 1);
-            return allocate_flonum(exp(val));
+            return allocate_flonum(exp(val), 0);
         }
     }
     fprintf(stderr, "Error: exp expects flonum\n");
@@ -672,7 +706,7 @@ intptr_t scheme_sqrt(intptr_t x) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
         if ((header & 15) == 6) {
             double val = *(double*)(x - 1);
-            return allocate_flonum(sqrt(val));
+            return allocate_flonum(sqrt(val), 0);
         }
     }
     fprintf(stderr, "Error: sqrt expects flonum\n");
@@ -725,7 +759,7 @@ intptr_t scheme_flonum_p(intptr_t x) {
 
 intptr_t scheme_integer_to_flonum(intptr_t x) {
     long val = x >> 3;
-    return allocate_flonum((double)val);
+    return allocate_flonum((double)val, 0);
 }
 
 intptr_t scheme_flonum_to_integer(intptr_t x) {
@@ -979,7 +1013,7 @@ void print_value(intptr_t val) {
             printf("%s", (char*)(val - HEAP_PTR_TAG));
         } else if (type == TYPE_VECTOR) {
             intptr_t* payload = (intptr_t*)(val - HEAP_PTR_TAG);
-            uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
+            uint64_t payload_size = GET_PAYLOAD_SIZE(header);
             uint64_t element_count = payload_size / 8;
             printf("#(");
             for (uint64_t i = 0; i < element_count; i++) {
@@ -989,7 +1023,7 @@ void print_value(intptr_t val) {
             printf(")");
         } else if (type == TYPE_BYTEVECTOR) {
             uint8_t* payload = (uint8_t*)(val - HEAP_PTR_TAG);
-            uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
+            uint64_t payload_size = GET_PAYLOAD_SIZE(header);
             printf("#u8(");
             for (uint64_t i = 0; i < payload_size; i++) {
                 printf("%d", payload[i]);
@@ -1202,7 +1236,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
             }
         } else { // Regular header
             uint64_t type = header & HEAP_TYPE_MASK;
-            uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
+            uint64_t payload_size = GET_PAYLOAD_SIZE(header);
 
             if (type > 12) { // TYPE_CONDVAR is 12
                 fprintf(stderr, "GC ERROR: Invalid object type %ld in header 0x%lx at %p for pointer 0x%lx (%s)\n",
@@ -1282,7 +1316,7 @@ intptr_t forward(intptr_t val) {
         return (intptr_t)(header & ~(1ULL << 63));
     }
     
-    uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
+    uint64_t payload_size = GET_PAYLOAD_SIZE(header);
     uint64_t type = header & HEAP_TYPE_MASK;
     uint64_t alloc_size = get_object_alloc_size(type, payload_size);
     
@@ -1345,7 +1379,7 @@ void scheme_set_active_winds(intptr_t winds) {
 
 void scheme_collect_garbage();
 
-intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr) {
+intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr, uint64_t asid) {
     uint8_t* free_ptr = r15;
     
     // Calculate stack size to copy
@@ -1370,8 +1404,8 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
         }
     }
     
-    // Header: (payload_words * 8) << HEAP_TYPE_SHIFT | TYPE_CONTINUATION
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)payload_words * 8 << HEAP_TYPE_SHIFT) | TYPE_CONTINUATION);
+    // Header: (payload_words * 8) << HEAP_TYPE_SHIFT | TYPE_CONTINUATION | (asid << 36)
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)payload_words * 8 << HEAP_TYPE_SHIFT) | TYPE_CONTINUATION | (asid << 36));
     
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     payload[0] = (intptr_t)scheme_rbp;
@@ -1512,7 +1546,7 @@ void* scheme_thread_entry(void* arg) {
     return NULL;
 }
 
-intptr_t scheme_thread_make(intptr_t thunk) {
+intptr_t scheme_thread_make(intptr_t thunk, uint64_t asid) {
     uint8_t* free_ptr = r15;
     if (free_ptr + 24 > r14) {
         scheme_collect_garbage();
@@ -1541,7 +1575,7 @@ intptr_t scheme_thread_make(intptr_t thunk) {
     
     register_thread(t);
     
-    *(uint64_t*)free_ptr = (16ULL << HEAP_TYPE_SHIFT) | TYPE_THREAD;
+    *(uint64_t*)free_ptr = (16ULL << HEAP_TYPE_SHIFT) | TYPE_THREAD | (asid << 36);
     *(thread_t**)(free_ptr + 8) = t;
     *(intptr_t*)(free_ptr + 16) = thunk;
     
@@ -1580,7 +1614,7 @@ intptr_t scheme_thread_join(intptr_t thread_obj) {
     return res;
 }
 
-intptr_t scheme_mutex_make() {
+intptr_t scheme_mutex_make(uint64_t asid) {
     uint8_t* free_ptr = r15;
     if (free_ptr + 16 > r14) {
         scheme_collect_garbage();
@@ -1594,7 +1628,7 @@ intptr_t scheme_mutex_make() {
     pthread_mutex_t* m = malloc(sizeof(pthread_mutex_t));
     pthread_mutex_init(m, NULL);
     
-    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_MUTEX;
+    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_MUTEX | (asid << 36);
     *(pthread_mutex_t**)(free_ptr + 8) = m;
     
     r15 = free_ptr + 16;
@@ -1613,7 +1647,7 @@ intptr_t scheme_mutex_unlock(intptr_t mutex_obj) {
     return 111;
 }
 
-intptr_t scheme_sys_condvar_make(void) {
+intptr_t scheme_sys_condvar_make(uint64_t asid) {
     pthread_cond_t* cv = malloc(sizeof(pthread_cond_t));
     pthread_cond_init(cv, NULL);
     
@@ -1622,7 +1656,7 @@ intptr_t scheme_sys_condvar_make(void) {
         scheme_collect_garbage();
         free_ptr = r15;
     }
-    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_CONDVAR;
+    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_CONDVAR | (asid << 36);
     *(pthread_cond_t**)(free_ptr + 8) = cv;
     
     r15 = free_ptr + 16;
@@ -1802,7 +1836,7 @@ void scheme_collect_garbage_internal() {
     uint8_t* scan = gc_in_major_cycle ? old_gen_active_start : initial_old_gen_active_free;
     while (scan < old_gen_active_free) {
         uint64_t header = *(uint64_t*)scan;
-        uint64_t payload_size = header >> HEAP_TYPE_SHIFT;
+        uint64_t payload_size = GET_PAYLOAD_SIZE(header);
         uint64_t type = header & HEAP_TYPE_MASK;
         
         intptr_t* payload = (intptr_t*)(scan + 8);
@@ -2082,7 +2116,114 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
     return val;
 }
 
+// Profiler structures & implementation
+typedef struct {
+    uint32_t id;
+    const char* proc_name;
+    const char* type_name;
+} allocation_site_t;
+
+__attribute__((weak)) allocation_site_t scheme_allocation_sites[1] = {{0, NULL, NULL}};
+__attribute__((weak)) int scheme_allocation_site_count = 0;
+
+typedef struct {
+    uint64_t count;
+    uint64_t bytes;
+} site_stats_t;
+
+static void scan_profile_region(uint8_t* start, uint8_t* free_ptr, site_stats_t* stats, site_stats_t* unknown_stats) {
+    uint8_t* ptr = start;
+    while (ptr < free_ptr) {
+        uint64_t header = *(uint64_t*)ptr;
+        uint8_t type = header & 15;
+        uint32_t payload_size = (header >> 4) & 0xFFFFFFFF;
+        uint32_t asid = header >> 36;
+        
+        uint32_t aligned_size = (payload_size + 7) & ~7;
+        
+        if (type <= 12) {
+            if (asid > 0 && asid <= (uint32_t)scheme_allocation_site_count) {
+                stats[asid].count++;
+                stats[asid].bytes += 8 + aligned_size;
+            } else {
+                unknown_stats->count++;
+                unknown_stats->bytes += 8 + aligned_size;
+            }
+        }
+        ptr += 8 + aligned_size;
+    }
+}
+
+void dump_heap_allocation_profile(void) {
+    char* env_profile = getenv("SCHEME16_HEAP_PROFILE");
+    if (!env_profile || strcmp(env_profile, "1") != 0) {
+        return;
+    }
+    
+    site_stats_t* stats = calloc(scheme_allocation_site_count + 1, sizeof(site_stats_t));
+    site_stats_t unknown_stats = {0, 0};
+    
+    pthread_mutex_lock(&thread_table_mutex);
+    for (int i = 0; i < MAX_THREADS; i++) {
+        thread_t* t = active_threads[i];
+        if (t && t->initialized && t->nursery_start) {
+            if (t == current_thread_descriptor) {
+                scan_profile_region(t->nursery_start, r15, stats, &unknown_stats);
+            }
+        }
+    }
+    pthread_mutex_unlock(&thread_table_mutex);
+    
+    scan_profile_region(old_gen_active_start, old_gen_active_free, stats, &unknown_stats);
+    
+    uint64_t total_count = unknown_stats.count;
+    uint64_t total_bytes = unknown_stats.bytes;
+    for (int i = 1; i <= scheme_allocation_site_count; i++) {
+        total_count += stats[i].count;
+        total_bytes += stats[i].bytes;
+    }
+    
+    printf("\n================================================================================\n");
+    printf("                       SCHEME16 HEAP ALLOCATION PROFILE                         \n");
+    printf("================================================================================\n");
+    printf("%-5s %-30s %-12s %-12s %-12s %-8s\n", "ID", "PROCEDURE", "TYPE", "COUNT", "BYTES", "PERCENT");
+    printf("--------------------------------------------------------------------------------\n");
+    
+    for (int i = 1; i <= scheme_allocation_site_count; i++) {
+        if (stats[i].count > 0) {
+            double percent = total_bytes > 0 ? ((double)stats[i].bytes / total_bytes) * 100.0 : 0.0;
+            printf("%-5d %-30s %-12s %-12lu %-12lu %-7.2f%%\n",
+                   scheme_allocation_sites[i - 1].id,
+                   scheme_allocation_sites[i - 1].proc_name ? scheme_allocation_sites[i - 1].proc_name : "unknown",
+                   scheme_allocation_sites[i - 1].type_name ? scheme_allocation_sites[i - 1].type_name : "unknown",
+                   (unsigned long)stats[i].count,
+                   (unsigned long)stats[i].bytes,
+                   percent);
+        }
+    }
+    
+    if (unknown_stats.count > 0) {
+        double percent = total_bytes > 0 ? ((double)unknown_stats.bytes / total_bytes) * 100.0 : 0.0;
+        printf("%-5s %-30s %-12s %-12lu %-12lu %-7.2f%%\n",
+               "-", "system / unknown", "mixed",
+               (unsigned long)unknown_stats.count,
+               (unsigned long)unknown_stats.bytes,
+               percent);
+    }
+    
+    printf("--------------------------------------------------------------------------------\n");
+    printf("%-5s %-30s %-12s %-12lu %-12lu %-8s\n",
+           "TOTAL", "", "",
+           (unsigned long)total_count,
+           (unsigned long)total_bytes,
+           "100.00%");
+    printf("================================================================================\n\n");
+    
+    free(stats);
+}
+
 int main(int argc, char** argv) {
+    atexit(dump_heap_allocation_profile);
     if (offsetof(thread_t, last_scheme_rbp) != 96) {
         fprintf(stderr, "Fatal: thread_t offset of last_scheme_rbp is not 96, got %ld\n", offsetof(thread_t, last_scheme_rbp));
         exit(1);
