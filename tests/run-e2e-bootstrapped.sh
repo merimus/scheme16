@@ -201,6 +201,7 @@ Active Local Slots Count: 68, FrameSize: 68, ArgSlots: 0
     "(let ((p (open-output-string))) (write-string \"hello\" p) (let ((s (get-output-string p))) (close-port p) s))|hello"
     "(let ((p (open-input-bytevector (make-bytevector 3 65)))) (let ((c1 (read-char p)) (c2 (read-char p))) (close-port p) (cons c1 c2)))|(#\\A . #\\A)"
     "(let ((p (open-output-bytevector))) (write-char #\\x p) (let ((bv (get-output-bytevector p))) (close-port p) (bytevector-u8-ref bv 0)))|120"
+    "(letrec ((f (lambda args (if (null? args) 0 (car args))))) (f (make-vector 10 99)))|#(99 99 99 99 99 99 99 99 99 99)"
 )
 
 if [ ! -f build/runtime.o ]; then

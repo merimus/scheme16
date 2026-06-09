@@ -88,6 +88,7 @@ extern uint64_t scheme_stackmaps[];
 __thread void* scheme_stack_bottom = NULL;
 intptr_t scheme_entry_frame_size = 0;
 void scheme_collect_garbage(void);
+void scheme_collect_garbage_major(void);
 int is_heap_ptr(intptr_t val);
 int is_char(intptr_t val);
 
@@ -429,6 +430,36 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val) {
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + total_bytes;
     return (intptr_t)res_payload | HEAP_PTR_TAG;
+}
+
+intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val) {
+    long payload_bytes = size_val;
+    long total_bytes = payload_bytes + 8;
+
+    pthread_mutex_lock(&thread_table_mutex);
+
+    if (old_gen_active_free + total_bytes > old_gen_active_end) {
+        scheme_collect_garbage_major();
+        if (old_gen_active_free + total_bytes > old_gen_active_end) {
+            fprintf(stderr, "Fatal Error: Out of memory (Old Gen space too small for direct allocation of %ld bytes).\n", total_bytes);
+            exit(1);
+        }
+    }
+
+    uint8_t* free_ptr = old_gen_active_free;
+    old_gen_active_free += total_bytes;
+
+    pthread_mutex_unlock(&thread_table_mutex);
+
+    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | type);
+
+    intptr_t* payload = (intptr_t*)(free_ptr + 8);
+    long words = payload_bytes / 8;
+    for (long i = 0; i < words; i++) {
+        payload[i] = 47; // #f
+    }
+
+    return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
 }
 
 intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val) {

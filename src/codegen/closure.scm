@@ -725,6 +725,7 @@
                                           (loop (+ i 1)))
                                         #f))))
                             ;; Call
+                            (emit-instructions (list (list 'movq (list 'imm (* arg-count 8)) '%rax)) port)
                             (if tail?
                                 (emit-instructions (list (list 'comment "direct tail jump")
                                                          '(movq %rbp %rsp)
@@ -839,6 +840,7 @@
                                         (emit-instructions (list '(movq (offset -8 %r10) %r10)) port)
                                         (loop (+ i 1)))
                                       #f))))
+                           (emit-instructions (list (list 'movq (list 'imm (* arg-count 8)) '%rax)) port)
                            (if (and tail? (not (eq? type 'local-proc)))
                                (emit-instructions (list (list 'comment (string-append "direct tail jump to " (symbol->string (cadr proc))))
                                                         '(movq %rbp %rsp)

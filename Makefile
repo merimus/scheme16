@@ -147,7 +147,7 @@ build/test-threads: build/test-threads.s build/runtime_standalone.o
 
 build/thread_tests.passed: build/test-threads
 	@echo "--- Running Native Threading Tests ---"
-	$< > build/thread_tests_run.log 2>&1
+	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/thread_tests_run.log 2>&1
 	@echo "PASS: Thread tests"
 	@touch $@
 
@@ -160,7 +160,7 @@ build/test-condvars: build/test-condvars.s build/runtime_standalone.o
 
 build/condvar_tests.passed: build/test-condvars
 	@echo "--- Running Native Condition Variable Tests ---"
-	build/test-condvars > build/condvar_tests_run.log 2>&1
+	SCHEME16_OLD_GEN_SIZE=268435456 build/test-condvars > build/condvar_tests_run.log 2>&1
 	@echo "PASS: Condition Variable tests"
 	@touch $@
 
@@ -173,7 +173,7 @@ build/test-dynamic-wind-threads: build/test-dynamic-wind-threads.s build/runtime
 
 build/dynamic_wind_threads.passed: build/test-dynamic-wind-threads
 	@echo "--- Running Dynamic Wind & Exception Threading Tests ---"
-	$< > build/dynamic_wind_threads_run.log 2>&1
+	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/dynamic_wind_threads_run.log 2>&1
 	@echo "PASS: Dynamic wind and exception threading tests"
 	@touch $@
 

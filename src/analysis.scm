@@ -337,7 +337,7 @@
         (cons new-bound escaping-boxes)))
 
     ;; 3. Recursive AST Analysis and Annotation Dispatcher
-    (define (analyze-rec ast bound current-depth)
+    (define (analyze-rec ast bound current-depth tail?)
       (cond
         ((not (pair? ast)) ast)
         (else
@@ -376,8 +376,8 @@
                 (let* ((env-res (construct-bindings-env bindings bound current-depth))
                        (new-bound (car env-res))
                        (escaping-boxes (cdr env-res)))
-                  (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) bound current-depth))) bindings))
-                        (analyzed-body (analyze-rec body new-bound current-depth)))
+                  (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) bound current-depth #f))) bindings))
+                        (analyzed-body (analyze-rec body new-bound current-depth tail?)))
                     (let ((optimized-bindings (annotate-letrec-escapes analyzed-bindings analyzed-body escaping-boxes)))
                       (list 'Let optimized-bindings analyzed-body))))))
 
@@ -389,8 +389,8 @@
                        (new-bound (car env-res))
                        (escaping-boxes (cdr env-res)))
                   (let ((fvs (free-vars ast (map (lambda (x) (car x)) bound))))
-                    (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) new-bound current-depth))) bindings))
-                          (analyzed-body (analyze-rec body new-bound current-depth)))
+                    (let ((analyzed-bindings (map (lambda (b) (list (car b) (analyze-rec (cadr b) new-bound current-depth #f))) bindings))
+                          (analyzed-body (analyze-rec body new-bound current-depth tail?)))
                       (let ((optimized-bindings (annotate-letrec-escapes analyzed-bindings analyzed-body escaping-boxes)))
                         (list 'Letrec optimized-bindings analyzed-body fvs)))))))
 
@@ -400,7 +400,7 @@
                      (body (caddr ast)))
                  (let ((new-bound (append (map (lambda (a) (list a 'other)) args) bound)))
                    (let ((fvs (free-vars ast '()))
-                         (analyzed-body (analyze-rec body new-bound (+ current-depth 1))))
+                         (analyzed-body (analyze-rec body new-bound (+ current-depth 1) #t)))
                     (let* ((depth (quotient (- 0 (max-stack-depth analyzed-body 0)) 8))
                            (arg-count (length args))
                            (reg-count (if (< arg-count 6) arg-count 6))
@@ -414,21 +414,43 @@
                     (body (cadddr ast)))
                 (let ((new-bound (append (map (lambda (a) (list a 'other)) (cons rest-arg fixed-args)) bound)))
                   (let ((fvs (free-vars ast '()))
-                        (analyzed-body (analyze-rec body new-bound (+ current-depth 1))))
+                        (analyzed-body (analyze-rec body new-bound (+ current-depth 1) #t)))
                     (let* ((depth (quotient (- 0 (max-stack-depth analyzed-body 0)) 8))
                            (word-count (align-even (+ 8 depth))))
                       (list 'LambdaRest fixed-args rest-arg analyzed-body fvs word-count #t))))))
 
+             ;; If
+             ((eq? tag 'If)
+              (list 'If
+                    (analyze-rec (cadr ast) bound current-depth #f)
+                    (analyze-rec (caddr ast) bound current-depth tail?)
+                    (analyze-rec (cadddr ast) bound current-depth tail?)))
+
              ;; App
              ((eq? tag 'App)
-              (list 'App
-                    (analyze-rec (cadr ast) bound current-depth)
-                    (map (lambda (x) (analyze-rec x bound current-depth)) (caddr ast))))
+              (let ((proc (cadr ast))
+                    (args (caddr ast)))
+                (if (and tail? (eq? (car proc) 'Var))
+                    (let ((sym (cadr proc)))
+                      (let ((b (assoc sym bound)))
+                        (if (and b (eq? (cadr b) 'local-proc))
+                            (let ((defined-depth (caddr b))
+                                  (box (cadddr b)))
+                              (if (> defined-depth current-depth)
+                                  (begin
+                                    (set-car! box #t)
+                                    #f)
+                                  #f))
+                            #f)))
+                    #f)
+                (list 'App
+                      (analyze-rec proc bound current-depth #f)
+                      (map (lambda (x) (analyze-rec x bound current-depth #f)) args))))
 
              (else
-              (cons tag (map (lambda (x) (analyze-rec x bound current-depth)) (cdr ast)))))))))
+              (cons tag (map (lambda (x) (analyze-rec x bound current-depth #f)) (cdr ast)))))))))
 
     ;; Main Entry Point
     (define (analyze-ast ast)
-      (analyze-rec ast '() 0))
+      (analyze-rec ast '() 0 #t))
   ))
