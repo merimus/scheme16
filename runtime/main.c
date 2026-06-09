@@ -55,6 +55,7 @@ typedef struct {
     void* blocking_c_call_return_address;
     intptr_t exception_handler;
     intptr_t active_wind_handlers;
+    uint8_t* nursery_free;
 } thread_t;
 
 
@@ -466,7 +467,7 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val, uint64_t asid) {
     return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
-intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val) {
+intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, intptr_t asid) {
     long payload_bytes = size_val;
     long total_bytes = payload_bytes + 8;
 
@@ -485,7 +486,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val) {
 
     pthread_mutex_unlock(&thread_table_mutex);
 
-    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | type);
+    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | ((uint64_t)asid << 36) | type);
 
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     long words = payload_bytes / 8;
@@ -1457,6 +1458,7 @@ intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_s
         "call *%3\n\t"
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
+        "movq %%r15, 176(%%r11)\n\t"
         "movq 128(%%r11), %%rbx\n\t"
         "movq 136(%%r11), %%r12\n\t"
         "movq 144(%%r11), %%r13\n\t"
@@ -1485,6 +1487,7 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
         "call *%2\n\t"
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
+        "movq %%r15, 176(%%r11)\n\t"
         "movq 128(%%r11), %%rbx\n\t"
         "movq 136(%%r11), %%r12\n\t"
         "movq 144(%%r11), %%r13\n\t"
@@ -1518,6 +1521,7 @@ void* scheme_thread_entry(void* arg) {
     
     self->nursery_start = nursery_start;
     self->nursery_end = nursery_end;
+    self->nursery_free = nursery_start;
     self->remembered_set_ptr = &remembered_set;
     self->remembered_set_count_ptr = &remembered_set_count;
     self->active_syscall_buffer_ptr = &active_syscall_buffer;
@@ -1962,6 +1966,14 @@ void scheme_collect_garbage_internal() {
     
     remembered_set_count = 0;
 
+    // Reset nursery_free for all threads since their nurseries are collected
+    for (int i = 0; i < active_thread_count; i++) {
+        thread_t* t = active_threads[i];
+        if (t && t->initialized && t->nursery_start) {
+            t->nursery_free = t->nursery_start;
+        }
+    }
+
     // 3. Reset nursery allocation registers in CPU context
     asm("movq %0, %%r15" : : "r"(nursery_start));
     asm("movq %0, %%r14" : : "r"(nursery_end_effective));
@@ -2123,7 +2135,7 @@ typedef struct {
     const char* type_name;
 } allocation_site_t;
 
-__attribute__((weak)) allocation_site_t scheme_allocation_sites[1] = {{0, NULL, NULL}};
+extern allocation_site_t scheme_allocation_sites[] __attribute__((weak));
 __attribute__((weak)) int scheme_allocation_site_count = 0;
 
 typedef struct {
@@ -2154,11 +2166,20 @@ static void scan_profile_region(uint8_t* start, uint8_t* free_ptr, site_stats_t*
     }
 }
 
+static int profile_dumped = 0;
+
 void dump_heap_allocation_profile(void) {
+    if (profile_dumped) {
+        return;
+    }
     char* env_profile = getenv("SCHEME16_HEAP_PROFILE");
     if (!env_profile || strcmp(env_profile, "1") != 0) {
         return;
     }
+    if (scheme_allocation_sites == NULL || scheme_allocation_site_count == 0) {
+        return;
+    }
+    profile_dumped = 1;
     
     site_stats_t* stats = calloc(scheme_allocation_site_count + 1, sizeof(site_stats_t));
     site_stats_t unknown_stats = {0, 0};
@@ -2166,10 +2187,8 @@ void dump_heap_allocation_profile(void) {
     pthread_mutex_lock(&thread_table_mutex);
     for (int i = 0; i < MAX_THREADS; i++) {
         thread_t* t = active_threads[i];
-        if (t && t->initialized && t->nursery_start) {
-            if (t == current_thread_descriptor) {
-                scan_profile_region(t->nursery_start, r15, stats, &unknown_stats);
-            }
+        if (t && t->initialized && t->nursery_start && t->nursery_free) {
+            scan_profile_region(t->nursery_start, t->nursery_free, stats, &unknown_stats);
         }
     }
     pthread_mutex_unlock(&thread_table_mutex);
@@ -2189,15 +2208,16 @@ void dump_heap_allocation_profile(void) {
     printf("%-5s %-30s %-12s %-12s %-12s %-8s\n", "ID", "PROCEDURE", "TYPE", "COUNT", "BYTES", "PERCENT");
     printf("--------------------------------------------------------------------------------\n");
     
-    for (int i = 1; i <= scheme_allocation_site_count; i++) {
-        if (stats[i].count > 0) {
-            double percent = total_bytes > 0 ? ((double)stats[i].bytes / total_bytes) * 100.0 : 0.0;
+    for (int i = 0; i < scheme_allocation_site_count; i++) {
+        uint32_t id = scheme_allocation_sites[i].id;
+        if (stats[id].count > 0) {
+            double percent = total_bytes > 0 ? ((double)stats[id].bytes / total_bytes) * 100.0 : 0.0;
             printf("%-5d %-30s %-12s %-12lu %-12lu %-7.2f%%\n",
-                   scheme_allocation_sites[i - 1].id,
-                   scheme_allocation_sites[i - 1].proc_name ? scheme_allocation_sites[i - 1].proc_name : "unknown",
-                   scheme_allocation_sites[i - 1].type_name ? scheme_allocation_sites[i - 1].type_name : "unknown",
-                   (unsigned long)stats[i].count,
-                   (unsigned long)stats[i].bytes,
+                   (int)id,
+                   scheme_allocation_sites[i].proc_name ? scheme_allocation_sites[i].proc_name : "unknown",
+                   scheme_allocation_sites[i].type_name ? scheme_allocation_sites[i].type_name : "unknown",
+                   (unsigned long)stats[id].count,
+                   (unsigned long)stats[id].bytes,
                    percent);
         }
     }
@@ -2297,6 +2317,7 @@ int main(int argc, char** argv) {
     main_thread.sys_thread = pthread_self();
     main_thread.nursery_start = nursery_start;
     main_thread.nursery_end = nursery_end;
+    main_thread.nursery_free = nursery_start;
     main_thread.state = THREAD_RUNNING;
     main_thread.initialized = 1;
     main_thread.thunk = 0;
@@ -2423,6 +2444,7 @@ int main(int argc, char** argv) {
             unlink("build/repl_tmp.so");
         }
         
+        dump_heap_allocation_profile();
         free(nursery_start);
         free(old_gen_space1);
         free(old_gen_space2);
@@ -2436,6 +2458,7 @@ int main(int argc, char** argv) {
         printf("\n");
     }
     
+    dump_heap_allocation_profile();
     free(nursery_start);
     free(old_gen_space1);
     free(old_gen_space2);

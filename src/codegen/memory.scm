@@ -207,7 +207,8 @@
     (define (emit-vector-length expr env si port emit-expr)
       (emit-expr (cadr expr) env si)
       (emit-instructions '((movq (offset -9 %rax) %rax)
-                           (shrq (imm 4) %rax))
+                           (shrq (imm 4) %rax)
+                           (movl %eax %eax))
                          port))
 
     (define (emit-vector-ref expr env si port emit-expr)
@@ -240,6 +241,7 @@
       (emit-expr (cadr expr) env si)
       (emit-instructions '((movq (offset -9 %rax) %rax)
                            (shrq (imm 4) %rax)
+                           (movl %eax %eax)
                            (shlq (imm 3) %rax))
                          port))
 
