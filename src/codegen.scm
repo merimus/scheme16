@@ -61,6 +61,7 @@
                                  (list 'label label-no-gc))
                             port)))
 
+
     (define (emit-c-call-blocking func-name label port)
       (emit-instructions (list '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11\n")
                                '(raw "    movq %fs:(%r11), %r11\n")
@@ -933,23 +934,18 @@
             
              ((eq? (car expr) 'LitSym)
               (let ((sym (cadr expr)))
-                 (let ((lbl (letrec ((loop (lambda (lst)
-                                            (cond
-                                              ((null? lst) #f)
-                                              ((eq? (caar lst) sym) (cdar lst))
-                                              (else (loop (cdr lst)))))))
-                              (loop (car symbols-list-box)))))
+                (let ((lbl (letrec ((loop (lambda (lst)
+                                           (cond
+                                             ((null? lst) #f)
+                                             ((eq? (caar lst) sym) (cdar lst))
+                                             (else (loop (cdr lst)))))))
+                             (loop (car symbols-list-box)))))
                   (let ((actual-lbl (if lbl
                                         lbl
                                         (let ((new-lbl (gensym)))
                                           (set-car! symbols-list-box (cons (cons sym new-lbl) (car symbols-list-box)))
                                           new-lbl))))
-                    (emit-instructions (list (list 'leaq (list 'offset actual-lbl '%rip) '%rdi)) port)
-                    (let ((label (gensym)))
-                      (let ((local-count (calculate-stackmap-local-count))
-                            (arg-count (calculate-stackmap-arg-count si 0)))
-                        (set-car! stackmaps-box (cons (list label local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
-                      (emit-c-call-with-label "get_symbol" label port))))))
+                    (emit-instructions (list (list 'movq (list 'offset (string-append (symbol->string actual-lbl) "_slot") '%rip) '%rax)) port)))))
              
              ((eq? (car expr) 'Null)
                (emit-instructions (list '(movq (imm 19) %rax)) port))
@@ -1173,7 +1169,8 @@
                                    '(movq (imm 47) %rax)
                                    '(cld)
                                    '(rep stosq)
-                                   '(movq (imm 0) (offset -8 %rbp)))
+                                   '(movq (imm 0) (offset -8 %rbp))
+                                   '(call "scheme_init_symbols"))
                              port)
           (emit-expr ast '() -16)
           (emit-instructions (list '(movq %rbp %rsp)
@@ -1328,7 +1325,31 @@
                           (display "    .asciz \"" port)
                           (display str port)
                           (display "\"\n" port)))
-                      (car fv-strings-box)))
+                      (car fv-strings-box))
+            
+            ;; 4. Emit scheme_init_symbols function
+            (display ".section .text\n" port)
+            (display "scheme_init_symbols:\n" port)
+            (emit-instructions (list '(pushq %rbp)
+                                     '(movq %rsp %rbp)) port)
+            (for-each (lambda (pair)
+                        (let ((lbl (cdr pair)))
+                          (emit-instructions (list (list 'leaq (list 'offset lbl '%rip) '%rdi)) port)
+                          (emit-c-call "get_symbol" port)
+                          (emit-instructions (list (list 'movq '%rax (list 'offset (string-append (symbol->string lbl) "_slot") '%rip))) port)))
+                      (car symbols-list-box))
+            (emit-instructions (list '(movq %rbp %rsp)
+                                     '(popq %rbp)
+                                     '(ret)) port)
+
+            ;; 5. Emit symbol value slots in .data
+            (display ".section .data\n" port)
+            (for-each (lambda (pair)
+                        (let ((lbl (cdr pair)))
+                          (display "    .balign 8\n" port)
+                          (display (string-append (symbol->string lbl) "_slot:\n") port)
+                          (display "    .quad 0\n" port)))
+                      (car symbols-list-box)))
             (let ((out (open-output-file "build/ast-envs.scm")))
               (write (list 'ast ast) out)
               (newline out)
