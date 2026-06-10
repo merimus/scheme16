@@ -607,6 +607,165 @@ SchemeBacktrace()
 SchemeHeap()
 SchemeClosure()
 
+def validate_scheme_value(val, inf, n_start, n_end, og_start, og_end, og_in_start, og_in_end):
+    val = int(val)
+    if val & (1 << 63):
+        val -= (1 << 64)
+        
+    if val in (0x2F, 0x6F, 0x13, 63):
+        return True, "constant"
+    if (val & 7) == 0:
+        return True, "fixnum"
+    if (val & 0xFF) == 0x1F:
+        return True, "symbol"
+    if (val & 7) == 1:
+        payload_addr = val - 1
+        # 1. Alignment check
+        if (payload_addr & 7) != 0:
+            return False, f"misaligned heap pointer (address 0x{payload_addr:x})"
+        # 2. Bounds check
+        in_nursery = (n_start <= payload_addr < n_end) if n_start != 0 else False
+        in_old_gen = (og_start <= payload_addr < og_end) if og_start != 0 else False
+        in_old_gen_in = (og_in_start <= payload_addr < og_in_end) if og_in_start != 0 else False
+        if not (in_nursery or in_old_gen or in_old_gen_in):
+            return False, f"pointer out of heap bounds (0x{payload_addr:x})"
+        # 3. Header check
+        try:
+            header_bytes = inf.read_memory(payload_addr - 8, 8)
+            header = struct.unpack("<Q", header_bytes)[0]
+            type_tag = header & 15
+            payload_size = header >> 4
+            if type_tag > 12: # TYPE_CONDVAR is 12
+                return False, f"invalid header type tag {type_tag} at 0x{payload_addr - 8:x}"
+            if payload_size > 1024 * 1024 * 64: # 64MB limit
+                return False, f"suspiciously large payload size {payload_size} at 0x{payload_addr - 8:x}"
+            return True, f"heap object (type={type_tag}, size={payload_size})"
+        except Exception as e:
+            return False, f"failed to read header at 0x{payload_addr - 8:x}: {e}"
+            
+    return False, f"invalid value representation 0x{val & 0xffffffffffffffff:x}"
+
+class SchemeValidate(gdb.Command):
+    """Validate all Scheme heap pointers and roots on active threads and stack."""
+    def __init__(self):
+        super(SchemeValidate, self).__init__("scheme-validate", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        try:
+            inf = gdb.selected_inferior()
+            n_start = int(gdb.parse_and_eval("nursery_start"))
+            n_end = int(gdb.parse_and_eval("nursery_end"))
+
+            og_start = int(gdb.parse_and_eval("old_gen_active_start"))
+            og_end = int(gdb.parse_and_eval("old_gen_active_end"))
+
+            og_in_start = int(gdb.parse_and_eval("old_gen_inactive_start"))
+            og_in_end = int(gdb.parse_and_eval("old_gen_inactive_end"))
+
+            active_count = int(gdb.parse_and_eval("active_thread_count"))
+        except gdb.error as e:
+            print(f"Error accessing runtime variables (is the program running?): {e}")
+            return
+
+        print("=== Scheme16 Heap Pointer & Roots Validation ===")
+        print(f"Nursery: 0x{n_start:x} - 0x{n_end:x}")
+        print(f"Active Old Gen: 0x{og_start:x} - 0x{og_end:x}")
+        print(f"Inactive Old Gen: 0x{og_in_start:x} - 0x{og_in_end:x}")
+
+        stackmaps = load_stackmaps()
+        violations = 0
+
+        for i in range(active_count):
+            try:
+                t_ptr = gdb.parse_and_eval(f"active_threads[{i}]")
+                t = t_ptr.dereference()
+                initialized = int(t["initialized"])
+                if not initialized:
+                    continue
+                tid = int(t["sys_thread"])
+                print(f"\nThread #{i} (pthread_t: {tid}):")
+            except Exception as e:
+                print(f"Error reading thread descriptor {i}: {e}")
+                continue
+
+            # Validate thread descriptor fields
+            fields_to_check = [
+                ("exception_handler", t["exception_handler"]),
+                ("active_wind_handlers", t["active_wind_handlers"]),
+                ("saved_rbx", t["saved_rbx"]),
+                ("saved_r12", t["saved_r12"]),
+                ("saved_r13", t["saved_r13"]),
+            ]
+            for name, field in fields_to_check:
+                val = int(field)
+                if val != 0 and (val & 7) == 1:
+                    ok, msg = validate_scheme_value(val, inf, n_start, n_end, og_start, og_end, og_in_start, og_in_end)
+                    if not ok:
+                        print(f"  [VIOLATION] Thread root field '{name}' has invalid value: {msg}")
+                        violations += 1
+
+            # Determine rbp_val for stack trace
+            curr_rbp = int(gdb.parse_and_eval("$rbp"))
+            last_scheme_rbp = int(t["last_scheme_rbp"])
+            saved_rbp = int(t["saved_rbp"])
+            rbp_val = last_scheme_rbp if last_scheme_rbp != 0 else saved_rbp
+            if rbp_val == 0:
+                rbp_val = curr_rbp
+
+            callee_frame = rbp_val
+            try:
+                curr_bytes = inf.read_memory(callee_frame, 8)
+                curr = struct.unpack("<Q", curr_bytes)[0]
+            except Exception:
+                continue
+
+            frame_num = 0
+            while curr != 0:
+                try:
+                    ret_addr_bytes = inf.read_memory(callee_frame + 8, 8)
+                    ret_addr = struct.unpack("<Q", ret_addr_bytes)[0]
+                except Exception:
+                    break
+
+                sm = stackmaps.get(ret_addr, None)
+                if sm is not None:
+                    local_count, frame_size, arg_count = sm
+                    # Validate active locals
+                    for j in range(local_count):
+                        try:
+                            slot_addr = curr - 8 * (j + 1)
+                            val_bytes = inf.read_memory(slot_addr, 8)
+                            val = struct.unpack("<q", val_bytes)[0]
+                            ok, msg = validate_scheme_value(val, inf, n_start, n_end, og_start, og_end, og_in_start, og_in_end)
+                            if not ok:
+                                print(f"  [VIOLATION] Frame #{frame_num} Local[-{j+1}] at 0x{slot_addr:x} invalid: {msg}")
+                                violations += 1
+                        except Exception:
+                            pass
+                    # Validate active arguments
+                    for j in range(arg_count):
+                        try:
+                            slot_addr = curr - 8 * (frame_size + 1 + j)
+                            val_bytes = inf.read_memory(slot_addr, 8)
+                            val = struct.unpack("<q", val_bytes)[0]
+                            ok, msg = validate_scheme_value(val, inf, n_start, n_end, og_start, og_end, og_in_start, og_in_end)
+                            if not ok:
+                                print(f"  [VIOLATION] Frame #{frame_num} Arg[-{frame_size + 1 + j}] at 0x{slot_addr:x} invalid: {msg}")
+                                violations += 1
+                        except Exception:
+                            pass
+                callee_frame = curr
+                try:
+                    curr_bytes = inf.read_memory(callee_frame, 8)
+                    curr = struct.unpack("<Q", curr_bytes)[0]
+                except Exception:
+                    break
+                frame_num += 1
+
+        print(f"\nValidation complete. Total violations found: {violations}")
+
+SchemeValidate()
+
 # Add aliases
 class SchemePrintAlias(gdb.Command):
     def __init__(self):
@@ -644,10 +803,24 @@ class SchemeClosureAliasShort(gdb.Command):
     def invoke(self, arg, from_tty):
         gdb.execute(f"scheme-closure {arg}", from_tty)
 
+class SchemeValidateAlias(gdb.Command):
+    def __init__(self):
+        super(SchemeValidateAlias, self).__init__("svalidate", gdb.COMMAND_USER)
+    def invoke(self, arg, from_tty):
+        gdb.execute(f"scheme-validate", from_tty)
+
+class SchemeValidateAliasShort(gdb.Command):
+    def __init__(self):
+        super(SchemeValidateAliasShort, self).__init__("sval", gdb.COMMAND_USER)
+    def invoke(self, arg, from_tty):
+        gdb.execute(f"scheme-validate", from_tty)
+
 SchemePrintAlias()
 SchemePrintAliasShort()
 SchemeBacktraceAlias()
 SchemeHeapAlias()
 SchemeClosureAlias()
 SchemeClosureAliasShort()
-print("Loaded Scheme16 GDB Extensions: scheme-print (sprint, sp), scheme-backtrace (sbt), scheme-heap (sheap), scheme-closure (sclosure, sc)")
+SchemeValidateAlias()
+SchemeValidateAliasShort()
+print("Loaded Scheme16 GDB Extensions: scheme-print (sprint, sp), scheme-backtrace (sbt), scheme-heap (sheap), scheme-closure (sclosure, sc), scheme-validate (svalidate, sval)")

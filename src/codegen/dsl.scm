@@ -5,7 +5,8 @@
           peephole-optimize-fixed-point
           emit-boolean-convert
           emit-boolean-convert-from-al
-          emit-closure-call)
+          emit-closure-call
+          active-reg-manager-box)
   (import (scheme base) (scheme write) (scheme cxr))
   (begin
     (define (emit-operand op port)
@@ -70,10 +71,82 @@
                #f))
          (display "\n" port))))
 
+    (define active-reg-manager-box (cons #f '()))
+
+    (define (string-contains? str sub)
+      (let ((len-str (string-length str))
+            (len-sub (string-length sub)))
+        (letrec ((loop (lambda (i)
+                         (if (<= (+ i len-sub) len-str)
+                             (if (string=? (substring str i (+ i len-sub)) sub)
+                                 #t
+                                 (loop (+ i 1)))
+                             #f))))
+          (loop 0))))
+
+    (define (assert-no-register-collision! insn)
+      (let ((rm (car active-reg-manager-box)))
+        (if rm
+            (let ((active-bindings (car rm)))
+              (if (list? active-bindings)
+                  (let ((active-regs (map cadr active-bindings)))
+                    (if (not (null? active-regs))
+                        (letrec ((reg-in-operand?
+                                   (lambda (op reg)
+                                     (cond
+                                       ((eq? op reg) #t)
+                                       ((and (list? op) (not (null? op)))
+                                        (cond
+                                          ((eq? (car op) 'offset) (eq? (caddr op) reg))
+                                          (else #f)))
+                                       (else #f))))
+                                 (check-reg
+                                   (lambda (reg)
+                                     (let ((reg-str (symbol->string reg)))
+                                       (cond
+                                         ((eq? (car insn) 'raw)
+                                          (if (and (string-contains? (cadr insn) reg-str)
+                                                   (not (and (eq? reg '%r12) (string-contains? (cadr insn) "136(%r11)")))
+                                                   (not (and (eq? reg '%rbx) (string-contains? (cadr insn) "128(%r11)")))
+                                                   (not (and (eq? reg '%r13) (string-contains? (cadr insn) "144(%r11)"))))
+                                              (error "Register Collision Violation: raw instruction uses active register manager register" (list 'insn insn 'reg reg))
+                                              #f))
+                                         ((memq (car insn) '(movq addq subq imulq sarq shlq xorq orq andq leaq movzbq))
+                                          (if (and (not (null? (cddr insn)))
+                                                   (reg-in-operand? (caddr insn) reg))
+                                              (let ((entry (let loop ((lst active-bindings))
+                                                             (cond
+                                                               ((null? lst) #f)
+                                                               ((eq? (cadar lst) reg) (car lst))
+                                                               (else (loop (cdr lst)))))))
+                                                (if entry
+                                                    (let ((var (car entry))
+                                                          (offset (caddr entry)))
+                                                      (if (or (and (eq? (car insn) 'movq)
+                                                                   (equal? (cadr insn) '%rax))
+                                                              (and (eq? (car insn) 'movq)
+                                                                   (equal? (cadr insn) (list 'offset offset '%rbp)))
+                                                              (and (eq? (car insn) 'movq)
+                                                                   (equal? (caddr insn) (list 'offset offset '%rbp))))
+                                                          #f
+                                                          (error "Register Collision Violation: instruction overwrites active register manager register" (list 'insn insn 'reg reg))))
+                                                    #f))
+                                              #f))
+                                         ((eq? (car insn) 'popq)
+                                          (if (reg-in-operand? (cadr insn) reg)
+                                              (error "Register Collision Violation: popq overwrites active register manager register" (list 'insn insn 'reg reg))
+                                              #f))
+                                         (else #f))))))
+                          (for-each check-reg active-regs))
+                        #f))
+                  #f))
+            #f)))
+
     (define (emit-instructions insns port)
       (let loop ((rem insns))
         (if (not (null? rem))
             (begin
+              (assert-no-register-collision! (car rem))
               (emit-insn (car rem) port)
               (loop (cdr rem)))
             #f)))

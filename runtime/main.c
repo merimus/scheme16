@@ -1186,6 +1186,7 @@ int is_valid_heap_ptr(intptr_t val) {
 
 int gc_verbose = -1;
 int gc_validate = -1;
+int gc_poison = -1;
 
 int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr) {
     if (gc_validate == -1) {
@@ -1742,6 +1743,9 @@ void scheme_collect_garbage_internal() {
     if (gc_verbose == -1) {
         gc_verbose = getenv("SCHEME16_GC_VERBOSE") ? 1 : 0;
     }
+    if (gc_poison == -1) {
+        gc_poison = getenv("SCHEME16_GC_POISON") ? 1 : 0;
+    }
     fprintf(stderr, "[GC] Collection cycle started (Major=%d). Active Old Gen Free/End: %p/%p\n",
             gc_in_major_cycle, old_gen_active_free, old_gen_active_end);
 
@@ -1970,6 +1974,9 @@ void scheme_collect_garbage_internal() {
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
         if (t && t->initialized && t->nursery_start) {
+            if (gc_poison == 1) {
+                memset(t->nursery_start, 0x55, t->nursery_end - t->nursery_start);
+            }
             t->nursery_free = t->nursery_start;
         }
     }
@@ -2016,6 +2023,13 @@ void scheme_collect_garbage_major() {
     old_gen_inactive_end = temp_end;
     
     scheme_collect_garbage_internal();
+
+    if (gc_poison == -1) {
+        gc_poison = getenv("SCHEME16_GC_POISON") ? 1 : 0;
+    }
+    if (gc_poison == 1) {
+        memset(old_gen_inactive_start, 0x55, old_gen_inactive_end - old_gen_inactive_start);
+    }
     
     gc_in_major_cycle = 0;
 }

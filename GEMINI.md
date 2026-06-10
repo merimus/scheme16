@@ -325,3 +325,44 @@ The `(scheme process-context)` library exports the standard Scheme exit procedur
 ### 2. Implementation
 Exits are compiled via the `sys-exit` primitive, which converts Scheme fixnums to raw C integers and invokes the standard C `exit` function, terminating the process immediately.
 
+---
+
+## 16. GC Root Poisoning
+
+To detect un-forwarded or stale GC roots, the C runtime supports a GC poisoning debug mode.
+
+### 1. Poisoning Mechanism
+When enabled, the garbage collector overwrites nursery pages and the inactive old generation space with the sentinel pattern `0x55` (representing `0x5555555555555555`). 
+Since `0x5555555555555555` is misaligned and has invalid tags, any attempt by compiled Scheme code or the runtime to access or dereference an un-forwarded or stale reference will immediately trigger a segmentation fault at the exact site of the bug.
+
+### 2. Environment Flag
+GC poisoning is disabled by default to avoid execution overhead. It can be enabled by setting:
+```bash
+SCHEME16_GC_POISON=1
+```
+For example:
+```bash
+SCHEME16_GC_POISON=1 ./build/stage1 src/compile.scm
+```
+
+---
+
+## 17. Static Register Verification in Codegen
+
+To prevent instruction emissions from accidentally overwriting live registers managed by the register manager (such as `%r12` or `%rbx`), the compiler includes a static collision verification pass in the DSL code generator.
+
+### 1. Verification Mechanism
+The code generator maintains `active-reg-manager-box`, which is bound to the active register manager allocations during expression emission.
+For every instruction emitted via `emit-instructions`:
+1. The compiler checks if any of the target operands use a register currently allocated by the register manager.
+2. If a collision is found, the compiler raises a compile-time error (`Register Collision Violation: instruction overwrites active register manager register`), aborting the build immediately and pinpointing the offending instruction.
+
+### 2. Bypass / Control
+If you deliberately need to bypass registration allocation (such as during bootstrapping phases), you can disable it entirely using:
+```bash
+SCHEME16_NO_REGISTER_ALLOC=1
+```
+which empties the active register manager maps and disables the collision checks.
+
++
+
