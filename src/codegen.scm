@@ -991,7 +991,7 @@
                   (emit-instructions (list (list 'label label-done)) port))))
             
             ((eq? (car expr) 'Lambda)
-             (emit-lambda expr env si port emit-expr ctx))
+              (emit-lambda expr env si port emit-expr ctx))
             
             ((eq? (car expr) 'LambdaRest)
              (emit-lambda-rest expr env si port emit-expr ctx))
@@ -1000,16 +1000,19 @@
              (let ((receiver-expr (cadr expr)))
                (let ((label-capture (gensym))
                      (label-restore (gensym))
-                     (label-call (gensym)))
+                     (label-call (gensym))
+                     (asid (get-allocation-site-id 'continuation)))
                  ;; 1. Capture stack segment
                  (emit-instructions (list '(movq %rbp %rdi)
                                           '(movq %rsp %rsi)
-                                          (list 'leaq (list 'offset label-restore '%rip) '%rdx))
+                                          (list 'leaq (list 'offset label-restore '%rip) '%rdx)
+                                          (list 'movq (list 'imm asid) '%rcx))
                                     port)
                  
                  (let ((local-count (calculate-stackmap-local-count))
                        (arg-count (calculate-stackmap-arg-count si 0)))
-                   (set-car! stackmaps-box (cons (list label-capture local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
+                    (set-car! stackmaps-box (cons (list label-capture local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box)))
+                    (set-car! stackmaps-box (cons (list label-restore local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
                  (emit-c-call-with-label "scheme_capture_continuation" label-capture port)
                  
                  ;; 2. Store the Continuation object in slot si
