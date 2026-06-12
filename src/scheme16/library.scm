@@ -452,7 +452,8 @@
                               (equal? name '(scheme inexact))
                               (equal? name '(scheme complex))
                               (equal? name '(scheme time))
-                              (equal? name '(scheme thread)))
+                              (equal? name '(scheme thread))
+                              (equal? name '(scheme match)))
                           #f
                           #t)
                     #f)))))

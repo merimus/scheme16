@@ -1,6 +1,6 @@
 (define-library (macro)
   (export macro-expand init-macro-env reset-macro-env!)
-  (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat))
+  (import (scheme base) (scheme write) (scheme cxr) (scheme process-context) (scheme16 compat))
   (begin
     (define hygiene-counter-box (cons 0 '()))
     (define hygiene-table-box (cons '() '()))
@@ -20,6 +20,8 @@
           ((pair? pat)
            (append (pattern-vars (car pat) literals)
                    (pattern-vars (cdr pat) literals)))
+          ((vector? pat)
+           (pattern-vars (vector->list pat) literals))
           (else '())))
     (define (transpose-matches elem-pat matches literals) (let ((vars (pattern-vars elem-pat literals)))
           (map (lambda (v)
@@ -29,7 +31,7 @@
                               (reverse matches))))
                vars)))
     (define (match-pattern pat input literals compare) (cond
-          ((eq? pat '_) '())
+          ((and (eq? pat '_) (not (memq '_ literals))) '())
           ((symbol? pat)
            (if (memq pat literals)
                (if (and (symbol? input) (compare pat input)) '() #f)
@@ -43,6 +45,12 @@
                     (rest-pat (cddr pat)))
                 (letrec ((loop (lambda (in matches)
                                  (let ((rest-match (match-pattern rest-pat in literals compare)))
+                                   (if (and (get-environment-variable "SCHEME16_DEBUG_MACRO")
+                                            (null? rest-pat)
+                                            (pair? in))
+                                       (begin (display "ELLIPSIS NULL REST MATCH:") (write in)
+                                              (display " RESULT:") (write rest-match) (newline))
+                                       #f)
                                    (if rest-match
                                        (let ((transposed (transpose-matches elem-pat matches literals)))
                                          (append transposed rest-match))
@@ -63,6 +71,10 @@
                             #f))
                         #f))
                   #f))))
+          ((vector? pat)
+           (if (vector? input)
+               (match-pattern (vector->list pat) (vector->list input) literals compare)
+               #f))
           (else
            (if (equal? pat input) '() #f))))
     (define (expand-template temp bindings rename) (cond
@@ -110,6 +122,8 @@
              (else
               (cons (expand-template (car temp) bindings rename)
                     (expand-template (cdr temp) bindings rename)))))
+          ((vector? temp)
+           (list->vector (expand-template (vector->list temp) bindings rename)))
           (else temp)))
     (define (compile-syntax-rules literals rules) (lambda (form rename compare)
           (let ((args (cdr form)))
@@ -137,7 +151,8 @@
                      (cons 'quasiquote 'core-keyword)
                      (cons 'unquote 'core-keyword)
                      (cons 'unquote-splicing 'core-keyword)
-                     (cons 'begin 'core-keyword))))
+                     (cons 'begin 'core-keyword)
+                     (cons 'cond-expand 'core-keyword))))
         (let ((cond-macro (compile-syntax-rules '(else =>)
                              '(((cond (else result1 result2 ...))
                                 (let () result1 result2 ...))
@@ -250,6 +265,24 @@
               (cdr cell)
               (let ((cell2 (assoc (un-rename sym) env)))
                 (if cell2 (cdr cell2) #f)))))
+    (define (lookup-env-cell env sym)
+      (let ((cell (assoc sym env)))
+        (if cell
+            cell
+            (let ((cell2 (assoc (un-rename sym) env)))
+              (if cell2
+                  cell2
+                  #f)))))
+    (define (identifier-equal? id1 id2 env)
+      (let ((c1 (lookup-env-cell env id1))
+            (c2 (lookup-env-cell env id2)))
+        (if c1
+            (if c2
+                (eq? c1 c2)
+                #f)
+            (if c2
+                #f
+                (eq? (un-rename id1) (un-rename id2))))))
     (define (expand-quasiquote expr env depth)
       (cond
         ((null? expr) '())
@@ -274,7 +307,11 @@
          (list->vector (expand-quasiquote (vector->list expr) env depth)))
         (else expr)))
 
-    (define (expand expr env) (cond
+    (define (expand expr env)
+       (if (get-environment-variable "SCHEME16_DEBUG_MACRO")
+           (begin (display "EXPANDING: ") (write expr) (newline))
+           #f)
+       (cond
           ((symbol? expr)
            (let ((val (lookup-env env expr)))
              (if (and val (not (eq? val 'core-keyword)))
@@ -286,6 +323,13 @@
              (cond
                ((symbol? head)
                 (let ((resolved (lookup-env env head)))
+                  (if (get-environment-variable "SCHEME16_DEBUG_MACRO")
+                      (begin
+                        (display "  RESOLVED: ") (write head)
+                        (display " (un-renamed: ") (write (un-rename head))
+                        (display ") TO: ") (write (if (procedure? resolved) 'procedure resolved))
+                        (newline))
+                      #f)
                   (cond
                     ((eq? resolved 'core-keyword)
                      (let ((un-head (un-rename head)))
@@ -345,7 +389,7 @@
                           (let ((keyword (cadr expr))
                                 (trans-expr (caddr expr)))
                             (cond
-                              ((and (pair? trans-expr) (eq? (car trans-expr) 'syntax-rules))
+                              ((and (pair? trans-expr) (eq? (un-rename (car trans-expr)) 'syntax-rules))
                                (let ((literals (cadr trans-expr))
                                      (rules (cddr trans-expr)))
                                   (let ((compiled (compile-syntax-rules literals rules)))
@@ -363,12 +407,12 @@
                                                                    (let ((keyword (car b))
                                                                          (trans-expr (cadr b)))
                                                                      (cond
-                                                                       ((and (pair? trans-expr) (eq? (car trans-expr) 'syntax-rules))
+                                                                       ((and (pair? trans-expr) (eq? (un-rename (car trans-expr)) 'syntax-rules))
                                                                         (let ((literals (cadr trans-expr))
                                                                               (rules (cddr trans-expr)))
                                                                           (let ((compiled (compile-syntax-rules literals rules)))
                                                                             (ext (extend-env env keyword compiled) (cdr bs)))))
-                                                                       (else (error 'let-syntax_only_syntax_rules 0)))))))))
+                                                                       (else (error 'let-syntax_only_syntax_rules trans-expr)))))))))
                                                (ext env bindings))))
                                (if (null? (cdr body))
                                    (expand (car body) new-env)
@@ -381,12 +425,12 @@
                                                              (let ((keyword (car b))
                                                                    (trans-expr (cadr b)))
                                                                (cond
-                                                                 ((and (pair? trans-expr) (eq? (car trans-expr) 'syntax-rules))
+                                                                 ((and (pair? trans-expr) (eq? (un-rename (car trans-expr)) 'syntax-rules))
                                                                   (let ((literals (cadr trans-expr))
                                                                         (rules (cddr trans-expr)))
                                                                     (let ((compiled (compile-syntax-rules literals rules)))
                                                                       (cons keyword compiled))))
-                                                                 (else (error 'letrec-syntax_only_syntax_rules 0)))))
+                                                                 (else (error 'letrec-syntax_only_syntax_rules trans-expr)))))
                                                            bindings)))
                                (let ((new-env (letrec ((ext (lambda (env cbs)
                                                              (if (null? cbs)
@@ -410,6 +454,49 @@
                           ((eq? un-head 'unquote-splicing)
                            (cons 'unquote-splicing (map (lambda (e) (expand e env)) (cdr expr))))
 
+                          ((eq? un-head 'cond-expand)
+                            (letrec ((eval-feature (lambda (f)
+                                                     (cond
+                                                       ((symbol? f)
+                                                        (memq f '(scheme16)))
+                                                       ((and (pair? f) (eq? (car f) 'and))
+                                                        (letrec ((all? (lambda (fs)
+                                                                         (if (null? fs)
+                                                                             #t
+                                                                             (and (eval-feature (car fs))
+                                                                                  (all? (cdr fs)))))))
+                                                          (all? (cdr f))))
+                                                       ((and (pair? f) (eq? (car f) 'or))
+                                                        (letrec ((any? (lambda (fs)
+                                                                         (if (null? fs)
+                                                                             #f
+                                                                             (or (eval-feature (car fs))
+                                                                                 (any? (cdr fs)))))))
+                                                          (any? (cdr f))))
+                                                       ((and (pair? f) (eq? (car f) 'not))
+                                                        (not (eval-feature (cadr f))))
+                                                       (else #f))))
+                                     (loop (lambda (clauses)
+                                             (if (null? clauses)
+                                                 (error 'cond-expand_no_matching_clause expr)
+                                                 (let ((clause (car clauses)))
+                                                   (cond
+                                                     ((eq? (car clause) 'else)
+                                                      (if (null? (cdr clause))
+                                                          '(void)
+                                                          (if (null? (cddr clause))
+                                                              (expand (cadr clause) env)
+                                                              (expand (cons 'begin (cdr clause)) env))))
+                                                     ((eval-feature (car clause))
+                                                      (if (null? (cdr clause))
+                                                          '(void)
+                                                          (if (null? (cddr clause))
+                                                              (expand (cadr clause) env)
+                                                              (expand (cons 'begin (cdr clause)) env))))
+                                                     (else
+                                                      (loop (cdr clauses)))))))))
+                              (loop (cdr expr))))
+
                           (else (error 'macro-expand_unknown_keyword head)))))
 
                     ((procedure? resolved)
@@ -425,7 +512,7 @@
                                                         (set-car! rename-table-box (cons (cons sym renamed) (car rename-table-box)))
                                                         renamed))))))
                             (compare-proc (lambda (id1 id2)
-                                             (eq? (un-rename id1) (un-rename id2)))))
+                                             (identifier-equal? id1 id2 env))))
                        (let ((expanded-expr (resolved expr rename-proc compare-proc)))
                          (expand expanded-expr env))))
 

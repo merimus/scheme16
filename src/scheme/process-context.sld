@@ -4,6 +4,8 @@
   (import (scheme base))
   (begin
     (define (exit . args)
+      (flush-output-port (current-output-port))
+      (flush-output-port (current-error-port))
       (if (null? args)
           (sys-exit 0)
           (let ((arg (car args)))
@@ -13,6 +15,8 @@
                     (sys-exit 0)
                     (sys-exit 1))))))
     (define (emergency-exit . args)
+      (flush-output-port (current-output-port))
+      (flush-output-port (current-error-port))
       (if (null? args)
           (sys-exit 1)
           (let ((arg (car args)))

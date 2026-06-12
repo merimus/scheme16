@@ -133,7 +133,8 @@ test: build/.verification_ok \
       build/gc_type_valgrind.passed \
       build/thread_tests.passed \
       build/condvar_tests.passed \
-      build/dynamic_wind_threads.passed
+      build/dynamic_wind_threads.passed \
+      build/match_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -175,6 +176,19 @@ build/dynamic_wind_threads.passed: build/test-dynamic-wind-threads
 	@echo "--- Running Dynamic Wind & Exception Threading Tests ---"
 	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/dynamic_wind_threads_run.log 2>&1
 	@echo "PASS: Dynamic wind and exception threading tests"
+	@touch $@
+
+# 11. Match Tests
+build/test-match.s: tests/test-match.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+
+build/test-match: build/test-match.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/match_tests.passed: build/test-match
+	@echo "--- Running Match Pattern Tests ---"
+	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/match_tests_run.log 2>&1
+	@echo "PASS: Match tests"
 	@touch $@
 
 # Benchmark Target
