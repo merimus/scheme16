@@ -1,34 +1,17 @@
 (define-library (simplify)
   (export simplify-ast)
-  (import (scheme base) (scheme cxr))
+  (import (scheme base) (scheme cxr) (srfi 1))
   (begin
-    (define (zip-bindings vars vals)
-      (if (null? vars)
-          '()
-          (cons (list (car vars) (car vals))
-                (zip-bindings (cdr vars) (cdr vals)))))
-
-    (define (simplify-flat-map proc lst)
-      (if (null? lst) '() (append (proc (car lst)) (simplify-flat-map proc (cdr lst)))))
-
-    (define (filter-mutated lst mutated)
-      (cond
-        ((null? lst) '())
-        ((memq (car lst) mutated)
-         (cons (car lst) (filter-mutated (cdr lst) mutated)))
-        (else
-         (filter-mutated (cdr lst) mutated))))
-
     (define (collect-mutated-vars ast)
       (cond
         ((not (pair? ast)) '())
         ((eq? (car ast) 'SetVar)
          (cons (cadr ast) (collect-mutated-vars (caddr ast))))
         ((eq? (car ast) 'Let)
-         (append (simplify-flat-map (lambda (b) (collect-mutated-vars (cadr b))) (cadr ast))
+         (append (append-map (lambda (b) (collect-mutated-vars (cadr b))) (cadr ast))
                  (collect-mutated-vars (caddr ast))))
         ((eq? (car ast) 'Letrec)
-         (append (simplify-flat-map (lambda (b) (collect-mutated-vars (cadr b))) (cadr ast))
+         (append (append-map (lambda (b) (collect-mutated-vars (cadr b))) (cadr ast))
                  (collect-mutated-vars (caddr ast))))
         ((eq? (car ast) 'Lambda)
          (collect-mutated-vars (caddr ast)))
@@ -36,15 +19,9 @@
          (collect-mutated-vars (cadddr ast)))
         ((eq? (car ast) 'App)
          (append (collect-mutated-vars (cadr ast))
-                 (simplify-flat-map collect-mutated-vars (caddr ast))))
+                 (append-map collect-mutated-vars (caddr ast))))
         (else
-         (simplify-flat-map collect-mutated-vars (cdr ast)))))
-
-    (define (remove-all items lst)
-      (cond
-        ((null? lst) '())
-        ((memq (car lst) items) (remove-all items (cdr lst)))
-        (else (cons (car lst) (remove-all items (cdr lst))))))
+         (append-map collect-mutated-vars (cdr ast)))))
 
     (define (box-convert ast boxed-vars)
       (cond
@@ -70,8 +47,8 @@
                      (body (caddr ast)))
                  (let* ((vars (map (lambda (x) (car x)) bindings))
                         (mutated (collect-mutated-vars ast))
-                        (new-boxed (filter-mutated vars mutated))
-                        (remaining-boxed (remove-all vars boxed-vars))
+                        (new-boxed (filter (lambda (x) (memq x mutated)) vars))
+                        (remaining-boxed (remove (lambda (x) (memq x vars)) boxed-vars))
                         (all-boxed (append new-boxed remaining-boxed)))
                    (list 'Let
                          (map (lambda (b)
@@ -88,8 +65,8 @@
                      (body (caddr ast)))
                  (let* ((vars (map (lambda (x) (car x)) bindings))
                         (mutated (collect-mutated-vars ast))
-                        (new-boxed (filter-mutated vars mutated))
-                        (remaining-boxed (remove-all vars boxed-vars))
+                        (new-boxed (filter (lambda (x) (memq x mutated)) vars))
+                        (remaining-boxed (remove (lambda (x) (memq x vars)) boxed-vars))
                         (all-boxed (append new-boxed remaining-boxed)))
                    (list 'Letrec
                          (map (lambda (b)
@@ -105,12 +82,12 @@
                (let ((args (cadr ast))
                      (body (caddr ast)))
                  (let* ((mutated (collect-mutated-vars body))
-                        (new-boxed (filter-mutated args mutated))
-                        (remaining-boxed (remove-all args boxed-vars))
+                        (new-boxed (filter (lambda (x) (memq x mutated)) args))
+                        (remaining-boxed (remove (lambda (x) (memq x args)) boxed-vars))
                         (all-boxed (append new-boxed remaining-boxed)))
                    (if (null? new-boxed)
                        (list 'Lambda args (box-convert body remaining-boxed))
-                       (let ((box-bindings (simplify-flat-map (lambda (arg)
+                       (let ((box-bindings (append-map (lambda (arg)
                                                                 (if (memq arg new-boxed)
                                                                     (list (list arg (list 'Cons (list 'Var arg) (list 'Null))))
                                                                     '()))
@@ -124,12 +101,12 @@
                      (body (cadddr ast)))
                  (let* ((all-args (append fixed-args (list rest-arg)))
                         (mutated (collect-mutated-vars body))
-                        (new-boxed (filter-mutated all-args mutated))
-                        (remaining-boxed (remove-all all-args boxed-vars))
+                        (new-boxed (filter (lambda (x) (memq x mutated)) all-args))
+                        (remaining-boxed (remove (lambda (x) (memq x all-args)) boxed-vars))
                         (all-boxed (append new-boxed remaining-boxed)))
                    (if (null? new-boxed)
                        (list 'LambdaRest fixed-args rest-arg (box-convert body remaining-boxed))
-                       (let ((box-bindings (simplify-flat-map (lambda (arg)
+                       (let ((box-bindings (append-map (lambda (arg)
                                                                 (if (memq arg new-boxed)
                                                                     (list (list arg (list 'Cons (list 'Var arg) (list 'Null))))
                                                                     '()))
@@ -178,7 +155,7 @@
                       (if (= (length vars) (length operands))
                           ;; Convert immediate lambda to Let
                           (list 'Let
-                                (zip-bindings vars operands)
+                                (zip vars operands)
                                 body)
                           (list 'App op operands)))
                     (list 'App op operands))))

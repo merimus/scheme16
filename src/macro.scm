@@ -1,6 +1,6 @@
 (define-library (macro)
   (export macro-expand init-macro-env reset-macro-env!)
-  (import (scheme base) (scheme write) (scheme cxr) (scheme process-context) (scheme16 compat))
+  (import (scheme base) (scheme write) (scheme cxr) (scheme process-context) (scheme16 compat) (srfi 1))
   (begin
     (define hygiene-counter-box (cons 0 '()))
     (define hygiene-table-box (cons '() '()))

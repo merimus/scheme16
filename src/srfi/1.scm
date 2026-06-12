@@ -228,3 +228,10 @@
                        acc
                        (loop (cdr l) (if (pred (car l)) (+ acc 1) acc))))))
     (loop lst 0)))
+
+(define (append-map proc lst)
+  (letrec ((recur (lambda (l)
+                    (if (null? l)
+                        '()
+                        (append (proc (car l)) (recur (cdr l)))))))
+    (recur lst)))

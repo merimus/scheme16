@@ -1,11 +1,8 @@
 (define-library (codegen)
   (export codegen)
-  (import (scheme base) (scheme file) (scheme inexact) (scheme write) (scheme cxr) (scheme16 compat) (analysis) (codegen dsl) (codegen arithmetic) (codegen closure) (codegen memory) (codegen stackmap))
+  (import (scheme base) (scheme file) (scheme inexact) (scheme write) (scheme cxr) (scheme16 compat) (analysis) (codegen dsl) (codegen arithmetic) (codegen closure) (codegen memory) (codegen stackmap) (srfi 1))
   (begin
     (define current-reg-manager-box (cons #f '()))
-
-    (define (codegen-flat-map proc lst)
-      (if (null? lst) '() (append (proc (car lst)) (codegen-flat-map proc (cdr lst)))))
 
     (define (string-append-4 a b c d)
       (string-append a (string-append b (string-append c d))))

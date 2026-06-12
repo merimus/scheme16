@@ -1,13 +1,9 @@
-;;; Pass 1: Static AST Analysis & Annotation Pass
 (define-library (analysis)
   (export analyze-ast max-stack-depth)
   (import (scheme base)
-          (scheme cxr))
+          (scheme cxr)
+          (srfi 1))
   (begin
-    ;; Helper: list flat-map
-    (define (analysis-flat-map proc lst)
-      (if (null? lst) '() (append (proc (car lst)) (analysis-flat-map proc (cdr lst)))))
-
     (define (align-even n)
       (if (= (remainder n 2) 0) n (+ n 1)))
 
@@ -26,22 +22,17 @@
                ((eq? tag 'Let)
                 (let ((bindings (cadr expr))
                       (body (caddr expr)))
-                  (let ((bindings-free (analysis-flat-map (lambda (b) (free-vars (cadr b) bound)) bindings))
+                  (let ((bindings-free (append-map (lambda (b) (free-vars (cadr b) bound)) bindings))
                         (new-bound (append (map (lambda (x) (car x)) bindings) bound)))
                     (append bindings-free (free-vars body new-bound)))))
                ((eq? tag 'Letrec)
                 (let ((bindings (cadr expr))
                       (body (caddr expr)))
                   (let ((new-bound (append (map (lambda (x) (car x)) bindings) bound)))
-                    (let ((bindings-free (analysis-flat-map (lambda (b) (free-vars (cadr b) bound)) bindings)))
+                    (let ((bindings-free (append-map (lambda (b) (free-vars (cadr b) bound)) bindings)))
                       (let ((all-fvs (append bindings-free (free-vars body new-bound))))
                         (let ((letrec-vars (map (lambda (x) (car x)) bindings)))
-                          (letrec ((filter-loop (lambda (lst)
-                                                  (cond
-                                                    ((null? lst) '())
-                                                    ((memq (car lst) letrec-vars) (filter-loop (cdr lst)))
-                                                    (else (cons (car lst) (filter-loop (cdr lst))))))))
-                            (filter-loop all-fvs))))))))
+                          (remove (lambda (x) (memq x letrec-vars)) all-fvs)))))))
                ((eq? tag 'Lambda)
                 (let ((args (cadr expr))
                       (body (caddr expr)))
@@ -54,9 +45,9 @@
                ((eq? tag 'App)
                 (let ((proc (cadr expr))
                       (args (caddr expr)))
-                  (append (fv proc) (analysis-flat-map fv args))))
+                  (append (fv proc) (append-map fv args))))
                (else
-                (analysis-flat-map fv (cdr expr)))))))))
+                (append-map fv (cdr expr)))))))))
 
     ;; 2. Stack Depth Pre-computation
     (define (max-stack-depth-list exprs si)
@@ -191,11 +182,7 @@
                                  (for-each (lambda (b) (traverse (cadr b) in-lambda?)) bindings)
                                  (let ((shadowed (map (lambda (x) (car x)) bindings)))
                                    (let ((saved-vars current-vars))
-                                     (set! current-vars (let loop ((lst current-vars))
-                                                          (cond
-                                                            ((null? lst) '())
-                                                            ((memq (car lst) shadowed) (loop (cdr lst)))
-                                                            (else (cons (car lst) (loop (cdr lst)))))))
+                                     (set! current-vars (remove (lambda (x) (memq x shadowed)) current-vars))
                                      (traverse body in-lambda?)
                                      (set! current-vars saved-vars)))))
                               
@@ -204,11 +191,7 @@
                                      (body (caddr e)))
                                  (let ((shadowed (map (lambda (x) (car x)) bindings)))
                                    (let ((saved-vars current-vars))
-                                     (set! current-vars (let loop ((lst current-vars))
-                                                          (cond
-                                                            ((null? lst) '())
-                                                            ((memq (car lst) shadowed) (loop (cdr lst)))
-                                                            (else (cons (car lst) (loop (cdr lst)))))))
+                                     (set! current-vars (remove (lambda (x) (memq x shadowed)) current-vars))
                                      (for-each (lambda (b) (traverse (cadr b) in-lambda?)) bindings)
                                      (traverse body in-lambda?)
                                      (set! current-vars saved-vars)))))
@@ -218,11 +201,7 @@
                                      (body (caddr e)))
                                  (let ((shadowed args))
                                    (let ((saved-vars current-vars))
-                                     (set! current-vars (let loop ((lst current-vars))
-                                                          (cond
-                                                            ((null? lst) '())
-                                                            ((memq (car lst) shadowed) (loop (cdr lst)))
-                                                            (else (cons (car lst) (loop (cdr lst)))))))
+                                     (set! current-vars (remove (lambda (x) (memq x shadowed)) current-vars))
                                      (traverse body #t)
                                      (set! current-vars saved-vars)))))
                               
@@ -232,11 +211,7 @@
                                      (body (cadddr e)))
                                  (let ((shadowed (cons rest fixed)))
                                    (let ((saved-vars current-vars))
-                                     (set! current-vars (let loop ((lst current-vars))
-                                                          (cond
-                                                            ((null? lst) '())
-                                                            ((memq (car lst) shadowed) (loop (cdr lst)))
-                                                            (else (cons (car lst) (loop (cdr lst)))))))
+                                     (set! current-vars (remove (lambda (x) (memq x shadowed)) current-vars))
                                      (traverse body #t)
                                      (set! current-vars saved-vars)))))
                               
