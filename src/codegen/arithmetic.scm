@@ -47,7 +47,7 @@
         ((and (eq? (car right) 'Const) (integer? (cadr right)))
          (emit-expr left env si)
          (emit-instructions (peephole-optimize-fixed-point
-                             (list (list 'addq (list 'imm (* (cadr right) 8)) '%rax)))
+                             (list (list 'addq (list 'imm-tagged (cadr right)) '%rax)))
                             port))
         ((and (eq? (car right) 'Var)
               (let ((b (assoc (cadr right) env)))
@@ -71,7 +71,7 @@
         ((and (eq? (car right) 'Const) (integer? (cadr right)))
          (emit-expr left env si)
          (emit-instructions (peephole-optimize-fixed-point
-                             (list (list 'subq (list 'imm (* (cadr right) 8)) '%rax)))
+                             (list (list 'subq (list 'imm-tagged (cadr right)) '%rax)))
                             port))
         ((and (eq? (car right) 'Var)
               (let ((b (assoc (cadr right) env)))
@@ -108,7 +108,7 @@
         ((and (eq? (car right) 'Const) (integer? (cadr right)))
          (emit-expr left env si)
          (emit-instructions (peephole-optimize-fixed-point
-                             (list (list 'cmpq (list 'imm (* (cadr right) 8)) '%rax)
+                             (list (list 'cmpq (list 'imm-tagged (cadr right)) '%rax)
                                    '(sete %al)))
                             port)
          (emit-boolean-convert-from-al port))
@@ -138,7 +138,7 @@
         ((and (eq? (car right) 'Const) (integer? (cadr right)))
          (emit-expr left env si)
          (emit-instructions (peephole-optimize-fixed-point
-                             (list (list 'cmpq (list 'imm (* (cadr right) 8)) '%rax)
+                             (list (list 'cmpq (list 'imm-tagged (cadr right)) '%rax)
                                    '(setl %al)))
                             port)
          (emit-boolean-convert-from-al port))
@@ -168,7 +168,7 @@
         ((and (eq? (car right) 'Const) (integer? (cadr right)))
          (emit-expr left env si)
          (emit-instructions (peephole-optimize-fixed-point
-                             (list (list 'cmpq (list 'imm (* (cadr right) 8)) '%rax)
+                             (list (list 'cmpq (list 'imm-tagged (cadr right)) '%rax)
                                    '(setg %al)))
                             port)
          (emit-boolean-convert-from-al port))
@@ -214,7 +214,7 @@
         ((and (eq? (car right) 'Const) (integer? (cadr right)))
          (emit-expr left env si)
          (emit-instructions (peephole-optimize-fixed-point
-                             (list (list 'cmpq (list 'imm (* (cadr right) 8)) '%rax)
+                             (list (list 'cmpq (list 'imm-tagged (cadr right)) '%rax)
                                    '(setle %al)))
                             port)
          (emit-boolean-convert-from-al port))
@@ -244,7 +244,7 @@
         ((and (eq? (car right) 'Const) (integer? (cadr right)))
          (emit-expr left env si)
          (emit-instructions (peephole-optimize-fixed-point
-                             (list (list 'cmpq (list 'imm (* (cadr right) 8)) '%rax)
+                             (list (list 'cmpq (list 'imm-tagged (cadr right)) '%rax)
                                    '(setge %al)))
                             port)
          (emit-boolean-convert-from-al port))

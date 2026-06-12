@@ -3,7 +3,7 @@
   (import (scheme base) (scheme cxr))
   (begin
     (define (parse-primitive? sym)
-      (memq sym '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! %string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %primitive-call/cc set! allocate-raw-nursery-object %heap-ref %heap-set! %heap-ptr? %heap-tag %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy quasiquote unquote unquote-splicing sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-condvar-make sys-condvar-wait! sys-condvar-signal! sys-condvar-broadcast! sys-get-active-winds sys-set-active-winds!)))
+      (memq sym '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void integer->char call/cc call-with-current-continuation with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! %string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %primitive-call/cc set! allocate-raw-nursery-object %heap-ref %heap-set! %heap-ptr? %heap-tag %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy quasiquote unquote unquote-splicing %and %or %xor %not %ashift sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-condvar-make sys-condvar-wait! sys-condvar-signal! sys-condvar-broadcast! sys-get-active-winds sys-set-active-winds!)))
 
     
     (define (all-symbols? lst)
@@ -231,6 +231,16 @@
              (parse-fixed-args '%heap-tag 1 (cdr datum) (lambda (x) (list 'HeapTag x))))
             ((eq? (car datum) '%eof-object)
              (parse-fixed-args '%eof-object 0 (cdr datum) (lambda () (list 'EofObject))))
+            ((eq? (car datum) '%and)
+             (parse-fixed-args '%and 2 (cdr datum) (lambda (x y) (list 'BitwiseAnd x y))))
+            ((eq? (car datum) '%or)
+             (parse-fixed-args '%or 2 (cdr datum) (lambda (x y) (list 'BitwiseOr x y))))
+            ((eq? (car datum) '%xor)
+             (parse-fixed-args '%xor 2 (cdr datum) (lambda (x y) (list 'BitwiseXor x y))))
+            ((eq? (car datum) '%not)
+             (parse-fixed-args '%not 1 (cdr datum) (lambda (x) (list 'BitwiseNot x))))
+            ((eq? (car datum) '%ashift)
+             (parse-fixed-args '%ashift 2 (cdr datum) (lambda (x y) (list 'ArithmeticShift x y))))
             ((eq? (car datum) 'allocate-raw-nursery-object)
              (parse-fixed-args 'allocate-raw-nursery-object 2 (cdr datum) (lambda (x y) (list 'AllocateRawNurseryObject x y))))
            ((eq? (car datum) 'integer->flonum)

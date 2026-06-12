@@ -9,6 +9,36 @@
           active-reg-manager-box)
   (import (scheme base) (scheme write) (scheme cxr))
   (begin
+    (define (display-tagged-int-positive val port)
+      (let ((high (quotient val 100000000))
+            (low (remainder val 100000000)))
+        (let ((high-val (* high 8))
+              (low-val (* low 8)))
+          (let ((carry (quotient low-val 100000000))
+                (final-low (remainder low-val 100000000)))
+            (let ((final-high (+ high-val carry)))
+              (if (> final-high 0)
+                  (begin
+                    (display final-high port)
+                    (letrec ((pad (lambda (n digits)
+                                    (if (> digits 0)
+                                        (begin
+                                          (pad (quotient n 10) (- digits 1))
+                                          (display (remainder n 10) port))
+                                        #f))))
+                      (pad final-low 8)))
+                  (display final-low port)))))))
+
+    (define (display-tagged-int val port)
+      (cond
+        ((= val -1152921504606846976)
+         (display "-9223372036854775808" port))
+        ((< val 0)
+         (begin
+           (display "-" port)
+           (display-tagged-int-positive (- 0 val) port)))
+        (else (display-tagged-int-positive val port))))
+
     (define (emit-operand op port)
       (cond
         ((symbol? op)
@@ -22,6 +52,9 @@
            ((eq? (car op) 'imm)
             (display "$" port)
             (display (cadr op) port))
+           ((eq? (car op) 'imm-tagged)
+            (display "$" port)
+            (display-tagged-int (cadr op) port))
            ((eq? (car op) 'offset)
             (display (cadr op) port)
             (display "(" port)

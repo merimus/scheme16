@@ -238,12 +238,24 @@
                                                         (arg-count (calculate-stackmap-arg-count si 0)))
                                                     (set-car! stackmaps-box (cons (list label local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
                                                   (emit-c-call-blocking c-name label port))))
+                  (emit-binary-c-call (lambda (c-name arg1 arg2 env si)
+                                        (emit-expr arg1 env si)
+                                        (emit-instructions (list (list 'movq '%rax (list 'offset si '%rbp))) port)
+                                        (emit-expr arg2 env (- si 8))
+                                        (emit-instructions (list '(movq %rax %rsi)
+                                                                 (list 'movq (list 'offset si '%rbp) '%rdi))
+                                                           port)
+                                        (let ((label (gensym)))
+                                          (let ((local-count (calculate-stackmap-local-count))
+                                                (arg-count (calculate-stackmap-arg-count (- si 8) 0)))
+                                            (set-car! stackmaps-box (cons (list label local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
+                                          (emit-c-call-with-label c-name label port))))
                   (emit-expr (lambda (expr env si . rest)
                               (let ((tail? (if (null? rest) #f (car rest))))
                                 (cond
              ((eq? (car expr) 'Int)
               (let ((val (cadr expr)))
-                (emit-instructions (list (list 'movq (list 'imm (* val 8)) '%rax)) port)))
+                (emit-instructions (list (list 'movq (list 'imm-tagged val) '%rax)) port)))
              
              ((eq? (car expr) 'Char)
               (let ((val (cadr expr)))
@@ -471,6 +483,21 @@
               ((eq? (car expr) 'FiniteP)
                (emit-unary-simple-c-call "scheme_finite_p" (cadr expr) env si))
 
+              ((eq? (car expr) 'BitwiseAnd)
+               (emit-binary-c-call "scheme_bitwise_and" (cadr expr) (caddr expr) env si))
+
+              ((eq? (car expr) 'BitwiseOr)
+               (emit-binary-c-call "scheme_bitwise_or" (cadr expr) (caddr expr) env si))
+
+              ((eq? (car expr) 'BitwiseXor)
+               (emit-binary-c-call "scheme_bitwise_xor" (cadr expr) (caddr expr) env si))
+
+              ((eq? (car expr) 'BitwiseNot)
+               (emit-unary-c-call "scheme_bitwise_not" (cadr expr) env si))
+
+              ((eq? (car expr) 'ArithmeticShift)
+               (emit-binary-c-call "scheme_arithmetic_shift" (cadr expr) (caddr expr) env si))
+
              ((eq? (car expr) 'Atan2)
               (emit-expr (cadr expr) env si)
               (emit-instructions (list (list 'movq '%rax (list 'offset si '%rbp))) port)
@@ -480,7 +507,7 @@
                                  port)
               (let ((label (gensym)))
                 (let ((local-count (calculate-stackmap-local-count))
-                      (arg-count (calculate-stackmap-arg-count (- si 16) 0)))
+                      (arg-count (calculate-stackmap-arg-count (- si 8) 0)))
                   (set-car! stackmaps-box (cons (list label local-count (car current-frame-size-in-words-box) arg-count) (car stackmaps-box))))
                 (emit-c-call-with-label "scheme_atan2" label port)))
 

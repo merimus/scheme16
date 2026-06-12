@@ -57,17 +57,23 @@
                                           ""))))
                   (substring 0 (+ slash-idx 1))))))))
 
-    ;; Convert library name (list of symbols) to file path part (e.g., (foo bar) -> "foo/bar")
+    ;; Convert library name (list of symbols/numbers) to file path part (e.g., (foo 64) -> "foo/64")
     (define (library-name->path name)
       (if (null? name)
           ""
           (letrec ((loop (lambda (lst)
                            (if (null? lst)
                                ""
-                               (if (null? (cdr lst))
-                                   (symbol->string (car lst))
-                                   (string-append (symbol->string (car lst))
-                                                  (string-append "/" (loop (cdr lst)))))))))
+                               (let ((element-str (let ((x (car lst)))
+                                                    (if (symbol? x)
+                                                        (symbol->string x)
+                                                        (if (number? x)
+                                                            (number->string x)
+                                                            (error 'library-name->path_expects_symbol_or_number x))))))
+                                 (if (null? (cdr lst))
+                                     element-str
+                                     (string-append element-str
+                                                    (string-append "/" (loop (cdr lst))))))))))
             (loop name))))
 
     ;; Locate a library file in load paths, trying both .sld and .scm extensions
@@ -181,14 +187,20 @@
             (visit-all (map (lambda (x) (car x)) graph))
             (reverse (car result-box))))))
 
-    ;; Convert library name to symbol prefix (e.g., (foo bar) -> lib_foo_bar_)
+    ;; Convert library name to symbol prefix (e.g., (foo 64) -> lib_foo_64_)
     (define (library-name->prefix name)
       (if (null? name)
           'lib_
           (letrec ((loop (lambda (lst)
                            (if (null? lst)
                                ""
-                               (string-append (symbol->string (car lst)) (string-append "_" (loop (cdr lst))))))))
+                               (let ((element-str (let ((x (car lst)))
+                                                    (if (symbol? x)
+                                                        (symbol->string x)
+                                                        (if (number? x)
+                                                            (number->string x)
+                                                            (error 'library-name->prefix_expects_symbol_or_number x))))))
+                                 (string-append element-str (string-append "_" (loop (cdr lst)))))))))
             (string->symbol (string-append "lib_" (loop name))))))
 
     ;; Find all variables defined in a list of expressions
@@ -429,7 +441,7 @@
                 (cons expr (extract-program-body (cdr exprs)))))))
 
     (define (library-primitive? sym)
-      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! string-append code->string command-line get-environment-variable file-exists? delete-file %primitive-call/cc fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %heap-ref %heap-set! %heap-ptr? %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else => sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-get-active-winds sys-set-active-winds!)))
+      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! string-append code->string command-line get-environment-variable file-exists? delete-file %primitive-call/cc fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %heap-ref %heap-set! %heap-ptr? %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else => %and %or %xor %not %ashift sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-get-active-winds sys-set-active-winds!)))
 
 
     ;; Check if library is a standard system library
@@ -515,10 +527,12 @@
                                                        (build-dep-list (cdr graph))))))))
                   (let ((dep-graph (build-dep-list loaded-graph)))
                     (let ((sorted-libs (topological-sort dep-graph)))
+                      (display "Sorted libs: " (current-error-port)) (write sorted-libs (current-error-port)) (newline (current-error-port))
                       (letrec ((process-libs (lambda (libs global-export-maps compiled-bodies)
                                                (if (null? libs)
                                                    (cons global-export-maps compiled-bodies)
                                                    (let ((lib (car libs)))
+                                                     (display "Processing lib: " (current-error-port)) (write lib (current-error-port)) (newline (current-error-port))
                                                      (if (system-library? lib)
                                                          (process-libs (cdr libs) global-export-maps compiled-bodies)
                                                          (let ((entry (assoc lib loaded-graph)))
@@ -555,9 +569,12 @@
                         (let ((res (process-libs sorted-libs '() '())))
                           (let ((global-export-maps (car res))
                                 (compiled-bodies (cdr res)))
+                            (display "Gathering program renames...\n" (current-error-port))
                             (let ((prog-renames (gather-import-renames prog-imports global-export-maps)))
+                              (display "Renaming program body...\n" (current-error-port))
                               (let ((preprocessed-prog (preprocess-program-includes prog-body (directory-part entry-file))))
                                 (let ((renamed-prog (rename-expr-list preprocessed-prog prog-renames '())))
+                                  (display "Done bundling program!\n" (current-error-port))
                                   (lib-append compiled-bodies renamed-prog))))))))))))
-            (error 'bundle-program_could_not_read_entry entry-file))))
-))
+             (error 'bundle-program_could_not_read_entry entry-file))))
+  ))

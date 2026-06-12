@@ -416,50 +416,17 @@ class SchemeBacktrace(gdb.Command):
             return
             
         frame_num = 0
+        frames = []
         while curr != 0:
             try:
                 ret_addr_bytes = inf.read_memory(callee_frame + 8, 8)
                 ret_addr = struct.unpack("<Q", ret_addr_bytes)[0]
             except Exception:
-                print("Failed to read return address.")
                 break
                 
-            sym_info = gdb.execute(f"info symbol {ret_addr}", to_string=True).strip()
-            if "No symbol" in sym_info:
-                sym_info = f"0x{ret_addr:x}"
-            else:
-                sym_info = sym_info.split()[0]
-                
-            sm = stackmaps.get(ret_addr, None)
-            if sm is not None:
-                local_count, frame_size, arg_count = sm
-                print(f"#{frame_num} RetAddr: 0x{ret_addr:x} ({sym_info})")
-                print(f"   Locals: {local_count}, FrameSize: {frame_size}, Args: {arg_count}")
-                
-                # Print active local slots
-                for j in range(local_count):
-                    try:
-                        slot_addr = curr - 8 * (j + 1)
-                        val_bytes = inf.read_memory(slot_addr, 8)
-                        val = struct.unpack("<q", val_bytes)[0]
-                        print(f"      Local[-{j+1}] (0x{slot_addr:x}): {decode_value(val)}")
-                    except Exception:
-                        print(f"      Local[-{j+1}] error reading slot")
-                        
-                # Print active argument slots
-                for j in range(arg_count):
-                    try:
-                        slot_addr = curr - 8 * (frame_size + 1 + j)
-                        val_bytes = inf.read_memory(slot_addr, 8)
-                        val = struct.unpack("<q", val_bytes)[0]
-                        print(f"      Arg[-{frame_size + 1 + j}] (0x{slot_addr:x}): {decode_value(val)}")
-                    except Exception:
-                        print(f"      Arg[-{frame_size + 1 + j}] error reading slot")
-            else:
-                print(f"#{frame_num} RetAddr: 0x{ret_addr:x} ({sym_info}) -- [No stackmap registered]")
+            frames.append((frame_num, ret_addr, curr, callee_frame))
                 
             if curr == stack_bottom:
-                print("Reached scheme_stack_bottom.")
                 break
                 
             callee_frame = curr
@@ -467,9 +434,56 @@ class SchemeBacktrace(gdb.Command):
                 curr_bytes = inf.read_memory(callee_frame, 8)
                 curr = struct.unpack("<Q", curr_bytes)[0]
             except Exception:
-                print("Failed to follow frame pointer chain.")
                 break
             frame_num += 1
+
+        total_frames = len(frames)
+        print(f"Total Scheme stack frames: {total_frames}")
+        
+        def print_frame_at_index(idx):
+            f_num, r_addr, frame_rbp, parent_rbp = frames[idx]
+            
+            sym_info = gdb.execute(f"info symbol {r_addr}", to_string=True).strip()
+            if "No symbol" in sym_info:
+                sym_info = f"0x{r_addr:x}"
+            else:
+                sym_info = sym_info.split()[0]
+                
+            sm = stackmaps.get(r_addr, None)
+            if sm is not None:
+                l_count, f_size, a_count = sm
+                print(f"#{f_num} RetAddr: 0x{r_addr:x} ({sym_info})")
+                print(f"   Locals: {l_count}, FrameSize: {f_size}, Args: {a_count}")
+                
+                for j in range(l_count):
+                    try:
+                        slot_addr = frame_rbp - 8 * (j + 1)
+                        val_bytes = inf.read_memory(slot_addr, 8)
+                        val = struct.unpack("<q", val_bytes)[0]
+                        print(f"      Local[-{j+1}] (0x{slot_addr:x}): {decode_value(val)}")
+                    except Exception:
+                        print(f"      Local[-{j+1}] error reading slot")
+                        
+                for j in range(a_count):
+                    try:
+                        slot_addr = frame_rbp - 8 * (f_size + 1 + j)
+                        val_bytes = inf.read_memory(slot_addr, 8)
+                        val = struct.unpack("<q", val_bytes)[0]
+                        print(f"      Arg[-{f_size + 1 + j}] (0x{slot_addr:x}): {decode_value(val)}")
+                    except Exception:
+                        print(f"      Arg[-{f_size + 1 + j}] error reading slot")
+            else:
+                print(f"#{f_num} RetAddr: 0x{r_addr:x} ({sym_info}) -- [No stackmap registered]")
+
+        if total_frames <= 60:
+            for i in range(total_frames):
+                print_frame_at_index(i)
+        else:
+            for i in range(30):
+                print_frame_at_index(i)
+            print(f"\n... [{total_frames - 60} frames omitted] ...\n")
+            for i in range(total_frames - 30, total_frames):
+                print_frame_at_index(i)
             
         print("--- Scheme Backtrace End ---")
 

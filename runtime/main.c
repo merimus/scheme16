@@ -170,6 +170,17 @@ void deregister_thread(thread_t* t) {
     }
     pthread_mutex_unlock(&thread_table_mutex);
 }
+void sigsegv_handler(int sig, siginfo_t* info, void* context) {
+    fprintf(stderr, "\n========================================\n");
+    fprintf(stderr, "FATAL: Segmentation Fault Intercepted!\n");
+    fprintf(stderr, "Fault Address: %p\n", info->si_addr);
+    fprintf(stderr, "========================================\n");
+    extern void scheme_trigger_stackmap_dump(void);
+    scheme_trigger_stackmap_dump();
+    fprintf(stderr, "========================================\n");
+    signal(SIGSEGV, SIG_DFL);
+    raise(SIGSEGV);
+}
 
 void sigusr1_handler(int sig, siginfo_t* info, void* context) {
     thread_t* self = current_thread_descriptor;
@@ -587,6 +598,58 @@ intptr_t scheme_modulo(intptr_t x, intptr_t y) {
     }
     return (intptr_t)(r << 3);
 }
+intptr_t scheme_bitwise_and(intptr_t a, intptr_t b) {
+    if ((a & 7) != 0 || (b & 7) != 0) {
+        fprintf(stderr, "Error: bitwise-and expects fixnums\n");
+        exit(1);
+    }
+    return a & b;
+}
+
+intptr_t scheme_bitwise_or(intptr_t a, intptr_t b) {
+    if ((a & 7) != 0 || (b & 7) != 0) {
+        fprintf(stderr, "Error: bitwise-or expects fixnums\n");
+        exit(1);
+    }
+    return a | b;
+}
+
+intptr_t scheme_bitwise_xor(intptr_t a, intptr_t b) {
+    if ((a & 7) != 0 || (b & 7) != 0) {
+        fprintf(stderr, "Error: bitwise-xor expects fixnums\n");
+        exit(1);
+    }
+    return a ^ b;
+}
+
+intptr_t scheme_bitwise_not(intptr_t a) {
+    if ((a & 7) != 0) {
+        fprintf(stderr, "Error: bitwise-not expects fixnum\n");
+        exit(1);
+    }
+    long val = a >> 3;
+    return (intptr_t)((~val) << 3);
+}
+
+intptr_t scheme_arithmetic_shift(intptr_t a, intptr_t b) {
+    if ((a & 7) != 0 || (b & 7) != 0) {
+        fprintf(stderr, "Error: arithmetic-shift expects fixnums\n");
+        exit(1);
+    }
+    long val = a >> 3;
+    long shift = b >> 3;
+    if (shift >= 0) {
+        if (shift >= 64) return 0;
+        return (intptr_t)((val << shift) << 3);
+    } else {
+        long rshift = -shift;
+        if (rshift >= 64) {
+            return (val < 0) ? (-1 << 3) : 0;
+        }
+        return (intptr_t)((val >> rshift) << 3);
+    }
+}
+
 
 intptr_t scheme_sin(intptr_t x) {
     if ((x & 7) == 1) {
@@ -1111,14 +1174,38 @@ stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
 
 void scheme_trigger_stackmap_dump() {
     void* rbp_val;
+    void* rsp_val;
     asm("movq %%rbp, %0" : "=r"(rbp_val));
+    asm("movq %%rsp, %0" : "=r"(rsp_val));
     
     printf("--- Stackmap Dump Start ---\n");
     
+    thread_t* t = current_thread_descriptor;
+    void* stack_bottom = t ? t->stack_bottom : (void*)UINTPTR_MAX;
+    
     void** callee_frame = (void**)rbp_val;
-    void** curr = (void**)callee_frame[0]; // Scheme frame
+    if ((uintptr_t)callee_frame & 7) {
+        printf("Corrupt RBP frame pointer (unaligned): %p\n", callee_frame);
+        return;
+    }
+    
+    if ((void*)callee_frame < rsp_val || (void*)callee_frame >= stack_bottom) {
+        printf("RBP frame pointer out of stack bounds: %p\n", callee_frame);
+        return;
+    }
+    
+    void** curr = (void**)callee_frame[0];
     
     while (curr != NULL) {
+        if ((uintptr_t)curr & 7) {
+            printf("Unbound or corrupt frame pointer (unaligned): %p\n", curr);
+            break;
+        }
+        if ((void*)curr <= (void*)callee_frame || (void*)curr > stack_bottom) {
+            printf("Frame pointer out of bounds or recursive cycle: %p\n", curr);
+            break;
+        }
+        
         void* ret_addr = callee_frame[1];
         stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
         
@@ -1129,6 +1216,10 @@ void scheme_trigger_stackmap_dump() {
             
             for (uint64_t j = 0; j < sm->local_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
+                if ((void*)slot_ptr >= (void*)curr || (void*)slot_ptr < (void*)rsp_val) {
+                    printf("  Local Slot index out of bounds: %p\n", slot_ptr);
+                    break;
+                }
                 intptr_t val = *slot_ptr;
                 if ((val & 7) == 1) {
                     printf("  Local Slot [-%ld] ROOT Pointer: ", j + 1);
@@ -1138,6 +1229,10 @@ void scheme_trigger_stackmap_dump() {
             }
             for (uint64_t j = 0; j < sm->arg_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - sm->frame_size_in_words - 1 - j;
+                if ((void*)slot_ptr >= (void*)curr || (void*)slot_ptr < (void*)rsp_val) {
+                    printf("  Arg Slot index out of bounds: %p\n", slot_ptr);
+                    break;
+                }
                 intptr_t val = *slot_ptr;
                 if ((val & 7) == 1) {
                     printf("  Arg Slot [-%ld] ROOT Pointer: ", sm->frame_size_in_words + 1 + j);
@@ -1147,7 +1242,7 @@ void scheme_trigger_stackmap_dump() {
             }
         }
         
-        if (curr == scheme_stack_bottom) {
+        if (curr == stack_bottom) {
             break;
         }
         callee_frame = curr;
@@ -1155,6 +1250,7 @@ void scheme_trigger_stackmap_dump() {
     }
     printf("--- Stackmap Dump End ---\n\n");
 }
+
 
 int is_valid_heap_address(uint8_t* ptr) {
     extern char __executable_start[];
@@ -2361,6 +2457,16 @@ int main(int argc, char** argv) {
     sigemptyset(&sa.sa_mask);
     if (sigaction(SIGUSR1, &sa, NULL) != 0) {
         perror("Failed to set up SIGUSR1 handler");
+        return 1;
+    }
+
+    extern void sigsegv_handler(int sig, siginfo_t* info, void* context);
+    struct sigaction sa_segv;
+    sa_segv.sa_sigaction = sigsegv_handler;
+    sa_segv.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa_segv.sa_mask);
+    if (sigaction(SIGSEGV, &sa_segv, NULL) != 0) {
+        perror("Failed to set up SIGSEGV handler");
         return 1;
     }
 

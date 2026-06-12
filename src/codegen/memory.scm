@@ -83,10 +83,13 @@
           
           ;; Overflow handler
           (list 'label label-overflow)
+          '(popq %r9)
+          '(popq %r8)
           '(movq %rsp %r12)
           '(andq (imm -16) %rsp)
           '(call "scheme_remembered_set_overflow")
           '(movq %r12 %rsp)
+          (list 'jmp label-no-barrier)
           
           (list 'label label-no-barrier))
          port)))

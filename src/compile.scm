@@ -248,6 +248,7 @@
                                                                (void)))))))))
                                  (number->string (lambda (n)
                                                     (cond
+                                                      ((= n -1152921504606846976) "-1152921504606846976")
                                                       ((= n 0) "0")
                                                       ((< n 0) (%string-append "-" (number->string (- 0 n))))
                                                       (else

@@ -1,8 +1,19 @@
 (define-library (scheme16 compat)
-  (export string-ref-int code->string read-file gensym flonum? flonum->string)
+  (export string-ref-int code->string read-file gensym flonum? flonum->string flonum->integer
+          %and %or %xor %not %ashift)
   (import (scheme base)
           (scheme file)
           (scheme read))
+  (cond-expand
+    (gauche
+     (import (gauche base))
+     (begin
+       (define (%and a b) (logand a b))
+       (define (%or a b) (logior a b))
+       (define (%xor a b) (logxor a b))
+       (define (%not a) (lognot a))
+       (define (%ashift a b) (ash a b))
+       (define (flonum->integer x) (exact (truncate x))))))
   (begin
     (define (flonum? x)
       (and (number? x) (not (exact? x))))

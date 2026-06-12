@@ -134,7 +134,8 @@ test: build/.verification_ok \
       build/thread_tests.passed \
       build/condvar_tests.passed \
       build/dynamic_wind_threads.passed \
-      build/match_tests.passed
+      build/match_tests.passed \
+      build/srfi143_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -189,6 +190,19 @@ build/match_tests.passed: build/test-match
 	@echo "--- Running Match Pattern Tests ---"
 	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/match_tests_run.log 2>&1
 	@echo "PASS: Match tests"
+	@touch $@
+
+# 12. SRFI-143 Tests
+build/test-srfi-143.s: tests/test-srfi-143.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+
+build/test-srfi-143: build/test-srfi-143.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/srfi143_tests.passed: build/test-srfi-143
+	@echo "--- Running SRFI-143 Fixnum Tests ---"
+	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/srfi143_tests_run.log 2>&1
+	@echo "PASS: SRFI-143 tests"
 	@touch $@
 
 # Benchmark Target

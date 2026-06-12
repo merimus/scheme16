@@ -281,6 +281,7 @@
 
 (define (number->string n)
   (cond
+    ((= n -1152921504606846976) "-1152921504606846976")
     ((= n 0) "0")
     ((< n 0) (string-append "-" (number->string (- 0 n))))
     (else
@@ -1068,3 +1069,9 @@
             (let ((new-val (converter (car val))))
               (set-car! cell new-val)
               new-val))))))
+
+(define (logand a b) (%and a b))
+(define (logior a b) (%or a b))
+(define (logxor a b) (%xor a b))
+(define (lognot a) (%not a))
+(define (ash a b) (%ashift a b))
