@@ -15,7 +15,8 @@ COMPILER_SOURCES = src/compile.scm \
                    src/codegen/stackmap.scm \
                    src/codegen/memory.scm \
                    src/codegen/arithmetic.scm \
-                   src/codegen/closure.scm
+                   src/codegen/closure.scm \
+                   src/codegen/lir.scm
 
 CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
                lazy process-context records file exceptions read write \
@@ -208,6 +209,11 @@ build/srfi143_tests.passed: build/test-srfi-143
 # Benchmark Target
 benchmark: build/stage3
 	@./tests/run-benchmarks.sh
+
+test-lir-unit:
+	$(GOSH) -Isrc tests/test-ast-lir-unit.scm
+	$(GOSH) -Isrc tests/test-ast-lir-sys.scm
+	$(GOSH) -Isrc tests/test-ast-lir-floats.scm
 
 clean:
 	rm -rf build/

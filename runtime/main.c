@@ -171,12 +171,19 @@ void deregister_thread(thread_t* t) {
     pthread_mutex_unlock(&thread_table_mutex);
 }
 void sigsegv_handler(int sig, siginfo_t* info, void* context) {
+    ucontext_t* uc = (ucontext_t*)context;
+    void* crashed_rbp = (void*)uc->uc_mcontext.gregs[REG_RBP];
+    void* crashed_rsp = (void*)uc->uc_mcontext.gregs[REG_RSP];
+    void* crashed_rip = (void*)uc->uc_mcontext.gregs[REG_RIP];
+
     fprintf(stderr, "\n========================================\n");
     fprintf(stderr, "FATAL: Segmentation Fault Intercepted!\n");
     fprintf(stderr, "Fault Address: %p\n", info->si_addr);
+    fprintf(stderr, "Fault Instruction (RIP): %p\n", crashed_rip);
+    fprintf(stderr, "Crashed RBP: %p, RSP: %p\n", crashed_rbp, crashed_rsp);
     fprintf(stderr, "========================================\n");
-    extern void scheme_trigger_stackmap_dump(void);
-    scheme_trigger_stackmap_dump();
+    extern void scheme_trigger_stackmap_dump_explicit(void* rbp_val, void* rsp_val);
+    scheme_trigger_stackmap_dump_explicit(crashed_rbp, crashed_rsp);
     fprintf(stderr, "========================================\n");
     signal(SIGSEGV, SIG_DFL);
     raise(SIGSEGV);
@@ -1172,36 +1179,25 @@ stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
     return NULL; // Not found
 }
 
-void scheme_trigger_stackmap_dump() {
-    void* rbp_val;
-    void* rsp_val;
-    asm("movq %%rbp, %0" : "=r"(rbp_val));
-    asm("movq %%rsp, %0" : "=r"(rsp_val));
-    
+void scheme_trigger_stackmap_dump_explicit(void* rbp_val, void* rsp_val) {
     printf("--- Stackmap Dump Start ---\n");
     
     thread_t* t = current_thread_descriptor;
     void* stack_bottom = t ? t->stack_bottom : (void*)UINTPTR_MAX;
     
     void** callee_frame = (void**)rbp_val;
-    if ((uintptr_t)callee_frame & 7) {
-        printf("Corrupt RBP frame pointer (unaligned): %p\n", callee_frame);
+    if (callee_frame == NULL) {
+        printf("--- Stackmap Dump End ---\n\n");
         return;
     }
-    
-    if ((void*)callee_frame < rsp_val || (void*)callee_frame >= stack_bottom) {
-        printf("RBP frame pointer out of stack bounds: %p\n", callee_frame);
-        return;
-    }
-    
-    void** curr = (void**)callee_frame[0];
+    void** curr = (void**)callee_frame[0]; // Scheme frame
     
     while (curr != NULL) {
         if ((uintptr_t)curr & 7) {
             printf("Unbound or corrupt frame pointer (unaligned): %p\n", curr);
             break;
         }
-        if ((void*)curr <= (void*)callee_frame || (void*)curr > stack_bottom) {
+        if ((void*)curr < rsp_val || (void*)curr > stack_bottom) {
             printf("Frame pointer out of bounds or recursive cycle: %p\n", curr);
             break;
         }
@@ -1216,7 +1212,7 @@ void scheme_trigger_stackmap_dump() {
             
             for (uint64_t j = 0; j < sm->local_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
-                if ((void*)slot_ptr >= (void*)curr || (void*)slot_ptr < (void*)rsp_val) {
+                if ((void*)slot_ptr >= (void*)curr || (void*)slot_ptr < rsp_val) {
                     printf("  Local Slot index out of bounds: %p\n", slot_ptr);
                     break;
                 }
@@ -1229,26 +1225,34 @@ void scheme_trigger_stackmap_dump() {
             }
             for (uint64_t j = 0; j < sm->arg_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - sm->frame_size_in_words - 1 - j;
-                if ((void*)slot_ptr >= (void*)curr || (void*)slot_ptr < (void*)rsp_val) {
+                if ((void*)slot_ptr >= (void*)curr || (void*)slot_ptr < rsp_val) {
                     printf("  Arg Slot index out of bounds: %p\n", slot_ptr);
                     break;
                 }
                 intptr_t val = *slot_ptr;
                 if ((val & 7) == 1) {
-                    printf("  Arg Slot [-%ld] ROOT Pointer: ", sm->frame_size_in_words + 1 + j);
+                    printf("  Arg Slot [-%ld] ROOT Pointer: ", j + 1);
                     print_value(val);
                     printf("\n");
                 }
             }
         }
         
-        if (curr == stack_bottom) {
+        if (curr[0] == stack_bottom || curr[0] == NULL) {
             break;
         }
         callee_frame = curr;
         curr = (void**)curr[0];
     }
     printf("--- Stackmap Dump End ---\n\n");
+}
+
+void scheme_trigger_stackmap_dump() {
+    void* rbp_val;
+    void* rsp_val;
+    asm("movq %%rbp, %0" : "=r"(rbp_val));
+    asm("movq %%rsp, %0" : "=r"(rsp_val));
+    scheme_trigger_stackmap_dump_explicit(rbp_val, rsp_val);
 }
 
 
@@ -1797,6 +1801,14 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
     void** curr = (void**)callee_frame[0]; // Scheme frame
     
     while (curr != NULL) {
+        void* saved_rbp = NULL;
+        if (((uintptr_t)curr & 7) == 0 && (uintptr_t)curr > 0x1000) {
+            saved_rbp = curr[0];
+        }
+        if (gc_verbose == 1) {
+            fprintf(stderr, "[GC Stack Walk Debug] curr=%p, saved_rbp=%p, ret_addr=%p\n", curr, saved_rbp, callee_frame[1]);
+            fflush(stderr);
+        }
         void* ret_addr = callee_frame[1];
         stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
         
@@ -2086,6 +2098,33 @@ void scheme_collect_garbage_internal() {
 }
 
 void scheme_collect_garbage() {
+    thread_t* self = current_thread_descriptor;
+    if (self) {
+        pthread_mutex_lock(&resume_mutex);
+        if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
+            self->state = THREAD_SUSPENDED;
+            
+            void* rbp_val;
+            void* rsp_val;
+            asm("movq %%rbp, %0" : "=r"(rbp_val));
+            asm("movq %%rsp, %0" : "=r"(rsp_val));
+            self->saved_rbp = rbp_val;
+            self->saved_rsp = rsp_val;
+            
+            sem_post(&suspend_ack_sem);
+            
+            while (self->state == THREAD_SUSPENDED) {
+                pthread_cond_wait(&resume_cond, &resume_mutex);
+            }
+            pthread_mutex_unlock(&resume_mutex);
+            
+            r15 = nursery_start;
+            r14 = nursery_end_effective;
+            return;
+        }
+        pthread_mutex_unlock(&resume_mutex);
+    }
+
     uint64_t total_nursery_size = 0;
     pthread_mutex_lock(&thread_table_mutex);
     for (int i = 0; i < active_thread_count; i++) {

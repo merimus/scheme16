@@ -462,10 +462,23 @@
 (define (caar x) (car (car x)))
 (define (cdar x) (cdr (car x)))
 
-(define (append lst1 lst2)
-  (if (null? lst1)
-      lst2
-      (cons (car lst1) (append (cdr lst1) lst2))))
+(define (%append-binary lst1 lst2)
+  (letrec ((loop (lambda (l acc)
+                   (if (null? l)
+                       acc
+                       (loop (cdr l) (cons (car l) acc))))))
+    (loop (reverse lst1) lst2)))
+
+(define (append . lists)
+  (if (null? lists)
+      '()
+      (letrec ((append-list
+                (lambda (lists)
+                  (if (null? (cdr lists))
+                      (car lists)
+                      (%append-binary (car lists) (append-list (cdr lists)))))))
+        (append-list lists))))
+
 
 (define (member x lst)
   (if (null? lst)

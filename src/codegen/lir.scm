@@ -1,0 +1,169 @@
+(define-library (codegen lir)
+  (export lir->assembly)
+  (import (scheme base)
+          (scheme match)
+          (scheme write)
+          (scheme cxr)
+          (scheme16 compat)
+          (codegen stackmap)
+          (codegen context))
+  (begin
+    (define (lir-flat-map proc lst)
+      (if (null? lst) '() (append (proc (car lst)) (lir-flat-map proc (cdr lst)))))
+
+    (define (lir->assembly-insn insn ctx)
+      (match insn
+        ;; 1. LIR Macro: Safepoint
+        (('safepoint label local-count frame-size arg-count)
+         (register-stackmap! (codegen-context-stackmaps ctx) label local-count frame-size arg-count)
+         (list (list 'comment (string-append "safepoint registered: " (symbol->string label)
+                                             " local-count=" (number->string local-count)
+                                             " frame-size=" (number->string frame-size)
+                                             " arg-count=" (number->string arg-count)))))
+
+        (('cooperative-gc-check label-no-gc local-count frame-size)
+         (let ((label-ret (gensym)))
+           (register-stackmap! (codegen-context-stackmaps ctx) label-ret local-count frame-size 0)
+           (list
+             '(raw "    movq gc_pending@gottpoff(%rip), %r11\n")
+             '(raw "    cmpl $0, %fs:(%r11)\n")
+             (list 'je label-no-gc)
+             '(movq %rsp %r12)
+             '(andq (imm -16) %rsp)
+             '(call "check_gc_pending")
+             (list 'label label-ret)
+             '(movq %r12 %rsp)
+             (list 'label label-no-gc))))
+
+        ;; 3. LIR Macro: C Call (Standard)
+        (('c-call func-name)
+         (list 
+           '(raw "    movq in_c_runtime@gottpoff(%rip), %r11\n")
+           '(raw "    movl $1, %fs:(%r11)\n")
+           '(movq %rsp %r12)
+           '(andq (imm -16) %rsp)
+           (list 'call func-name)
+           '(movq %r12 %rsp)
+           '(raw "    movq in_c_runtime@gottpoff(%rip), %r11\n")
+           '(raw "    movl $0, %fs:(%r11)\n")))
+
+        ;; 4. LIR Macro: C Call With Label
+        (('c-call-with-label func-name label local-count frame-size arg-count)
+         (register-stackmap! (codegen-context-stackmaps ctx) label local-count frame-size arg-count)
+         (list 
+           '(raw "    movq in_c_runtime@gottpoff(%rip), %r11\n")
+           '(raw "    movl $1, %fs:(%r11)\n")
+           '(movq %rsp %r12)
+           '(andq (imm -16) %rsp)
+           (list 'call func-name)
+           (list 'label label)
+           '(movq %r12 %rsp)
+           '(raw "    movq in_c_runtime@gottpoff(%rip), %r11\n")
+           '(raw "    movl $0, %fs:(%r11)\n")))
+
+        ;; 5. LIR Macro: C Call Blocking
+        (('c-call-blocking func-name label local-count frame-size arg-count)
+         (register-stackmap! (codegen-context-stackmaps ctx) label local-count frame-size arg-count)
+         (list 
+           '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11\n")
+           '(raw "    movq %fs:(%r11), %r11\n")
+           '(raw "    movq %rbp, 96(%r11)\n")
+           (list 'leaq (list 'offset label '%rip) '%rax)
+           '(raw "    movq %rax, 152(%r11)\n")
+           
+           '(pushq %rdi)
+           '(pushq %rsi)
+           '(pushq %rdx)
+           '(pushq %rcx)
+           '(pushq %r8)
+           '(pushq %r9)
+           
+           '(movq %rsp %r12)
+           '(andq (imm -16) %rsp)
+           '(call "scheme_enter_blocking_call")
+           '(movq %r12 %rsp)
+           
+           '(popq %r9)
+           '(popq %r8)
+           '(popq %rcx)
+           '(popq %rdx)
+           '(popq %rsi)
+           '(popq %rdi)
+           
+           '(movq %rsp %r12)
+           '(andq (imm -16) %rsp)
+           (list 'call func-name)
+           (list 'label label)
+           '(movq %r12 %rsp)
+           
+           '(pushq %rax)
+           '(movq %rsp %r12)
+           '(andq (imm -16) %rsp)
+           '(call "scheme_exit_blocking_call")
+           '(movq %r12 %rsp)
+           '(popq %rax)
+           
+           '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11\n")
+           '(raw "    movq %fs:(%r11), %r11\n")
+           '(raw "    movq $0, 96(%r11)\n")
+           '(raw "    movq $0, 152(%r11)\n")))
+
+        ;; 6. LIR Macro: GC Write Barrier
+        (('write-barrier val-reg slot-reg)
+         (let ((label-no-barrier (gensym))
+               (label-pop-done (gensym))
+               (label-overflow (gensym)))
+           (list
+             ;; 1. Check if written value is a heap pointer
+             (list 'movq val-reg '%r10)
+             '(andq (imm 7) %r10)
+             '(cmpq (imm 1) %r10)
+             (list 'jne label-no-barrier)
+             
+             ;; Preserve registers
+             '(pushq %r8)
+             '(pushq %r9)
+
+             ;; 2. Check if slot address is in Old Gen active space
+             '(raw "    movq old_gen_active_start@GOTPCREL(%rip), %r10\n")
+             (list 'cmpq '(offset 0 %r10) slot-reg)
+             (list 'jb label-pop-done)
+             '(raw "    movq old_gen_active_end@GOTPCREL(%rip), %r10\n")
+             (list 'cmpq '(offset 0 %r10) slot-reg)
+             (list 'jae label-pop-done)
+             
+             ;; 3. Record slot address in remembered_set
+             '(raw "    movq remembered_set_count@gottpoff(%rip), %r10\n")
+             '(raw "    movq %fs:(%r10), %r8\n")
+             '(raw "    movq remembered_set_capacity@gottpoff(%rip), %r9\n")
+             '(raw "    movq %fs:(%r9), %r9\n")
+             '(cmpq %r9 %r8)
+             (list 'jae label-overflow)
+             '(raw "    movq remembered_set@gottpoff(%rip), %r9\n")
+             '(raw "    movq %fs:(%r9), %r9\n")
+             (list 'movq slot-reg (list 'offset 0 '%r9 '%r8 8))
+             '(raw "    incq %fs:(%r10)\n")
+             
+             ;; Normal exit from barrier code: pop and done
+             (list 'label label-pop-done)
+             '(popq %r9)
+             '(popq %r8)
+             (list 'jmp label-no-barrier)
+             
+             ;; Overflow handler
+             (list 'label label-overflow)
+             '(movq %rsp %r12)
+             '(andq (imm -16) %rsp)
+             '(call "scheme_remembered_set_overflow")
+             '(movq %r12 %rsp)
+             
+             (list 'label label-no-barrier))))
+
+        ;; Default: 1-to-1 mapping for low level instructions
+        (else (list insn))))
+
+    (define (lir->assembly instructions ctx)
+      (lir-flat-map (lambda (insn)
+                      (lir->assembly-insn insn ctx))
+                    instructions))
+  ))
