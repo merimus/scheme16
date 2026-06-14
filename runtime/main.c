@@ -2391,6 +2391,14 @@ void dump_heap_allocation_profile(void) {
     free(stats);
 }
 
+void report_call_error(intptr_t val, int error_id) {
+    fprintf(stderr, "\n=== SCHEME CALL ERROR (ID: %d) ===\n", error_id);
+    fprintf(stderr, "Offending value (raw: %ld, hex: 0x%lx): ", (long)val, (unsigned long)val);
+    print_value(val);
+    fprintf(stderr, "\n");
+    exit(9999);
+}
+
 int main(int argc, char** argv) {
     atexit(dump_heap_allocation_profile);
     if (offsetof(thread_t, last_scheme_rbp) != 96) {
@@ -2612,6 +2620,7 @@ int main(int argc, char** argv) {
 #endif
     
     intptr_t val = safe_call_scheme_entry(scheme_entry, nursery_start, nursery_end_effective);
+    fprintf(stderr, "=== SCHEME ENTRY RETURNED: %ld (0x%lx) ===\n", (long)val, (unsigned long)val);
     if (val != 79) {
         print_value(val);
         printf("\n");

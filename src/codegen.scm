@@ -129,9 +129,12 @@
                 
                 ;; Write main procedure entry
                 (display "scheme_entry:\n" port)
-                (emit-instructions (list '(pushq %rbp)
-                                         '(movq %rsp %rbp)
-                                         (list 'subq (list 'imm (* main-word-count 8)) '%rsp)) port)
+                (let ((total-frame-size (* (+ main-word-count 1) 8)))
+                  (emit-instructions (list '(pushq %rbp)
+                                           '(movq %rsp %rbp)
+                                           (list 'subq (list 'imm total-frame-size) '%rsp)
+                                           (list 'movq '%r13 (list 'offset (- 0 total-frame-size) '%rbp))
+                                           '(movq %rbp %r13)) port))
                 ;; Initialize all main frame slots to void (19)
                 (let ((init-insts
                        (let loop ((i 1) (acc '()))
@@ -151,7 +154,8 @@
                 (emit-instructions main-assembly port)
                 
                 ;; Print main procedure epilogue
-                (emit-instructions (list '(movq %rbp %rsp)
+                (emit-instructions (list (list 'movq (list 'offset (- 0 (* (+ main-word-count 1) 8)) '%rbp) '%r13)
+                                         '(movq %rbp %rsp)
                                          '(popq %rbp)
                                          '(ret)) port)
                 

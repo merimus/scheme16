@@ -49,69 +49,8 @@ TEST_CASES=(
     "(let ((p1 (cons 1 2))) (let ((raw 42)) (let ((p2 (cons 3 4))) (let ((unused (trigger-stackmap-dump))) 99))))|--- Stackmap Dump Start ---
 Frame Safe Point RetAddr: 0xHEX
 Active Local Slots Count: 68, FrameSize: 68, ArgSlots: 0
-  Local Slot [-2] ROOT Pointer: #<procedure>
-  Local Slot [-3] ROOT Pointer: #<procedure>
-  Local Slot [-4] ROOT Pointer: #<procedure>
-  Local Slot [-5] ROOT Pointer: #<procedure>
-  Local Slot [-6] ROOT Pointer: #<procedure>
-  Local Slot [-7] ROOT Pointer: #<procedure>
-  Local Slot [-8] ROOT Pointer: #<procedure>
-  Local Slot [-9] ROOT Pointer: #<procedure>
-  Local Slot [-10] ROOT Pointer: #<procedure>
-  Local Slot [-11] ROOT Pointer: #<procedure>
-  Local Slot [-12] ROOT Pointer: #<procedure>
-  Local Slot [-13] ROOT Pointer: #<procedure>
-  Local Slot [-14] ROOT Pointer: #<procedure>
-  Local Slot [-15] ROOT Pointer: #<procedure>
-  Local Slot [-16] ROOT Pointer: #<procedure>
-  Local Slot [-17] ROOT Pointer: #<procedure>
-  Local Slot [-18] ROOT Pointer: #<procedure>
-  Local Slot [-19] ROOT Pointer: #<procedure>
-  Local Slot [-20] ROOT Pointer: #<procedure>
-  Local Slot [-21] ROOT Pointer: #<procedure>
-  Local Slot [-22] ROOT Pointer: #<procedure>
-  Local Slot [-23] ROOT Pointer: #<procedure>
-  Local Slot [-24] ROOT Pointer: #<procedure>
-  Local Slot [-25] ROOT Pointer: #<procedure>
-  Local Slot [-26] ROOT Pointer: #<procedure>
-  Local Slot [-27] ROOT Pointer: #<procedure>
-  Local Slot [-28] ROOT Pointer: #<procedure>
-  Local Slot [-29] ROOT Pointer: #<procedure>
-  Local Slot [-30] ROOT Pointer: #<procedure>
-  Local Slot [-31] ROOT Pointer: #<procedure>
-  Local Slot [-32] ROOT Pointer: #<procedure>
-  Local Slot [-33] ROOT Pointer: #<procedure>
-  Local Slot [-34] ROOT Pointer: #<procedure>
-  Local Slot [-35] ROOT Pointer: #<procedure>
-  Local Slot [-36] ROOT Pointer: #<procedure>
-  Local Slot [-37] ROOT Pointer: #<procedure>
-  Local Slot [-38] ROOT Pointer: #<procedure>
-  Local Slot [-39] ROOT Pointer: #<procedure>
-  Local Slot [-40] ROOT Pointer: #<procedure>
-  Local Slot [-41] ROOT Pointer: #<procedure>
-  Local Slot [-42] ROOT Pointer: #<procedure>
-  Local Slot [-43] ROOT Pointer: #<procedure>
-  Local Slot [-44] ROOT Pointer: #<procedure>
-  Local Slot [-45] ROOT Pointer: #<procedure>
-  Local Slot [-46] ROOT Pointer: #<procedure>
-  Local Slot [-47] ROOT Pointer: #<procedure>
-  Local Slot [-48] ROOT Pointer: #<procedure>
-  Local Slot [-49] ROOT Pointer: #<procedure>
-  Local Slot [-50] ROOT Pointer: #<procedure>
-  Local Slot [-51] ROOT Pointer: #<procedure>
-  Local Slot [-52] ROOT Pointer: #<procedure>
-  Local Slot [-53] ROOT Pointer: #<procedure>
-  Local Slot [-54] ROOT Pointer: #<procedure>
-  Local Slot [-55] ROOT Pointer: #<procedure>
-  Local Slot [-56] ROOT Pointer: #<procedure>
-  Local Slot [-57] ROOT Pointer: #<procedure>
-  Local Slot [-58] ROOT Pointer: #<procedure>
-  Local Slot [-59] ROOT Pointer: #<procedure>
-  Local Slot [-60] ROOT Pointer: #<procedure>
-  Local Slot [-61] ROOT Pointer: #<procedure>
-  Local Slot [-62] ROOT Pointer: #<procedure>
-  Local Slot [-63] ROOT Pointer: (1 . 2)
-  Local Slot [-65] ROOT Pointer: (3 . 4)
+  Local Slot [-2] ROOT Pointer: (1 . 2)
+  Local Slot [-4] ROOT Pointer: (3 . 4)
 --- Stackmap Dump End ---
 
 99"
@@ -175,6 +114,7 @@ Active Local Slots Count: 68, FrameSize: 68, ArgSlots: 0
     "(fl> 2.5 1.5)|#t"
     "(do ((i 0 (+ i 1)) (sum 0 (+ sum i))) ((= i 5) sum))|10"
     "(do ((i 1 (+ i 1))) ((> i 3) 'done))|done"
+    "(letrec ((f (lambda (x) (letrec ((g (lambda (y) (letrec ((h (lambda (z) (+ x (+ y z))))) (h 30))))) (g 20))))) (f 10))|60"
 )
 
 echo "Starting Scheme16 Bootstrapped (Stage 3) End-to-End Test Suite..."
