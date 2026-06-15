@@ -7,6 +7,7 @@ CFLAGS = -Wall -g -pthread
 COMPILER_SOURCES = src/compile.scm \
                    src/parse.scm \
                    src/simplify.scm \
+                   src/anf.scm \
                    src/analysis.scm \
                    src/codegen.scm \
                    src/macro.scm \

@@ -316,7 +316,7 @@ void resume_all_threads() {
 char* dynamic_symbols[MAX_DYNAMIC_SYMBOLS];
 int dynamic_symbols_count = 0;
 
-#define MAX_DYNAMIC_SO 256
+#define MAX_DYNAMIC_SO 1024
 uint64_t* dynamic_so_stackmaps[MAX_DYNAMIC_SO];
 uint64_t* dynamic_so_closure_maps[MAX_DYNAMIC_SO];
 int dynamic_so_count = 0;
@@ -2242,7 +2242,7 @@ void scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
 }
 
 intptr_t scheme_execute_repl_so(const char* so_path) {
-    void* handle = dlopen(so_path, RTLD_NOW | RTLD_GLOBAL);
+    void* handle = dlopen(so_path, RTLD_NOW | RTLD_LOCAL);
     if (!handle) {
         fprintf(stderr, "REPL Error: Failed to load shared library: %s\n", dlerror());
         return 79;
@@ -2254,12 +2254,11 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
         dlclose(handle);
         return 79;
     }
+    unlink(so_path);
     
     uint64_t* so_maps = (uint64_t*)dlsym(handle, "scheme_stackmaps");
     uint64_t* so_closure_maps = (uint64_t*)dlsym(handle, "scheme_closure_maps");
-    int registered_index = -1;
     if (so_maps && dynamic_so_count < MAX_DYNAMIC_SO) {
-        registered_index = dynamic_so_count;
         dynamic_so_stackmaps[dynamic_so_count] = so_maps;
         dynamic_so_closure_maps[dynamic_so_count] = so_closure_maps;
         dynamic_so_count++;
@@ -2269,11 +2268,6 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
     intptr_t val = safe_call_scheme_entry(entry, nursery_start, nursery_end_effective);
     scheme_stack_bottom = old_bottom;
     
-    if (registered_index != -1) {
-        dynamic_so_count--;
-    }
-    
-    dlclose(handle);
     return val;
 }
 
@@ -2558,10 +2552,19 @@ int main(int argc, char** argv) {
                 break;
             }
             
+            static int repl_counter = 0;
+            repl_counter++;
+            char scm_path[1024];
+            char s_path[1024];
+            char so_path[1024];
+            snprintf(scm_path, sizeof(scm_path), "build/repl_input_%d.scm", repl_counter);
+            snprintf(s_path, sizeof(s_path), "build/repl_tmp_%d.s", repl_counter);
+            snprintf(so_path, sizeof(so_path), "build/repl_tmp_%d.so", repl_counter);
+            
             // Write expression to input file
-            FILE* f = fopen("build/repl_input.scm", "w");
+            FILE* f = fopen(scm_path, "w");
             if (!f) {
-                perror("Error: Failed to open build/repl_input.scm");
+                perror("Error: Failed to open input file");
                 continue;
             }
             fprintf(f, "%s\n", input_buf);
@@ -2569,7 +2572,7 @@ int main(int argc, char** argv) {
             
             // Compile via current running executable
             char compile_cmd[2048];
-            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 %s < build/repl_input.scm > build/repl_tmp.s 2>build/repl_err.log", self_path);
+            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 %s < %s > %s 2>build/repl_err.log", self_path, scm_path, s_path);
             int status = system(compile_cmd);
             if (status != 0) {
                 fprintf(stderr, "Error: Compilation failed:\n");
@@ -2581,23 +2584,23 @@ int main(int argc, char** argv) {
                     }
                     fclose(err_f);
                 }
-                unlink("build/repl_input.scm");
+                unlink(scm_path);
                 continue;
             }
             
             // Link to shared library
             char gcc_cmd[2048];
-            snprintf(gcc_cmd, sizeof(gcc_cmd), "gcc -shared -fPIC -o build/repl_tmp.so build/repl_tmp.s 2>/dev/null");
+            snprintf(gcc_cmd, sizeof(gcc_cmd), "gcc -shared -fPIC -o %s %s 2>/dev/null", so_path, s_path);
             status = system(gcc_cmd);
             if (status != 0) {
                 fprintf(stderr, "Error: Linker failed.\n");
-                unlink("build/repl_input.scm");
-                unlink("build/repl_tmp.s");
+                unlink(scm_path);
+                unlink(s_path);
                 continue;
             }
             
             // Execute shared library
-            intptr_t res = scheme_execute_repl_so("build/repl_tmp.so");
+            intptr_t res = scheme_execute_repl_so(so_path);
             
             // Print result
             if (res != 79) { // 79 is #<void>
@@ -2606,9 +2609,9 @@ int main(int argc, char** argv) {
             }
             
             // Clean up temporary files
-            unlink("build/repl_input.scm");
-            unlink("build/repl_tmp.s");
-            unlink("build/repl_tmp.so");
+            unlink(scm_path);
+            unlink(s_path);
+            // so_path is unlinked internally by scheme_execute_repl_so
         }
         
         dump_heap_allocation_profile();

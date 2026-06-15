@@ -314,6 +314,7 @@
                             (let ((val (car pair))
                                   (lbl (cdr pair)))
                               (display "    .balign 8\n" port)
+                              (display "    .quad 134\n" port)
                               (display (string-append (symbol->string lbl) ":\n") port)
                               (display "    .double " port)
                               (cond
