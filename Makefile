@@ -17,7 +17,9 @@ COMPILER_SOURCES = src/compile.scm \
                    src/codegen/memory.scm \
                    src/codegen/arithmetic.scm \
                    src/codegen/closure.scm \
-                   src/codegen/lir.scm
+                   src/codegen/lir.scm \
+                   src/closure.scm \
+                   src/codegen/ast-lir.scm
 
 CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
                lazy process-context records file exceptions read write \

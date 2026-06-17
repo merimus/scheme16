@@ -1,0 +1,71 @@
+(import (scheme base)
+        (scheme write)
+        (scheme cxr)
+        (closure))
+
+(define (test-equal? name expected actual)
+  (if (equal? expected actual)
+      (display (string-append "PASS: " name "\n"))
+      (begin
+        (display (string-append "FAIL: " name "\n"))
+        (display "  Expected: ") (write expected) (newline)
+        (display "  Actual:   ") (write actual) (newline)
+        (error 'test_failed name))))
+
+;; 1. Simple expressions (no lambdas)
+(test-equal? "Atom Fixnum" '(Int 42) (closure-convert '(Int 42)))
+(test-equal? "Atom Var" '(Var x) (closure-convert '(Var x)))
+(test-equal? "Primitive App" '(App (Var +) ((Int 1) (Int 2)))
+             (closure-convert '(App (Var +) ((Int 1) (Int 2)))))
+
+;; 2. Generic application (not a primitive or known global)
+;; (App (Var f) ((Int 10))) -> (ClosureCall (Var f) ((Int 10)))
+(test-equal? "Closure call application"
+             '(ClosureCall (Var f) ((Int 10)))
+             (closure-convert '(App (Var f) ((Int 10)))))
+
+;; 3. Escaping lambda with no free variables
+;; (Lambda (x) (App (Var +) ((Var x) (Int 1))) () 16 #t)
+;; Should generate MakeClosure, and lift LambdaLabel with empty environment bindings
+(let ((res (closure-convert '(Program () (Lambda (x) (App (Var +) ((Var x) (Int 1))) () 16 #t)))))
+  (test-equal? "Program type" 'Program (car res))
+  (let ((bindings (cadr res))
+        (body (caddr res))
+        (lifted (cadddr res)))
+    (test-equal? "Body is MakeClosure" 'MakeClosure (car body))
+    (test-equal? "Number of lifted procedures" 1 (length lifted))
+    (let ((proc (car lifted)))
+      (test-equal? "Lifted proc is LambdaLabel" 'LambdaLabel (car proc))
+      (let ((label (cadr proc))
+            (args (caddr proc))
+            (proc-body (cadddr proc)))
+        (test-equal? "LambdaLabel args has env parameter" 2 (length args))
+        (test-equal? "LambdaLabel body has no environment binding Let" 'App (car proc-body))))))
+
+;; 4. Escaping lambda with free variables
+;; (Lambda (y) (App (Var +) ((Var x) (Var y))) (x) 16 #t)
+;; Should generate MakeClosure capturing x, and lift LambdaLabel accessing x via ClosureRef
+(let ((res (closure-convert '(Program () (Lambda (y) (App (Var +) ((Var x) (Var y))) (x) 16 #t)))))
+  (let ((body (caddr res))
+        (lifted (cadddr res)))
+    (test-equal? "Body is MakeClosure" 'MakeClosure (car body))
+    (let ((lbl (cadr body))
+          (cap-vars (caddr body)))
+      (test-equal? "MakeClosure captures x" '((Var x)) cap-vars)
+      (let ((proc (car lifted)))
+        (test-equal? "Lifted label matches MakeClosure label" lbl (cadr proc))
+        (let ((env-args (caddr proc))
+              (proc-body (cadddr proc)))
+          (test-equal? "Lifted args has env and y" 2 (length env-args))
+          (let ((env-var (car env-args))
+                (y-var (cadr env-args)))
+            (test-equal? "Lifted body has Let wrapping" 'Let (car proc-body))
+            (let ((bindings (cadr proc-body))
+                  (inner-body (caddr proc-body)))
+              (test-equal? "Let binds x" 'x (caar bindings))
+              (test-equal? "Let binding is ClosureRef on env-var"
+                           `(ClosureRef (Var ,env-var) 0)
+                           (cadr (car bindings)))
+              (test-equal? "Inner body is addition" 'App (car inner-body)))))))))
+
+(display "All closure unit tests passed successfully!\n")
