@@ -36,6 +36,7 @@
              (strings-box (list '()))
              (flonums-box (list '()))
              (symbols-box (list '()))
+             (globals-box (list '()))
              (sites-box (list '()))
              (ctx (make-codegen-context
                    lambdas-box
@@ -47,6 +48,7 @@
                    strings-box
                    flonums-box
                    symbols-box
+                   globals-box
                    sites-box)))
         
         (define (emit-escaped-string-payload val)
@@ -289,8 +291,30 @@
                               (display (string-append (symbol->string lbl) "_slot:\n") port)
                               (display "    .quad 0\n" port)))
                           (car symbols-box))
-                
-                ;; Print string literal data in .rodata
+                 
+                 ;; Print global slots in .data
+                 (display ".section .data\n" port)
+                 (for-each (lambda (pair)
+                             (let ((lbl (cdr pair)))
+                               (display "    .balign 8\n" port)
+                               (display (string-append (symbol->string lbl) "_slot:\n") port)
+                               (display "    .quad 79\n" port)))
+                           (car globals-box))
+
+                 ;; Print scheme_global_roots table
+                 (display ".globl scheme_global_roots\n" port)
+                 (display "scheme_global_roots:\n" port)
+                 (display "    .quad " port)
+                 (display (length (car globals-box)) port)
+                 (display "\n" port)
+                 (for-each (lambda (pair)
+                             (let ((lbl (cdr pair)))
+                               (display "    .quad " port)
+                               (display (string-append (symbol->string lbl) "_slot") port)
+                               (display "\n" port)))
+                           (car globals-box))
+                 
+                 ;; Print string literal data in .rodata
                 (display ".section .rodata\n" port)
                 (for-each (lambda (pair)
                             (let ((str (car pair))

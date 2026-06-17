@@ -38,6 +38,19 @@
              ((memq tag '(Int Flonum Char Bool LitStr LitSym Var Null Void))
               expr)
 
+             ((eq? tag 'Program)
+              (let ((bindings (cadr expr))
+                    (body (caddr expr)))
+                `(Program ,(map (lambda (b) (list (car b) (normalize (cadr b)))) bindings)
+                          ,(normalize body))))
+
+             ((eq? tag 'SetVar)
+              (let ((sym (cadr expr))
+                    (val (caddr expr)))
+                (normalize-name val
+                                (lambda (atom-val)
+                                  `(SetVar ,sym ,atom-val)))))
+
              ;; Conditional If
              ((eq? tag 'If)
               (let ((test (cadr expr))

@@ -182,6 +182,8 @@
          (match (assoc sym env)
            ((_ 'stack offset)
             (list 'offset offset '%rbp))
+           ((_ 'global label)
+            (list 'offset (string-append (symbol->string label) "_slot") '%rip))
            (_ #f)))
         (('Int val)
          (list 'imm (fixnum-immediate-string val)))
@@ -204,6 +206,8 @@
                     (match (assoc sym env)
                       ((_ 'stack offset)
                        (list (list 'movq (list 'offset offset '%rbp) reg)))
+                      ((_ 'global label)
+                       (list (list 'movq (list 'offset (string-append (symbol->string label) "_slot") '%rip) reg)))
                       ((_ 'env offset)
                        (list '(movq (offset -8 %rbp) %r11)
                              (list 'movq (list 'offset offset '%r11) reg)))
@@ -506,6 +510,20 @@
                 (set-car! symbols-list (cons (cons sym new-lbl) (car symbols-list)))
                 new-lbl)))))
 
+    (define (register-global-variable! sym ctx)
+      (let ((globals-list (codegen-context-globals-list ctx)))
+        (let ((lbl (letrec ((loop (lambda (lst)
+                                    (cond
+                                      ((null? lst) #f)
+                                      ((eq? (caar lst) sym) (cdar lst))
+                                      (else (loop (cdr lst)))))))
+                     (loop (car globals-list)))))
+          (if lbl
+              lbl
+              (let ((new-lbl (gensym)))
+                (set-car! globals-list (cons (cons sym new-lbl) (car globals-list)))
+                new-lbl)))))
+
     (define (get-allocation-site-id type ctx)
       (let ((proc-label (car (codegen-context-current-proc ctx)))
             (sites-box (codegen-context-allocation-sites ctx)))
@@ -558,8 +576,9 @@
                                                   (loop (cdr fvs) (+ env-idx 1)))))))))
                (parent-depth (let ((b (assoc '*current-depth* env)))
                                (if b (cdr b) 0)))
+               (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (eq? (cadr b) 'global))) env))
                (lambda-env (cons (cons '*current-depth* (+ parent-depth 1))
-                                 (append arg-bindings fv-bindings))))
+                                 (append arg-bindings (append fv-bindings globals)))))
           (set-car! lambdas-to-emit-box
                     (cons (list label
                                 (lambda ()
@@ -645,8 +664,9 @@
                                                    (loop (cdr fvs) (+ env-idx 1)))))))))
                (parent-depth (let ((b (assoc '*current-depth* env)))
                                (if b (cdr b) 0)))
+               (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (eq? (cadr b) 'global))) env))
                (lambda-env (cons (cons '*current-depth* (+ parent-depth 1))
-                                 (append arg-bindings fv-bindings))))
+                                 (append arg-bindings (append fv-bindings globals)))))
           (set-car! lambdas-to-emit-box
                     (cons (list label
                                 (lambda ()
@@ -818,6 +838,25 @@
             (error "Stack Overflow: offset out of bounds" (list 'si si 'frame-size-words frame-size-words 'expr expr))
             #f))
       (match expr
+        (('Program bindings body)
+         (let* ((global-env (map (lambda (b)
+                                   (let* ((name (car b))
+                                          (label (register-global-variable! name ctx)))
+                                     (list name 'global label)))
+                                 bindings))
+                (extended-env (append global-env env)))
+           (let ((init-lir (append-map (lambda (b)
+                                         (let* ((name (car b))
+                                                (val (cadr b))
+                                                (g-binding (assoc name global-env))
+                                                (label (caddr g-binding)))
+                                           (append (expr->lir val extended-env si ctx #f)
+                                                   (list (list 'comment (string-append "initialize global var '" (symbol->string name) "'"))
+                                                         (list 'movq '%rax (list 'offset (string-append (symbol->string label) "_slot") '%rip))))))
+                                       bindings))
+                 (body-lir (expr->lir body extended-env si ctx tail?)))
+             (append init-lir body-lir))))
+
         (('Int val)
          (list (list 'movq (list 'imm (fixnum-immediate-string val)) '%rax)))
 
@@ -832,6 +871,9 @@
            ((_ 'stack offset)
             (list (list 'comment (string-append "read var '" (symbol->string sym) "' from stack slot " (number->string offset)))
                   (list 'movq (list 'offset offset '%rbp) '%rax)))
+           ((_ 'global label)
+            (list (list 'comment (string-append "read global var '" (symbol->string sym) "' from global slot " (symbol->string label)))
+                  (list 'movq (list 'offset (string-append (symbol->string label) "_slot") '%rip) '%rax)))
            ((_ 'env offset)
             (list (list 'comment (string-append "read captured var '" (symbol->string sym) "' from env slot " (number->string offset)))
                   '(movq (offset -8 %rbp) %r11)
@@ -878,6 +920,22 @@
                       (loop rest-bs
                             (- current-si 8)
                             (append acc val-lir store-lir)))))))))
+
+        (('SetVar sym val)
+         (let ((val-lir (atom->lir val '%rax env ctx)))
+           (match (assoc sym env)
+             ((_ 'global label)
+              (append val-lir
+                      (list (list 'movq '%rax (list 'offset (string-append (symbol->string label) "_slot") '%rip)))))
+             ((_ 'stack offset)
+              (append val-lir
+                      (list (list 'movq '%rax (list 'offset offset '%rbp)))))
+             ((_ 'env offset)
+              (append val-lir
+                      (list '(movq (offset -8 %rbp) %r11)
+                            (list 'movq '%rax (list 'offset offset '%r11)))))
+             (b
+              (error "ast->lir: SetVar on unbound or wrong type" sym b)))))
 
         (('Plus left right)
          (match right

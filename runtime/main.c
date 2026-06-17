@@ -88,6 +88,7 @@ typedef struct {
 // Extern metadata and frame trackers
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
 extern uint64_t scheme_stackmaps[];
+extern intptr_t* scheme_global_roots[];
 __thread void* scheme_stack_bottom = NULL;
 intptr_t scheme_entry_frame_size = 0;
 void scheme_collect_garbage(void);
@@ -1926,6 +1927,17 @@ void scheme_collect_garbage_internal() {
             rbp_val = t->saved_rbp;
         }
         trace_stack_for_thread(t, rbp_val);
+    }
+
+    // Scan global roots
+    intptr_t global_roots_count = (intptr_t)scheme_global_roots[0];
+    for (intptr_t i = 1; i <= global_roots_count; i++) {
+        intptr_t* root_ptr = scheme_global_roots[i];
+        intptr_t val = *root_ptr;
+        if (is_heap_ptr(val)) {
+            validate_heap_pointer(val, "global variable root during GC", root_ptr);
+            *root_ptr = forward(val);
+        }
     }
 
     // 1.5 Walk Remembered Set (Minor GC only) of all active threads
