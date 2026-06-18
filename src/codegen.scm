@@ -37,6 +37,7 @@
              (flonums-box (list '()))
              (symbols-box (list '()))
              (globals-box (list '()))
+             (static-closures-box (list '()))
              (sites-box (list '()))
              (ctx (make-codegen-context
                    lambdas-box
@@ -49,6 +50,7 @@
                    flonums-box
                    symbols-box
                    globals-box
+                   static-closures-box
                    sites-box)))
         
         (define (emit-escaped-string-payload val)
@@ -313,6 +315,23 @@
                                (display (string-append (symbol->string lbl) "_slot") port)
                                (display "\n" port)))
                            (car globals-box))
+                 
+                  ;; Print static closures in .data
+                  (display ".section .data\n" port)
+                  (for-each (lambda (entry)
+                              (let ((code-lbl (car entry))
+                                    (static-lbl (cadr entry))
+                                    (header-val (caddr entry)))
+                                (display "    .balign 8\n" port)
+                                (display (string-append (symbol->string static-lbl) "_header:\n") port)
+                                (display "    .quad " port)
+                                (display header-val port)
+                                (display "\n" port)
+                                (display (string-append (symbol->string static-lbl) ":\n") port)
+                                (display "    .quad " port)
+                                (display code-lbl port)
+                                (display "\n" port)))
+                            (car (codegen-context-static-closures-list ctx)))
                  
                  ;; Print string literal data in .rodata
                 (display ".section .rodata\n" port)
