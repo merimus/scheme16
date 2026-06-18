@@ -10,43 +10,43 @@ This report tracks the performance of the Scheme16 compiler compared to Chez Sch
 
 | Benchmark | Chez Scheme (s) | Scheme16 Baseline (s) | Baseline Speedup (s16/chez) | Scheme16 Optimized (s) | Optimized Speedup (s16/chez) | Status/Change |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **tak** | 0.137 | 0.015 | 0.11x | 0.015 | 0.11x | Scheme16 is ~9x faster |
-| **takl** | 0.122 | 0.013 | 0.11x | 0.011 | 0.09x | Scheme16 is ~11x faster |
-| **div** | 0.277 | 0.519 | 1.87x | 0.486 | 1.75x | Optimized |
-| **destruct** | 0.144 | 0.066 | 0.46x | 0.060 | 0.42x | Scheme16 is ~2.4x faster |
-| **deriv** | 0.172 | 0.260 | 1.51x | 0.244 | 1.41x | Optimized |
-| **nqueens** | 0.582 | 2.617 | 4.50x | 2.179 | 3.75x | **Optimized** (Static Closed Closures) |
-| **ctak_gc** | 0.119 | 0.595 | 5.00x | 0.599 | 5.04x | Heap copy intensive |
-| **nboyer** | 0.146 | 0.028 | 0.19x | 0.022 | 0.15x | Scheme16 is ~6.6x faster |
-| **sboyer** | 0.145 | 0.022 | 0.15x | 0.023 | 0.16x | Scheme16 is ~6x faster |
-| **mazefun** | 0.365 | 0.806 | 2.21x | 0.772 | 2.11x | No change |
-| **nestedloop** | 0.330 | 1.021 | 3.09x | 0.911 | 2.76x | **Optimized** (Static Closed Closures) |
-| **paraffins** | 0.224 | 0.676 | 3.02x | 0.919 | 4.10x | No change |
-| **puzzle** | 0.392 | 0.439 | 1.12x | 0.421 | 1.07x | No change |
-| **dderiv** | 0.138 | 0.036 | 0.26x | 0.034 | 0.25x | Scheme16 is ~4x faster |
-| **fft** | 0.161 | 0.039 | 0.24x | 0.040 | 0.25x | Scheme16 is ~4x faster |
-| **sort1** | 0.134 | 0.009 | 0.07x | 0.008 | 0.06x | Scheme16 is ~16x faster |
-| **triangle** | 0.141 | 0.004 | 0.03x | 0.004 | 0.03x | Scheme16 is ~35x faster |
+| **tak** | 0.122 | 0.015 | 0.12x | 0.016 | 0.13x | Scheme16 is ~7.6x faster |
+| **takl** | 0.119 | 0.013 | 0.11x | 0.013 | 0.11x | Scheme16 is ~9.1x faster |
+| **div** | 0.269 | 0.519 | 1.93x | 0.492 | 1.83x | Optimized |
+| **destruct** | 0.156 | 0.066 | 0.42x | 0.059 | 0.38x | Scheme16 is ~2.6x faster |
+| **deriv** | 0.170 | 0.260 | 1.53x | 0.206 | 1.21x | Optimized |
+| **nqueens** | 0.522 | 2.617 | 5.01x | 1.798 | 3.44x | **Optimized** (High-Order Inlining) |
+| **ctak_gc** | 0.112 | 0.595 | 5.31x | 0.537 | 4.80x | Heap copy intensive |
+| **nboyer** | 0.141 | 0.028 | 0.20x | 0.021 | 0.15x | Scheme16 is ~6.7x faster |
+| **sboyer** | 0.128 | 0.022 | 0.17x | 0.021 | 0.16x | Scheme16 is ~6x faster |
+| **mazefun** | 0.344 | 0.806 | 2.34x | 0.684 | 1.99x | **Optimized** (High-Order Inlining) |
+| **nestedloop** | 0.325 | 1.021 | 3.14x | 0.850 | 2.62x | **Optimized** (Static Closed Closures) |
+| **paraffins** | 0.186 | 0.676 | 3.63x | 0.570 | 3.07x | **Optimized** (High-Order Inlining) |
+| **puzzle** | 0.360 | 0.439 | 1.22x | 0.388 | 1.08x | Optimized |
+| **dderiv** | 0.126 | 0.036 | 0.29x | 0.035 | 0.27x | Scheme16 is ~3.6x faster |
+| **fft** | 0.148 | 0.039 | 0.26x | 0.039 | 0.26x | Scheme16 is ~3.8x faster |
+| **sort1** | 0.113 | 0.009 | 0.08x | 0.009 | 0.08x | Scheme16 is ~12.5x faster |
+| **triangle** | 0.116 | 0.004 | 0.03x | 0.005 | 0.04x | Scheme16 is ~23x faster |
 
 ### Parallel Scaling Benchmarks (Thread scaling)
 
 | Benchmark | Threads | Chez Scheme (s) | Scheme16 Optimized (s) | Speedup (s16/chez) | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **pmc_pi** | 1 | 9.790 | 4.312 | 0.44x | Scheme16 is ~2.2x faster |
-| | 2 | 5.092 | 2.220 | 0.44x | Scheme16 is ~2.3x faster |
-| | 4 | 2.914 | 1.145 | 0.39x | Scheme16 is ~2.5x faster |
-| | 8 | 1.938 | 0.688 | 0.36x | Scheme16 is ~2.8x faster |
-| | 16 | 1.585 | 0.513 | 0.32x | Scheme16 is ~3x faster |
-| **pmerge_sort**| 1 | 1.318 | 1.606 | 1.22x | |
-| | 2 | 0.905 | 1.020 | 1.13x | |
-| | 4 | 0.714 | 0.639 | 0.90x | Scheme16 is faster |
-| | 8 | 0.666 | 0.531 | 0.80x | Scheme16 is faster |
-| | 16 | 0.655 | 0.507 | 0.77x | Scheme16 is faster |
-| **pprimes** | 1 | 0.888 | 0.857 | 0.97x | Scheme16 is faster |
-| | 2 | 0.526 | 0.444 | 0.84x | Scheme16 is faster |
-| | 4 | 0.335 | 0.221 | 0.66x | Scheme16 is ~1.5x faster |
-| | 8 | 0.252 | 0.142 | 0.57x | Scheme16 is ~1.8x faster |
-| | 16 | 0.206 | 0.100 | 0.49x | Scheme16 is ~2x faster |
+| **pmc_pi** | 1 | 9.062 | 4.104 | 0.45x | Scheme16 is ~2.2x faster |
+| | 2 | 4.880 | 2.096 | 0.43x | Scheme16 is ~2.3x faster |
+| | 4 | 2.672 | 1.099 | 0.41x | Scheme16 is ~2.4x faster |
+| | 8 | 1.721 | 0.668 | 0.39x | Scheme16 is ~2.6x faster |
+| | 16 | 1.415 | 0.483 | 0.34x | Scheme16 is ~2.9x faster |
+| **pmerge_sort**| 1 | 1.207 | 1.453 | 1.20x | |
+| | 2 | 0.890 | 0.869 | 0.98x | Scheme16 is faster |
+| | 4 | 0.700 | 0.601 | 0.86x | Scheme16 is faster |
+| | 8 | 0.631 | 0.505 | 0.80x | Scheme16 is faster |
+| | 16 | 0.603 | 0.468 | 0.78x | Scheme16 is faster |
+| **pprimes** | 1 | 0.816 | 0.807 | 0.99x | Scheme16 is faster |
+| | 2 | 0.496 | 0.410 | 0.83x | Scheme16 is faster |
+| | 4 | 0.297 | 0.223 | 0.75x | Scheme16 is ~1.3x faster |
+| | 8 | 0.222 | 0.125 | 0.56x | Scheme16 is ~1.8x faster |
+| | 16 | 0.191 | 0.097 | 0.51x | Scheme16 is ~2x faster |
 
 ---
 
@@ -78,6 +78,10 @@ This report tracks the performance of the Scheme16 compiler compared to Chez Sch
 3. **Static Closed Closures Optimization** (`src/codegen/ast-lir.scm`):
    - Closed closures (closures with no free variables, i.e., `fvs` is empty) are pre-allocated statically in the `.data` segment.
    - Bypasses heap allocation (`MakeClosure` memory layout creation, GC checking) and yields a pre-allocated tagged pointer to the closure, significantly reducing allocation pressure and GC times.
+4. **High-Order Function Specialization & Inlining** (`src/simplify.scm`):
+   - Statically intercepts calls to `map`, `for-each`, `foldl`, and `for` passing immediate `lambda` procedures.
+   - Rewrites these calls in the AST to specialized local recursive loop functions (implemented via nested `Letrec` and `Let` bindings) calling the lambda body directly.
+   - Completely eliminates the overhead of dynamic closure allocations and variable lookup environments for high-order standard library iterators, resulting in dramatic execution speedups (e.g. 15-38% on `nqueens`, `mazefun`, and `paraffins`).
 
 ---
 
@@ -87,4 +91,6 @@ This report tracks the performance of the Scheme16 compiler compared to Chez Sch
   - Implemented optimized `equal?` with `eqv?` fast path in `src/scheme/base.scm`.
   - Implemented single-argument `Jump` target optimization in `src/codegen/ast-lir.scm` to eliminate redundant temporary stack slot writes.
   - Implemented **Static Closed Closures Optimization** in `src/codegen/ast-lir.scm`, `src/codegen/context.scm`, and `src/codegen.scm` to allocate closed lambdas statically in the `.data` section.
+  - Implemented **High-Order Function Specialization & Inlining** in `src/simplify.scm` for library functions `map`, `for-each`, `foldl`, and `for`, bypassing runtime closure allocation entirely.
   - Successfully verified self-hosting Stage 3 binary equivalence and validated all compliance and threading suites.
+
