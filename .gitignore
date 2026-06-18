@@ -23,3 +23,8 @@ r7rs.pdf
 
 # Scratch and debugging scripts
 scratch/
+
+# Python cache
+__pycache__/
+**/__pycache__/
+*.pyc

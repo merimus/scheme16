@@ -9,7 +9,14 @@
           (codegen context))
   (begin
     (define (lir-flat-map proc lst)
-      (if (null? lst) '() (append (proc (car lst)) (lir-flat-map proc (cdr lst)))))
+      (letrec ((append-reverse (lambda (l acc)
+                                 (if (null? l)
+                                     acc
+                                     (append-reverse (cdr l) (cons (car l) acc))))))
+        (let loop ((l lst) (acc '()))
+          (if (null? l)
+              (reverse acc)
+              (loop (cdr l) (append-reverse (proc (car l)) acc))))))
 
     (define (lir->assembly-insn insn ctx)
       (match insn

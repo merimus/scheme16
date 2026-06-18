@@ -171,10 +171,10 @@ run_test_case() {
     local expr=$(echo "$test_case" | cut -d'|' -f1)
     local expected=$(echo "$test_case" | cut -d'|' -f2-)
     
-    local scm_file="build/temp_${i}.scm"
-    local s_file="build/temp_${i}.s"
-    local bin_file="build/temp_${i}_bin"
-    local log_file="build/temp_${i}.log"
+    local scm_file="build/temp_host_${i}.scm"
+    local s_file="build/temp_host_${i}.s"
+    local bin_file="build/temp_host_${i}_bin"
+    local log_file="build/temp_host_${i}.log"
     
     echo "$expr" > "$scm_file"
     
@@ -249,7 +249,7 @@ log_files=()
 # Launch all tests in parallel
 for i in "${!TEST_CASES[@]}"; do
     run_test_case "$i" "${TEST_CASES[$i]}" &
-    log_files+=("build/temp_${i}.log")
+    log_files+=("build/temp_host_${i}.log")
 done
 
 # Wait for all tests to complete

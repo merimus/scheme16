@@ -165,6 +165,19 @@
                               (else
                                `(ClosureCall ,converted-proc ,converted-args))))))
 
+                       ;; JoinLabel
+                       ((eq? tag 'JoinLabel)
+                        (let ((lbl (cadr expr))
+                              (params (caddr expr))
+                              (body (cadddr expr)))
+                          `(JoinLabel ,lbl ,params ,(cc-rec body local-procs))))
+
+                       ;; Jump
+                       ((eq? tag 'Jump)
+                        (let ((proc (cadr expr))
+                              (args (caddr expr)))
+                          `(Jump ,proc ,(map (lambda (x) (cc-rec x local-procs)) args))))
+
                        ;; 10. Fallback for primitives and sequences
                        (else
                          (cons tag (map (lambda (x) (cc-rec x local-procs)) (cdr expr)))))))))))

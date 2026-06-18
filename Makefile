@@ -19,6 +19,7 @@ COMPILER_SOURCES = src/compile.scm \
                    src/codegen/closure.scm \
                    src/codegen/lir.scm \
                    src/closure.scm \
+                   src/contify.scm \
                    src/codegen/ast-lir.scm
 
 CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
@@ -139,7 +140,8 @@ test: build/.verification_ok \
       build/condvar_tests.passed \
       build/dynamic_wind_threads.passed \
       build/match_tests.passed \
-      build/srfi143_tests.passed
+      build/srfi143_tests.passed \
+      build/contify_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -207,6 +209,11 @@ build/srfi143_tests.passed: build/test-srfi-143
 	@echo "--- Running SRFI-143 Fixnum Tests ---"
 	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/srfi143_tests_run.log 2>&1
 	@echo "PASS: SRFI-143 tests"
+	@touch $@
+
+build/contify_tests.passed: tests/test-contify.scm src/contify.scm | build-dir
+	@echo "--- Running Contification Unit Tests ---"
+	$(GOSH) -Isrc $<
 	@touch $@
 
 # Benchmark Target

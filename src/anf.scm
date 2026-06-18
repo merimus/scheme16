@@ -79,6 +79,19 @@
                     (rest (cddddr expr)))
                 `(LambdaRest ,fixed ,rest-arg ,(normalize body) ,@rest)))
 
+             ((eq? tag 'JoinLabel)
+              (let ((lbl (cadr expr))
+                    (params (caddr expr))
+                    (body (cadddr expr)))
+                `(JoinLabel ,lbl ,params ,(normalize body))))
+
+             ((eq? tag 'Jump)
+              (let ((lbl (cadr expr))
+                    (args (caddr expr)))
+                (normalize-name-list args
+                                     (lambda (atom-args)
+                                       `(Jump ,lbl ,atom-args)))))
+
              ;; Let
              ((eq? tag 'Let)
               (let ((bindings (cadr expr))

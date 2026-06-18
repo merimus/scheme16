@@ -159,19 +159,21 @@ run_test_case() {
     local expr=$(echo "$test_case" | cut -d'|' -f1)
     local expected=$(echo "$test_case" | cut -d'|' -f2-)
     
-    local scm_file="build/temp_${i}.scm"
-    local s_file="build/temp_${i}.s"
-    local bin_file="build/temp_${i}_bin"
-    local log_file="build/temp_${i}.log"
+    local scm_file="build/temp_boot_${i}.scm"
+    local s_file="build/temp_boot_${i}.s"
+    local bin_file="build/temp_boot_${i}_bin"
+    local log_file="build/temp_boot_${i}.log"
     
     echo "$expr" > "$scm_file"
     
     # Compile using bootstrapped Stage 3 compiler
     if ! SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 < "$scm_file" > "$s_file" 2> "$log_file"; then
+        local err_msg
+        err_msg=$(cat "$log_file")
         {
             echo "FAIL: $expr"
             echo "--- Compiler Stderr ---"
-            cat "$log_file"
+            echo "$err_msg"
             echo "-----------------------"
         } > "$log_file"
         rm -f "$scm_file" "$s_file"
@@ -180,10 +182,12 @@ run_test_case() {
     
     # Link with GCC
     if ! gcc -Wall -pthread -no-pie -rdynamic build/runtime.o "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
+        local err_msg
+        err_msg=$(cat "$log_file")
         {
             echo "FAIL: $expr"
             echo "--- Linker Stderr ---"
-            cat "$log_file"
+            echo "$err_msg"
             echo "---------------------"
         } > "$log_file"
         rm -f "$scm_file" "$s_file"
@@ -193,10 +197,12 @@ run_test_case() {
     # Run native binary
     local output
     if ! output=$(echo "(1 . 2)" | SCHEME16_NURSERY_SIZE=4194304 SCHEME16_OLD_GEN_SIZE=16777216 timeout 10s "./$bin_file" 2>> "$log_file" | sed -E 's/RetAddr: 0x[0-9a-f]+/RetAddr: 0xHEX/'); then
+        local err_msg
+        err_msg=$(cat "$log_file")
         {
             echo "FAIL: $expr"
             echo "--- Runtime Stderr ---"
-            cat "$log_file"
+            echo "$err_msg"
             echo "----------------------"
         } > "$log_file"
         rm -f "$scm_file" "$s_file" "$bin_file"
@@ -231,7 +237,7 @@ log_files=()
 # Launch all tests in parallel
 for i in "${!TEST_CASES[@]}"; do
     run_test_case "$i" "${TEST_CASES[$i]}" &
-    log_files+=("build/temp_${i}.log")
+    log_files+=("build/temp_boot_${i}.log")
 done
 
 # Wait for all tests to complete
