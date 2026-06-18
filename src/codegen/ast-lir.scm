@@ -2410,22 +2410,31 @@
                                  (car lst))
                                 (else (loop-env (cdr lst))))))
                 (lbl (caddr jp-binding))
-                (param-bindings (reverse (cadddr jp-binding)))
-                (eval-args-lir (emit-app-eval-args-lir args env si ctx))
-                (copy-lir (let loop-copy ((idx 0) (pbs param-bindings) (c-acc '()))
-                            (if (null? pbs)
-                                c-acc
-                                (let* ((pb (car pbs))
-                                       (p-si (caddr pb))
-                                       (arg-si (- si (* idx 8))))
-                                  (loop-copy (+ idx 1)
-                                             (cdr pbs)
-                                             (append c-acc
-                                                     (list (list 'movq (list 'offset arg-si '%rbp) '%rax)
-                                                           (list 'movq '%rax (list 'offset p-si '%rbp))))))))))
-           (append eval-args-lir
-                   copy-lir
-                   (list (list 'jmp lbl)))))
+                (param-bindings (reverse (cadddr jp-binding))))
+           (if (= (length args) 1)
+               (let* ((arg (car args))
+                      (pb (car param-bindings))
+                      (p-si (caddr pb))
+                      (eval-lir (expr->lir arg env si ctx #f))
+                      (store-lir (list (list 'movq '%rax (list 'offset p-si '%rbp)))))
+                 (append eval-lir
+                         store-lir
+                         (list (list 'jmp lbl))))
+               (let* ((eval-args-lir (emit-app-eval-args-lir args env si ctx))
+                      (copy-lir (let loop-copy ((idx 0) (pbs param-bindings) (c-acc '()))
+                                  (if (null? pbs)
+                                      c-acc
+                                      (let* ((pb (car pbs))
+                                             (p-si (caddr pb))
+                                             (arg-si (- si (* idx 8))))
+                                        (loop-copy (+ idx 1)
+                                                   (cdr pbs)
+                                                   (append c-acc
+                                                           (list (list 'movq (list 'offset arg-si '%rbp) '%rax)
+                                                                 (list 'movq '%rax (list 'offset p-si '%rbp))))))))))
+                 (append eval-args-lir
+                         copy-lir
+                         (list (list 'jmp lbl)))))))
 
         (('App proc args)
          (let* ((arg-count (length args))
