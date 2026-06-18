@@ -10,23 +10,23 @@ This report tracks the performance of the Scheme16 compiler compared to Chez Sch
 
 | Benchmark | Chez Scheme (s) | Scheme16 Baseline (s) | Baseline Speedup (s16/chez) | Scheme16 Optimized (s) | Optimized Speedup (s16/chez) | Status/Change |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **tak** | 0.122 | 0.015 | 0.12x | 0.016 | 0.13x | Scheme16 is ~7.6x faster |
-| **takl** | 0.119 | 0.013 | 0.11x | 0.013 | 0.11x | Scheme16 is ~9.1x faster |
-| **div** | 0.269 | 0.519 | 1.93x | 0.492 | 1.83x | Optimized |
-| **destruct** | 0.156 | 0.066 | 0.42x | 0.059 | 0.38x | Scheme16 is ~2.6x faster |
-| **deriv** | 0.170 | 0.260 | 1.53x | 0.206 | 1.21x | Optimized |
-| **nqueens** | 0.522 | 2.617 | 5.01x | 1.798 | 3.44x | **Optimized** (High-Order Inlining) |
-| **ctak_gc** | 0.112 | 0.595 | 5.31x | 0.537 | 4.80x | Heap copy intensive |
-| **nboyer** | 0.141 | 0.028 | 0.20x | 0.021 | 0.15x | Scheme16 is ~6.7x faster |
-| **sboyer** | 0.128 | 0.022 | 0.17x | 0.021 | 0.16x | Scheme16 is ~6x faster |
-| **mazefun** | 0.344 | 0.806 | 2.34x | 0.684 | 1.99x | **Optimized** (High-Order Inlining) |
-| **nestedloop** | 0.325 | 1.021 | 3.14x | 0.850 | 2.62x | **Optimized** (Static Closed Closures) |
-| **paraffins** | 0.186 | 0.676 | 3.63x | 0.570 | 3.07x | **Optimized** (High-Order Inlining) |
-| **puzzle** | 0.360 | 0.439 | 1.22x | 0.388 | 1.08x | Optimized |
-| **dderiv** | 0.126 | 0.036 | 0.29x | 0.035 | 0.27x | Scheme16 is ~3.6x faster |
-| **fft** | 0.148 | 0.039 | 0.26x | 0.039 | 0.26x | Scheme16 is ~3.8x faster |
-| **sort1** | 0.113 | 0.009 | 0.08x | 0.009 | 0.08x | Scheme16 is ~12.5x faster |
-| **triangle** | 0.116 | 0.004 | 0.03x | 0.005 | 0.04x | Scheme16 is ~23x faster |
+| **tak** | 0.118 | 0.015 | 0.13x | 0.015 | 0.13x | Scheme16 is ~7.8x faster |
+| **takl** | 0.132 | 0.013 | 0.10x | 0.018 | 0.14x | Scheme16 is ~7.3x faster |
+| **div** | 0.275 | 0.519 | 1.89x | 0.510 | 1.85x | Optimized |
+| **destruct** | 0.135 | 0.066 | 0.49x | 0.063 | 0.47x | Scheme16 is ~2.1x faster |
+| **deriv** | 0.160 | 0.260 | 1.63x | 0.209 | 1.31x | Optimized |
+| **nqueens** | 0.509 | 2.617 | 5.14x | 1.015 | 2.00x | **Optimized** (Lookup Specialization) |
+| **ctak_gc** | 0.107 | 0.595 | 5.56x | 0.543 | 5.08x | Heap copy intensive |
+| **nboyer** | 0.122 | 0.028 | 0.23x | 0.020 | 0.17x | Scheme16 is ~6x faster |
+| **sboyer** | 0.126 | 0.022 | 0.17x | 0.020 | 0.16x | Scheme16 is ~6x faster |
+| **mazefun** | 0.347 | 0.806 | 2.32x | 0.712 | 2.05x | **Optimized** (High-Order Inlining) |
+| **nestedloop** | 0.302 | 1.021 | 3.38x | 0.873 | 2.89x | **Optimized** (Static Closed Closures) |
+| **paraffins** | 0.185 | 0.676 | 3.65x | 0.604 | 3.26x | **Optimized** (High-Order Inlining) |
+| **puzzle** | 0.350 | 0.439 | 1.25x | 0.382 | 1.09x | Optimized |
+| **dderiv** | 0.132 | 0.036 | 0.27x | 0.033 | 0.25x | Scheme16 is ~4x faster |
+| **fft** | 0.136 | 0.039 | 0.29x | 0.034 | 0.25x | Scheme16 is ~4x faster |
+| **sort1** | 0.117 | 0.009 | 0.08x | 0.007 | 0.06x | Scheme16 is ~16.7x faster |
+| **triangle** | 0.109 | 0.004 | 0.04x | 0.004 | 0.03x | Scheme16 is ~27x faster |
 
 ### Parallel Scaling Benchmarks (Thread scaling)
 
@@ -82,6 +82,11 @@ This report tracks the performance of the Scheme16 compiler compared to Chez Sch
    - Statically intercepts calls to `map`, `for-each`, `foldl`, and `for` passing immediate `lambda` procedures.
    - Rewrites these calls in the AST to specialized local recursive loop functions (implemented via nested `Letrec` and `Let` bindings) calling the lambda body directly.
    - Completely eliminates the overhead of dynamic closure allocations and variable lookup environments for high-order standard library iterators, resulting in dramatic execution speedups (e.g. 15-38% on `nqueens`, `mazefun`, and `paraffins`).
+5. **Compile-Time member/assoc Lookup Specialization & Inlining** (`src/simplify.scm`):
+   - Statically intercepts calls to `member`, `memv`, `memq`, `assoc`, `assv`, and `assq`.
+   - Inlines them as specialized local recursive loop functions with the lookup key passed as a parameter (forming closed lambdas that are statically allocated).
+   - Dynamically checks if the key is of an immediate type (fixnum, symbol, boolean, char, null) at the call site. If so, routes execution to a fast-path loop utilizing the hardware-inlined `eq?` comparison primitive, bypassing nested global procedure call frames (`equal?` and `eqv?`) entirely.
+   - Yields a massive **45% speedup** on backtracking lookups (`nqueens`).
 
 ---
 
@@ -92,5 +97,6 @@ This report tracks the performance of the Scheme16 compiler compared to Chez Sch
   - Implemented single-argument `Jump` target optimization in `src/codegen/ast-lir.scm` to eliminate redundant temporary stack slot writes.
   - Implemented **Static Closed Closures Optimization** in `src/codegen/ast-lir.scm`, `src/codegen/context.scm`, and `src/codegen.scm` to allocate closed lambdas statically in the `.data` section.
   - Implemented **High-Order Function Specialization & Inlining** in `src/simplify.scm` for library functions `map`, `for-each`, `foldl`, and `for`, bypassing runtime closure allocation entirely.
+  - Implemented **Compile-Time member/assoc Lookup Specialization & Inlining** in `src/simplify.scm` with dynamic immediate-key fast path, achieving 45% execution speedup on backtracking benchmarks.
   - Successfully verified self-hosting Stage 3 binary equivalence and validated all compliance and threading suites.
 
