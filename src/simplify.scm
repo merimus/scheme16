@@ -49,6 +49,143 @@
                        (Bool #t)
                        (NullP ,val-expr))))))
 
+    (define inline-env '())
+    (define active-inlines '())
+
+    (define (any-in-list? pred lst)
+      (cond
+        ((null? lst) #f)
+        ((pred (car lst)) #t)
+        (else (any-in-list? pred (cdr lst)))))
+
+    (define (count-nodes ast)
+      (cond
+        ((not (pair? ast)) 1)
+        (else
+         (+ 1 (fold + 0 (map count-nodes (cdr ast)))))))
+
+    (define (contains-var? ast name)
+      (cond
+        ((not (pair? ast)) #f)
+        ((eq? (car ast) 'Var)
+         (eq? (cadr ast) name))
+        (else
+         (any-in-list? (lambda (node) (contains-var? node name)) (cdr ast)))))
+
+    (define (copy-ast ast)
+      (cond
+        ((not (pair? ast)) ast)
+        (else
+         (cons (copy-ast (car ast)) (copy-ast (cdr ast))))))
+
+    (define (simple-operand? ast)
+      (cond
+        ((not (pair? ast)) #t)
+        (else
+         (let ((tag (car ast)))
+           (memq tag '(Var Int Bool Null LitSym LitStr Char Flonum Void))))))
+
+    (define (substitute-var ast name replacement)
+      (cond
+        ((not (pair? ast)) ast)
+        (else
+         (let ((tag (car ast)))
+           (cond
+             ((eq? tag 'Var)
+              (if (eq? (cadr ast) name)
+                  replacement
+                  ast))
+             ((eq? tag 'App)
+              (let ((op (cadr ast))
+                    (operands (caddr ast)))
+                (list 'App
+                      (substitute-var op name replacement)
+                      (map (lambda (o) (substitute-var o name replacement)) operands))))
+             ((eq? tag 'Program)
+              (let ((bindings (cadr ast))
+                    (body (caddr ast)))
+                (list 'Program
+                      (map (lambda (b) (list (car b) (substitute-var (cadr b) name replacement))) bindings)
+                      (substitute-var body name replacement))))
+             ((eq? tag 'Lambda)
+              (let ((vars (cadr ast))
+                    (body (caddr ast)))
+                (if (memq name vars)
+                    ast
+                    (list 'Lambda vars (substitute-var body name replacement)))))
+             ((eq? tag 'LambdaRest)
+              (let ((fixed (cadr ast))
+                    (rest (caddr ast))
+                    (body (cadddr ast)))
+                (if (or (memq name fixed) (eq? name rest))
+                    ast
+                    (list 'LambdaRest fixed rest (substitute-var body name replacement)))))
+             ((eq? tag 'Let)
+              (let ((bindings (cadr ast))
+                    (body (caddr ast)))
+                (let ((new-bindings (map (lambda (b) (list (car b) (substitute-var (cadr b) name replacement))) bindings))
+                      (bound-names (map (lambda (x) (car x)) bindings)))
+                  (if (memq name bound-names)
+                      (list 'Let new-bindings body)
+                      (list 'Let new-bindings (substitute-var body name replacement))))))
+             ((eq? tag 'Letrec)
+              (let ((bindings (cadr ast))
+                    (body (caddr ast)))
+                (let ((bound-names (map (lambda (x) (car x)) bindings)))
+                  (if (memq name bound-names)
+                      ast
+                      (list 'Letrec
+                            (map (lambda (b) (list (car b) (substitute-var (cadr b) name replacement))) bindings)
+                            (substitute-var body name replacement))))))
+             (else
+              (cons tag (map (lambda (x) (substitute-var x name replacement)) (cdr ast)))))))))
+
+    (define (beta-reduce-lambda vars operands body)
+      (letrec ((loop (lambda (vs os remaining-bindings current-body)
+                       (cond
+                         ((null? vs)
+                          (if (null? remaining-bindings)
+                              current-body
+                              (list 'Let (reverse remaining-bindings) current-body)))
+                         (else
+                          (let ((v (car vs))
+                                (o (car os)))
+                            (if (simple-operand? o)
+                                (loop (cdr vs) (cdr os) remaining-bindings
+                                      (substitute-var current-body v o))
+                                (loop (cdr vs) (cdr os) (cons (list v o) remaining-bindings)
+                                      current-body))))))))
+        (loop vars operands '() body)))
+
+    (define (collect-inlinable-procs ast mutated-vars)
+      (let ((inline-table '()))
+        (letrec ((rec (lambda (node)
+                        (cond
+                          ((not (pair? node)) #f)
+                          (else
+                           (let ((tag (car node)))
+                             (cond
+                               ((or (eq? tag 'Lambda) (eq? tag 'LambdaRest)
+                                    (eq? tag 'Let) (eq? tag 'Letrec))
+                                #f)
+                               ((eq? tag 'SetVar)
+                                (let ((name (cadr node))
+                                      (val (caddr node)))
+                                  (if (and (not (memq name mutated-vars))
+                                           (pair? val)
+                                           (eq? (car val) 'Lambda))
+                                      (let ((body (caddr val)))
+                                        (if (and (< (count-nodes body) 30)
+                                                 (not (contains-var? body name)))
+                                            (set! inline-table (cons (list name val) inline-table))
+                                            #f))
+                                      #f)
+                                  (rec val)))
+                               (else
+                                (for-each rec (cdr node))))))))))
+          (rec ast)
+          inline-table)))
+
     (define (box-convert ast boxed-vars globals)
       (letrec ((rec (lambda (ast boxed-vars)
                       (cond
@@ -200,14 +337,24 @@
              ((eq? tag 'App)
               (let ((op (simplify-rec (cadr ast)))
                     (operands (map simplify-rec (caddr ast))))
-                (cond
-                  ((and (pair? op) (eq? (car op) 'Lambda))
-                   (let ((vars (cadr op))
-                         (body (caddr op)))
-                     (if (= (length vars) (length operands))
-                         ;; Convert immediate lambda to Let
-                         (list 'Let (zip vars operands) body)
-                         (list 'App op operands))))
+                 (cond
+                   ((and (pair? op) (eq? (car op) 'Var) (assq (cadr op) inline-env)
+                         (not (memq (cadr op) active-inlines)))
+                    (let* ((name (cadr op))
+                           (lam (cadr (assq name inline-env)))
+                           (saved-active active-inlines)
+                           (res #f))
+                      (set! active-inlines (cons name active-inlines))
+                      (set! res (simplify-rec `(App ,(copy-ast lam) ,operands)))
+                      (set! active-inlines saved-active)
+                      res))
+
+                   ((and (pair? op) (eq? (car op) 'Lambda))
+                    (let ((vars (cadr op))
+                          (body (caddr op)))
+                      (if (= (length vars) (length operands))
+                          (beta-reduce-lambda vars operands body)
+                          (list 'App op operands))))
                   
                   ;; 1. (map (lambda (x) body) lst)
                   ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'map)
@@ -505,5 +652,7 @@
       (let ((globals (if (and (pair? ast) (eq? (car ast) 'Program))
                          (map (lambda (x) (car x)) (cadr ast))
                          '())))
+        (set! inline-env (collect-inlinable-procs ast (collect-mutated-vars ast)))
+        (set! active-inlines '())
         (simplify-rec (box-convert ast '() globals))))
 ))
