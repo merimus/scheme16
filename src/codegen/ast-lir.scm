@@ -2675,7 +2675,7 @@
                      (loop (+ idx 1) (cdr cbs)
                            (append acc
                                    (list (list 'comment (string-append "load free var in closure slot " (number->string idx))))
-                                   (expr->lir fv-expr env (- si (* idx 8)) ctx #f)
+                                   (expr->lir fv-expr env si ctx #f)
                                    (list (list 'movq '%rax (list 'offset (+ 16 (* idx 8)) '%r15))))))
                    acc))
              (list '(movq %r15 %rax)
