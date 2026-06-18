@@ -31,6 +31,68 @@
         ((memq (car lst) (cdr lst)) (remove-duplicates (cdr lst)))
         (else (cons (car lst) (remove-duplicates (cdr lst))))))
 
+    (define (any-in-list? pred lst)
+      (cond
+        ((null? lst) #f)
+        ((pred (car lst)) #t)
+        (else (any-in-list? pred (cdr lst)))))
+
+    (define (has-safe-point? ast)
+      (cond
+        ((not (pair? ast)) #f)
+        (else
+         (let ((tag (car ast)))
+           (cond
+             ((eq? tag 'Var) #f)
+             ((eq? tag 'Int) #f)
+             ((eq? tag 'Bool) #f)
+             ((eq? tag 'Char) #f)
+             ((eq? tag 'Null) #f)
+             ((eq? tag 'Void) #f)
+             ((eq? tag 'LitSym) #f)
+             ((eq? tag 'LitStr) #f)
+             ((eq? tag 'Flonum) #f)
+             ((eq? tag 'If)
+              (any-in-list? has-safe-point? (cdr ast)))
+             ((eq? tag 'Let)
+              (let ((bindings (cadr ast))
+                    (body (caddr ast)))
+                (or (any-in-list? (lambda (b) (has-safe-point? (cadr b))) bindings)
+                    (has-safe-point? body))))
+             ((eq? tag 'Letrec)
+              (let ((bindings (cadr ast))
+                    (body (caddr ast)))
+                (or (any-in-list? (lambda (b) (has-safe-point? (cadr b))) bindings)
+                    (has-safe-point? body))))
+             ((eq? tag 'Jump)
+              (any-in-list? has-safe-point? (caddr ast)))
+             ((eq? tag 'App)
+              (let ((op (cadr ast))
+                    (args (caddr ast)))
+                (if (and (eq? (car op) 'Var)
+                         (memq (cadr op) '(+ - * = < > <= >= car cdr set-car! set-cdr! 
+                                           vector-ref vector-set! bytevector-u8-ref bytevector-u8-set!
+                                           bitwise-and bitwise-ior bitwise-xor bitwise-not)))
+                    (any-in-list? has-safe-point? args)
+                    #t)))
+             ((memq tag '(Plus Minus Times Divide Quotient Remainder Modulo
+                          Eq Lt Gt Le Ge
+                          IntegerP SymbolP BooleanP CharP NullP
+                          Car Cdr SetCar SetCdr
+                          VectorRef VectorSet
+                          BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
+                          ShiftLeft ShiftRight))
+              (any-in-list? has-safe-point? (cdr ast)))
+             (else #t))))))
+
+    (define (count-stack-params pbs)
+      (cond
+        ((null? pbs) 0)
+        ((eq? (cadar pbs) 'stack)
+         (+ 1 (count-stack-params (cdr pbs))))
+        (else
+         (count-stack-params (cdr pbs)))))
+
     (define (pad-9-digits n)
       (let ((s (number->string n)))
         (string-append (make-string (- 9 (string-length s)) #\0) s)))
@@ -115,13 +177,24 @@
                                ((and (pair? val) (eq? (car val) 'JoinLabel))
                                 (let* ((lbl (cadr val))
                                        (params (caddr val))
+                                       (body (cadddr val))
+                                       (has-sp? (has-safe-point? body))
+                                       (available-regs '(%r8 %r9 %r10 %rsi %rdi))
                                        (param-bindings-and-si
-                                        (let loop-p ((ps params) (curr-si current-si) (p-acc '()))
-                                          (if (null? ps)
-                                              (list p-acc curr-si)
-                                              (loop-p (cdr ps)
-                                                      (- curr-si 8)
-                                                      (cons (list (car ps) 'stack curr-si) p-acc)))))
+                                        (let loop-p ((ps params) (curr-si current-si) (regs available-regs) (p-acc '()))
+                                          (cond
+                                            ((null? ps)
+                                             (list p-acc curr-si))
+                                            ((and (not has-sp?) (not (null? regs)))
+                                             (loop-p (cdr ps)
+                                                     curr-si
+                                                     (cdr regs)
+                                                     (cons (list (car ps) 'register (car regs)) p-acc)))
+                                            (else
+                                             (loop-p (cdr ps)
+                                                     (- curr-si 8)
+                                                     regs
+                                                     (cons (list (car ps) 'stack curr-si) p-acc))))))
                                        (param-bindings (car param-bindings-and-si))
                                        (next-si (cadr param-bindings-and-si)))
                                   (loop (cdr bs)
@@ -198,6 +271,8 @@
       (match atom
         (('Var sym)
          (match (assoc sym env)
+           ((_ 'register reg)
+            reg)
            ((_ 'stack offset)
             (list 'offset offset '%rbp))
            ((_ 'global label)
@@ -222,6 +297,10 @@
       (let ((res (match atom
                    (('Var sym)
                     (match (assoc sym env)
+                      ((_ 'register r)
+                       (if (eq? r reg)
+                           '()
+                           (list (list 'movq r reg))))
                       ((_ 'stack offset)
                        (list (list 'movq (list 'offset offset '%rbp) reg)))
                       ((_ 'global label)
@@ -1379,17 +1458,20 @@
          (list (list 'movq (list 'imm (+ (* val 8) 2)) '%rax)))
 
         (('Var sym)
-         (match (assoc sym env)
-           ((_ 'stack offset)
-            (list (list 'comment (string-append "read var '" (symbol->string sym) "' from stack slot " (number->string offset)))
-                  (list 'movq (list 'offset offset '%rbp) '%rax)))
-           ((_ 'global label)
-            (list (list 'comment (string-append "read global var '" (symbol->string sym) "' from global slot " (symbol->string label)))
-                  (list 'movq (list 'offset (string-append (symbol->string label) "_slot") '%rip) '%rax)))
-           ((_ 'env offset)
-            (list (list 'comment (string-append "read captured var '" (symbol->string sym) "' from env slot " (number->string offset)))
-                  '(movq (offset -8 %rbp) %r11)
-                  (list 'movq (list 'offset offset '%r11) '%rax)))
+          (match (assoc sym env)
+            ((_ 'register reg)
+             (list (list 'comment (string-append "read var '" (symbol->string sym) "' from register " (symbol->string reg)))
+                   (list 'movq reg '%rax)))
+            ((_ 'stack offset)
+             (list (list 'comment (string-append "read var '" (symbol->string sym) "' from stack slot " (number->string offset)))
+                   (list 'movq (list 'offset offset '%rbp) '%rax)))
+            ((_ 'global label)
+             (list (list 'comment (string-append "read global var '" (symbol->string sym) "' from global slot " (symbol->string label)))
+                   (list 'movq (list 'offset (string-append (symbol->string label) "_slot") '%rip) '%rax)))
+            ((_ 'env offset)
+             (list (list 'comment (string-append "read captured var '" (symbol->string sym) "' from env slot " (number->string offset)))
+                   '(movq (offset -8 %rbp) %r11)
+                   (list 'movq (list 'offset offset '%r11) '%rax)))
                        ((_ 'static-link-chain depth offset)
              (let ((current-depth (let ((b (assoc '*current-depth* env)))
                                     (if b (cdr b) 0)))
@@ -1438,6 +1520,9 @@
         (('SetVar sym val)
          (let ((val-lir (atom->lir val '%rax env ctx)))
            (match (assoc sym env)
+             ((_ 'register reg)
+              (append val-lir
+                      (list (list 'movq '%rax reg))))
              ((_ 'global label)
               (append val-lir
                       (list (list 'movq '%rax (list 'offset (string-append (symbol->string label) "_slot") '%rip)))))
@@ -1697,12 +1782,13 @@
                                   (cond
                                     ((and (pair? val-expr) (eq? (car val-expr) 'JoinLabel))
                                      (let* ((lbl (caddr (assoc var letrec-env)))
-                                            (params (caddr val-expr))
-                                            (param-count (length params)))
+                                            (jp-binding (assoc var letrec-env))
+                                            (param-bindings (cadddr jp-binding))
+                                            (stack-params-count (count-stack-params param-bindings)))
                                        (compile-join-point-lir val-expr letrec-env next-si ctx lbl)
                                        (loop (cdr bs)
                                              evaluated-bindings
-                                             (- current-si (* param-count 8))
+                                             (- current-si (* stack-params-count 8))
                                              acc)))
                                     ((optimized-lambda? val-expr)
                                      (let ((lbl (caddr (assoc var letrec-env))))
@@ -2414,9 +2500,12 @@
            (if (= (length args) 1)
                (let* ((arg (car args))
                       (pb (car param-bindings))
-                      (p-si (caddr pb))
+                      (p-type (cadr pb))
+                      (p-val (caddr pb))
                       (eval-lir (expr->lir arg env si ctx #f))
-                      (store-lir (list (list 'movq '%rax (list 'offset p-si '%rbp)))))
+                      (store-lir (if (eq? p-type 'register)
+                                     (list (list 'movq '%rax p-val))
+                                     (list (list 'movq '%rax (list 'offset p-val '%rbp))))))
                  (append eval-lir
                          store-lir
                          (list (list 'jmp lbl))))
@@ -2425,13 +2514,16 @@
                                   (if (null? pbs)
                                       c-acc
                                       (let* ((pb (car pbs))
-                                             (p-si (caddr pb))
+                                             (p-type (cadr pb))
+                                             (p-val (caddr pb))
                                              (arg-si (- si (* idx 8))))
                                         (loop-copy (+ idx 1)
                                                    (cdr pbs)
                                                    (append c-acc
-                                                           (list (list 'movq (list 'offset arg-si '%rbp) '%rax)
-                                                                 (list 'movq '%rax (list 'offset p-si '%rbp))))))))))
+                                                           (if (eq? p-type 'register)
+                                                               (list (list 'movq (list 'offset arg-si '%rbp) p-val))
+                                                               (list (list 'movq (list 'offset arg-si '%rbp) '%rax)
+                                                                     (list 'movq '%rax (list 'offset p-val '%rbp)))))))))))
                  (append eval-args-lir
                          copy-lir
                          (list (list 'jmp lbl)))))))

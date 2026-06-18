@@ -121,15 +121,16 @@
                (label-pop-done (gensym))
                (label-overflow (gensym)))
            (list
+             ;; Preserve registers
+             '(pushq %r10)
+             '(pushq %r8)
+             '(pushq %r9)
+
              ;; 1. Check if written value is a heap pointer
              (list 'movq val-reg '%r10)
              '(andq (imm 7) %r10)
              '(cmpq (imm 1) %r10)
-             (list 'jne label-no-barrier)
-             
-             ;; Preserve registers
-             '(pushq %r8)
-             '(pushq %r9)
+             (list 'jne label-pop-done)
 
              ;; 2. Check if slot address is in Old Gen active space
              '(raw "    movq old_gen_active_start@GOTPCREL(%rip), %r10\n")
@@ -155,6 +156,7 @@
              (list 'label label-pop-done)
              '(popq %r9)
              '(popq %r8)
+             '(popq %r10)
              (list 'jmp label-no-barrier)
              
              ;; Overflow handler
@@ -163,6 +165,9 @@
              '(andq (imm -16) %rsp)
              '(call "scheme_remembered_set_overflow")
              '(movq %r12 %rsp)
+             '(popq %r9)
+             '(popq %r8)
+             '(popq %r10)
              
              (list 'label label-no-barrier))))
 
