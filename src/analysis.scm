@@ -374,7 +374,7 @@
     (define (continuation-escapes? k body)
       (letrec
           ((escapes-rec?
-            (lambda (expr)
+            (lambda (expr shadowed)
               (cond
                 ((not (pair? expr)) #f)
                 (else
@@ -384,21 +384,24 @@
                       #f)
 
                      ((eq? tag 'Var)
-                      (eq? (cadr expr) k))
+                      (let ((sym (cadr expr)))
+                        (and (eq? sym k)
+                             (not (memq sym shadowed)))))
 
                      ((eq? tag 'SetVar)
                       (let ((var (cadr expr))
                             (val (caddr expr)))
-                        (or (eq? var k)
-                            (escapes-rec? val))))
+                        (if (eq? var k)
+                            (not (memq var shadowed))
+                            (escapes-rec? val shadowed))))
 
                      ((eq? tag 'App)
                       (let ((proc (cadr expr))
                             (args (caddr expr)))
-                        (if (and (eq? (car proc) 'Var) (eq? (cadr proc) k))
-                            (any escapes-rec? args)
-                            (or (escapes-rec? proc)
-                                (any escapes-rec? args)))))
+                        (if (and (eq? (car proc) 'Var) (eq? (cadr proc) k) (not (memq k shadowed)))
+                            (any (lambda (x) (escapes-rec? x shadowed)) args)
+                            (or (escapes-rec? proc shadowed)
+                                (any (lambda (x) (escapes-rec? x shadowed)) args)))))
 
                      ((eq? tag 'Lambda)
                       (let ((args (cadr expr))
@@ -407,9 +410,11 @@
                             (word-count (list-ref expr 4))
                             (escaping? (list-ref expr 5)))
                         (if (memq k fvs)
-                            (if escaping?
-                                #t
-                                (escapes-rec? l-body))
+                            (if (memq k shadowed)
+                                #f
+                                (if escaping?
+                                    #t
+                                    (escapes-rec? l-body (append args shadowed))))
                             #f)))
 
                      ((eq? tag 'LambdaRest)
@@ -420,20 +425,23 @@
                             (word-count (list-ref expr 5))
                             (escaping? (list-ref expr 6)))
                         (if (memq k fvs)
-                            (if escaping?
-                                #t
-                                (escapes-rec? l-body))
+                            (if (memq k shadowed)
+                                #f
+                                (if escaping?
+                                    #t
+                                    (escapes-rec? l-body (append (cons rest-arg fixed-args) shadowed))))
                             #f)))
 
                      ((memq tag '(Let Letrec Program))
                       (let ((bindings (cadr expr))
                             (l-body (caddr expr)))
-                        (or (any (lambda (b) (escapes-rec? (cadr b))) bindings)
-                            (escapes-rec? l-body))))
+                        (let ((bound-vars (map (lambda (b) (car b)) bindings)))
+                          (or (any (lambda (b) (escapes-rec? (cadr b) shadowed)) bindings)
+                              (escapes-rec? l-body (append bound-vars shadowed))))))
 
                      (else
-                      (any escapes-rec? (cdr expr))))))))))
-        (escapes-rec? body)))
+                      (any (lambda (x) (escapes-rec? x shadowed)) (cdr expr))))))))))
+        (escapes-rec? body '())))
 
     ;; 3. Recursive AST Analysis and Annotation Dispatcher
     (define (analyze-rec ast bound current-depth tail? is-top-level?)
@@ -571,11 +579,13 @@
              ((eq? tag 'CallCC)
               (let ((receiver (analyze-rec (cadr ast) bound current-depth #f #f)))
                 (if (and (pair? receiver) (memq (car receiver) '(Lambda LambdaRest)))
-                    (let* ((args (cadr receiver))
-                           (k (car args))
-                           (body (if (eq? (car receiver) 'Lambda) (caddr receiver) (cadddr receiver))))
-                      (if (not (continuation-escapes? k body))
-                          (list 'CallDC receiver)
+                    (let ((args (cadr receiver)))
+                      (if (not (null? args))
+                          (let* ((k (car args))
+                                 (body (if (eq? (car receiver) 'Lambda) (caddr receiver) (cadddr receiver))))
+                            (if (not (continuation-escapes? k body))
+                                (list 'CallDC receiver)
+                                (list 'CallCC receiver)))
                           (list 'CallCC receiver)))
                     (list 'CallCC receiver))))
 

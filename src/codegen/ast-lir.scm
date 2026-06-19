@@ -2600,6 +2600,7 @@
                            '(raw "    call *-1(%r10)\n")
                            (list 'label label-call)
                            (list 'label label-restore)
+                           '(raw "    # invalidate downward continuation (set saved_rsp to 0)\n")
                            (list 'movq (list 'offset si '%rbp) '%r11)
                            (list 'movq '(imm 0) (list 'offset 7 '%r11)))))))
 

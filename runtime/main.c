@@ -1561,9 +1561,19 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
 
     if (type == TYPE_DOWNWARD_CONTINUATION) {
         intptr_t ret_addr = payload[2];
-        void* current_rsp;
-        asm volatile("movq %%rsp, %0" : "=r"(current_rsp));
-        if (scheme_rsp == NULL || (uintptr_t)scheme_rsp < (uintptr_t)current_rsp) {
+        void* current_rbp;
+        asm volatile("movq %%rbp, %0" : "=r"(current_rbp));
+        
+        void* walk = current_rbp;
+        int found = 0;
+        while (walk != NULL && walk != (void*)payload[3]) {
+            if (walk == (void*)scheme_rbp) {
+                found = 1;
+                break;
+            }
+            walk = *(void**)walk;
+        }
+        if (scheme_rsp == NULL || !found) {
             fprintf(stderr, "Fatal Error: Downward continuation escaped dynamic extent!\n");
             exit(1);
         }
