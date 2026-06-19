@@ -79,31 +79,37 @@
 
 ;; Buffered Read Character
 (define (read-char . opt-port)
-  (let ((p (if (null? opt-port) (current-input-port) (car opt-port))))
-    (if (and (port? p) (port-is-input? p))
-        (if (port-is-closed? p)
-            (%eof-object) ;; EOF if closed
-            (let ((pos (port-read-pos p))
-                  (limit (port-read-limit p))
-                  (buf (port-read-buffer p)))
-              (if (= pos limit)
-                  ;; Buffer empty, refill
-                  (if (< (port-fd p) 0)
+  (if (null? opt-port)
+      (read-char-from-port (current-input-port))
+      (read-char-from-port (car opt-port))))
+
+(define (read-char-from-port p)
+  (let ((pos (port-read-pos p))
+        (limit (port-read-limit p))
+        (buf (port-read-buffer p)))
+    (if (< pos limit)
+        (begin
+          (set-port-read-pos! p (+ pos 1))
+          (if (string? buf)
+              (string-ref buf pos)
+              (integer->char (bytevector-u8-ref buf pos))))
+        (read-char-slow p))))
+
+(define (read-char-slow p)
+  (if (and (port? p) (port-is-input? p))
+      (if (port-is-closed? p)
+          (%eof-object)
+          (let ((buf (port-read-buffer p)))
+            (if (< (port-fd p) 0)
+                (%eof-object)
+                (let ((n (sys-read (port-fd p) buf 0 1024)))
+                  (if (<= n 0)
                       (%eof-object)
-                      (let ((n (sys-read (port-fd p) buf 0 1024)))
-                        (if (<= n 0)
-                            (%eof-object) ;; EOF
-                            (begin
-                              (set-port-read-limit! p n)
-                              (set-port-read-pos! p 1)
-                              (integer->char (bytevector-u8-ref buf 0))))))
-                  ;; Read from buffer
-                  (begin
-                    (set-port-read-pos! p (+ pos 1))
-                    (if (string? buf)
-                        (string-ref buf pos)
-                        (integer->char (bytevector-u8-ref buf pos)))))))
-        (error 'read-char_expects_input_port p))))
+                      (begin
+                        (set-port-read-limit! p n)
+                        (set-port-read-pos! p 1)
+                        (integer->char (bytevector-u8-ref buf 0))))))))
+      (error 'read-char_expects_input_port p)))
 
 ;; Buffered Flush Output
 (define (flush-output-port . opt-port)
@@ -122,45 +128,48 @@
 
 ;; Buffered Write Character
 (define (write-char char-val . opt-port)
-  (let ((p (if (null? opt-port) (current-output-port) (car opt-port)))
-        (code (char->integer char-val)))
-    (if (and (port? p) (not (port-is-input? p)))
-        (if (port-is-closed? p)
-            (error 'write-char_port_is_closed p)
-            (let ((pos (port-write-pos p))
-                  (buf (port-write-buffer p)))
-              (if buf
-                  (begin
-                    (bytevector-u8-set! buf pos code)
-                    (let ((new-pos (+ pos 1)))
-                      (if (= new-pos (bytevector-length buf))
-                          (if (< (port-fd p) 0)
-                              ;; Grow memory port buffer
-                              (let* ((len (bytevector-length buf))
-                                     (new-buf (make-bytevector (* len 2) 0)))
-                                (bytevector-copy! new-buf 0 buf 0 len)
-                                (set-port-write-buffer! p new-buf)
-                                (set-port-write-pos! p new-pos)
-                                (void))
-                              ;; Flush file port buffer
-                              (begin
-                                (sys-write (port-fd p) buf 0 (bytevector-length buf))
-                                (set-port-write-pos! p 0)
-                                (void)))
-                          (begin
-                            (set-port-write-pos! p new-pos)
-                            (void)))))
+  (if (null? opt-port)
+      (write-char-to-port char-val (current-output-port))
+      (write-char-to-port char-val (car opt-port))))
+
+(define (write-char-to-port char-val p)
+  (let ((code (char->integer char-val))
+        (pos (port-write-pos p))
+        (buf (port-write-buffer p)))
+    (if (and buf (< (+ pos 1) (bytevector-length buf)))
+        (begin
+          (bytevector-u8-set! buf pos code)
+          (set-port-write-pos! p (+ pos 1))
+          (void))
+        (write-char-slow p code))))
+
+(define (write-char-slow p code)
+  (if (and (port? p) (not (port-is-input? p)))
+      (if (port-is-closed? p)
+          (error 'write-char_port_is_closed p)
+          (let ((buf (port-write-buffer p)))
+            (if buf
+                (let ((pos (port-write-pos p)))
                   (if (< (port-fd p) 0)
-                      (let ((new-buf (make-bytevector 1024 0)))
-                        (bytevector-u8-set! new-buf 0 code)
+                      ;; Grow memory port buffer
+                      (let* ((len (bytevector-length buf))
+                             (new-buf (make-bytevector (* len 2) 0)))
+                        (bytevector-copy! new-buf 0 buf 0 len)
+                        (bytevector-u8-set! new-buf pos code)
                         (set-port-write-buffer! p new-buf)
-                        (set-port-write-pos! p 1)
+                        (set-port-write-pos! p (+ pos 1))
                         (void))
-                      (let ((single-buf (make-bytevector 1 0)))
-                        (bytevector-u8-set! single-buf 0 code)
-                        (sys-write (port-fd p) single-buf 0 1)
-                        (void))))))
-        (error 'write-char_expects_output_port p))))
+                      (begin
+                        (sys-write (port-fd p) buf 0 pos)
+                        (bytevector-u8-set! buf 0 code)
+                        (set-port-write-pos! p 1)
+                        (void))))
+                (let ((fd (port-fd p)))
+                  (let ((single-buf (make-bytevector 1 0)))
+                    (bytevector-u8-set! single-buf 0 code)
+                    (sys-write fd single-buf 0 1)
+                    (void))))))
+      (error 'write-char_expects_output_port p)))
 
 (define (write-string str . args)
   (let* ((port (if (null? args) (current-output-port) (car args)))
