@@ -1909,8 +1909,10 @@ void scheme_collect_garbage_internal() {
     if (gc_poison == -1) {
         gc_poison = getenv("SCHEME16_GC_POISON") ? 1 : 0;
     }
-    fprintf(stderr, "[GC] Collection cycle started (Major=%d). Active Old Gen Free/End: %p/%p\n",
-            gc_in_major_cycle, old_gen_active_free, old_gen_active_end);
+    if (gc_verbose == 1) {
+        fprintf(stderr, "[GC] Collection cycle started (Major=%d). Active Old Gen Free/End: %p/%p\n",
+                gc_in_major_cycle, old_gen_active_free, old_gen_active_end);
+    }
 
     // Suspend other threads
     suspend_all_threads();

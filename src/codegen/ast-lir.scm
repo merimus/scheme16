@@ -37,6 +37,68 @@
         ((pred (car lst)) #t)
         (else (any-in-list? pred (cdr lst)))))
 
+    (define (fixnum-expr? expr param-names)
+      (cond
+        ((not (pair? expr)) #f)
+        (else
+         (let ((tag (car expr)))
+           (cond
+             ((eq? tag 'Int) #t)
+             ((eq? tag 'Char) #t)
+             ((eq? tag 'Bool) #t)
+             ((eq? tag 'Null) #t)
+             ((eq? tag 'Void) #t)
+             ((eq? tag 'Var) (memq (cadr expr) param-names))
+             ((memq tag '(Plus Minus Times Divide Quotient Remainder Modulo
+                          BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
+                          ShiftLeft ShiftRight))
+              #t)
+             ((eq? tag 'If)
+              (and (fixnum-expr? (caddr expr) param-names)
+                   (fixnum-expr? (cadddr expr) param-names)))
+             ((eq? tag 'Let)
+              (fixnum-expr? (caddr expr) param-names))
+             (else #f))))))
+
+    (define (collect-calls-to label ast)
+      (cond
+        ((not (pair? ast)) '())
+        ((and (eq? (car ast) 'App) (eq? (car (cadr ast)) 'Var) (eq? (cadr (cadr ast)) label))
+         (cons ast (append-map (lambda (x) (collect-calls-to label x)) (cdr ast))))
+        ((and (eq? (car ast) 'Jump) (eq? (if (pair? (cadr ast)) (cadr (cadr ast)) (cadr ast)) label))
+         (cons ast (append-map (lambda (x) (collect-calls-to label x)) (cdr ast))))
+        (else
+         (append-map (lambda (x) (collect-calls-to label x)) (cdr ast)))))
+
+    (define (is-fixnum-param? idx params label letrec-ast)
+      (let ((calls (collect-calls-to label letrec-ast)))
+        (if (null? calls)
+            #f
+            (let loop-calls ((cs calls))
+              (if (null? cs)
+                  #t
+                  (let* ((c (car cs))
+                         (args (if (eq? (car c) 'App) (caddr c) (caddr c)))
+                         (arg (and (< idx (length args)) (list-ref args idx))))
+                    (if (and arg (fixnum-expr? arg params))
+                        (loop-calls (cdr cs))
+                        #f)))))))
+
+    (define (contains-sp-join-points? ast)
+      (cond
+        ((not (pair? ast)) #f)
+        ((eq? (car ast) 'Letrec)
+         (let ((bindings (cadr ast))
+               (body (caddr ast)))
+           (or (any-in-list? (lambda (b)
+                               (and (pair? (cadr b))
+                                    (eq? (car (cadr b)) 'JoinLabel)
+                                    (has-safe-point? (cadddr (cadr b)))))
+                             bindings)
+               (contains-sp-join-points? body))))
+        (else
+         (any-in-list? contains-sp-join-points? (cdr ast)))))
+
     (define (has-safe-point? ast)
       (cond
         ((not (pair? ast)) #f)
@@ -166,7 +228,7 @@
                    (error 'codegen_unbound_fv fv-sym))))
            fvs))
 
-    (define (construct-letrec-env bindings parent-env start-si)
+    (define (construct-letrec-env-lir bindings parent-env start-si letrec-ast)
       (letrec ((loop (lambda (bs env-acc current-si optimized-acc)
                        (if (null? bs)
                            (list env-acc current-si optimized-acc)
@@ -181,19 +243,30 @@
                                        (has-sp? (has-safe-point? body))
                                        (available-regs '(%r8 %r9 %r10 %rsi %rdi))
                                        (param-bindings-and-si
-                                        (let loop-p ((ps params) (curr-si current-si) (regs available-regs) (p-acc '()))
+                                        (let loop-p ((ps params) (idx 0) (curr-si current-si) (regs available-regs) (cs-regs '(%r12 %r13 %r14)) (p-acc '()))
                                           (cond
                                             ((null? ps)
                                              (list p-acc curr-si))
                                             ((and (not has-sp?) (not (null? regs)))
                                              (loop-p (cdr ps)
+                                                     (+ idx 1)
                                                      curr-si
                                                      (cdr regs)
+                                                     cs-regs
                                                      (cons (list (car ps) 'register (car regs)) p-acc)))
+                                            ((and has-sp? (not (null? cs-regs)) (is-fixnum-param? idx params lbl letrec-ast))
+                                             (loop-p (cdr ps)
+                                                     (+ idx 1)
+                                                     curr-si
+                                                     regs
+                                                     (cdr cs-regs)
+                                                     (cons (list (car ps) 'register (car cs-regs)) p-acc)))
                                             (else
                                              (loop-p (cdr ps)
+                                                     (+ idx 1)
                                                      (- curr-si 8)
                                                      regs
+                                                     cs-regs
                                                      (cons (list (car ps) 'stack curr-si) p-acc))))))
                                        (param-bindings (car param-bindings-and-si))
                                        (next-si (cadr param-bindings-and-si)))
@@ -691,8 +764,9 @@
                                   (let* ((arg-count (length args))
                                          (reg-count (if (< arg-count 6) arg-count 6))
                                          (init-si (- 0 (* (+ reg-count 2) 8)))
-                                         (word-count (list-ref expr 4))
-                                         (frame-size (* word-count 8)))
+                                         (has-sp-jps? (contains-sp-join-points? body))
+                                          (word-count (+ (list-ref expr 4) (if has-sp-jps? 3 0)))
+                                          (frame-size (* word-count 8)))
                                     (set-car! current-frame-size-in-words-box word-count)
                                     (let ((label-no-gc (gensym)))
                                       (append
@@ -707,7 +781,14 @@
                                               '(pushq %rbp)
                                               '(movq %rsp %rbp)
                                               (list 'subq (list 'imm frame-size) '%rsp)
-                                              '(movq %r10 (offset -8 %rbp)))
+                                               '(movq %r10 (offset -8 %rbp)))
+                                         (if has-sp-jps?
+                                             (let ((orig-words (list-ref expr 4)))
+                                               (list (list 'comment "save callee-saved registers for loop variables")
+                                                     (list 'movq '%r12 (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp))
+                                                     (list 'movq '%r13 (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp))
+                                                     (list 'movq '%r14 (list 'offset (- 0 (* (+ orig-words 3) 8)) '%rbp))))
+                                             '())
                                         (let ((arg-regs '(%rdi %rsi %rdx %rcx %r8 %r9)))
                                           (let loop ((regs arg-regs) (idx 0) (acc '()))
                                             (if (and (< idx arg-count) (not (null? regs)))
@@ -727,11 +808,18 @@
                                         (let ((old-proc (car current-proc-label-box)))
                                           (set-car! current-proc-label-box label)
                                           (let ((body-lir (expr->lir body lambda-env init-si ctx #t)))
-                                            (set-car! current-proc-label-box old-proc)
-                                            body-lir))
-                                        '((movq %rbp %rsp)
-                                          (popq %rbp)
-                                          (ret)))))))
+                                             (set-car! current-proc-label-box old-proc)
+                                             body-lir))
+                                         (if has-sp-jps?
+                                             (let ((orig-words (list-ref expr 4)))
+                                               (list (list 'comment "restore callee-saved registers for loop variables")
+                                                     (list 'movq (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp) '%r12)
+                                                     (list 'movq (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp) '%r13)
+                                                     (list 'movq (list 'offset (- 0 (* (+ orig-words 3) 8)) '%rbp) '%r14)))
+                                             '())
+                                         '((movq %rbp %rsp)
+                                           (popq %rbp)
+                                           (ret)))))))
                           (car lambdas-to-emit-box))))))
 
     (define (compile-lambda-rest-lir expr env si ctx label)
@@ -779,8 +867,9 @@
                                 (lambda ()
                                   (let* ((fixed-count (length fixed-args))
                                          (init-si -64)
-                                         (word-count (list-ref expr 5))
-                                         (frame-size (* word-count 8))
+                                         (has-sp-jps? (contains-sp-join-points? body))
+                                          (word-count (+ (list-ref expr 5) (if has-sp-jps? 3 0)))
+                                          (frame-size (* word-count 8))
                                          (label-arity-ok (gensym))
                                          (label-no-gc-check (gensym))
                                          (label-no-alloc (gensym))
@@ -815,6 +904,13 @@
                                             '(movq %rcx (offset -40 %rbp))
                                             '(movq %r8 (offset -48 %rbp))
                                             '(movq %r9 (offset -56 %rbp)))
+                                       (if has-sp-jps?
+                                           (let ((orig-words (list-ref expr 5)))
+                                             (list (list 'comment "save callee-saved registers for loop variables")
+                                                   (list 'movq '%r12 (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp))
+                                                   (list 'movq '%r13 (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp))
+                                                   (list 'movq '%r14 (list 'offset (- 0 (* (+ orig-words 3) 8)) '%rbp))))
+                                           '())
                                       (let loop ((idx 8) (acc '()))
                                         (if (not (> idx word-count))
                                             (loop (+ idx 1)
@@ -893,11 +989,18 @@
                                       (let ((old-proc (car current-proc-label-box)))
                                         (set-car! current-proc-label-box label)
                                         (let ((body-lir (expr->lir body lambda-env init-si ctx #t)))
-                                          (set-car! current-proc-label-box old-proc)
-                                          body-lir))
-                                      '((movq %rbp %rsp)
-                                        (popq %rbp)
-                                        (ret))))))
+                                           (set-car! current-proc-label-box old-proc)
+                                           body-lir))
+                                       (if has-sp-jps?
+                                           (let ((orig-words (list-ref expr 5)))
+                                             (list (list 'comment "restore callee-saved registers for loop variables")
+                                                   (list 'movq (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp) '%r12)
+                                                   (list 'movq (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp) '%r13)
+                                                   (list 'movq (list 'offset (- 0 (* (+ orig-words 3) 8)) '%rbp) '%r14)))
+                                           '())
+                                       '((movq %rbp %rsp)
+                                         (popq %rbp)
+                                         (ret))))))
                           (car lambdas-to-emit-box))))))
 
     (define (compile-lambda-label-lir expr env si ctx label)
@@ -1494,7 +1597,7 @@
             (error "ast->lir: unbound variable" sym))))
 
         (('Let bindings body)
-         (let* ((env-res (construct-letrec-env bindings env si))
+         (let* ((env-res (construct-letrec-env-lir bindings env si expr))
                 (let-env (car env-res))
                 (next-si (cadr env-res))
                 (optimized (caddr env-res)))
@@ -1767,7 +1870,7 @@
                            (list 'label label-end))))))
 
         (('Letrec bindings body . _)
-         (let* ((env-res (construct-letrec-env bindings env si))
+         (let* ((env-res (construct-letrec-env-lir bindings env si expr))
                 (letrec-env (car env-res))
                 (next-si (cadr env-res))
                 (optimized (caddr env-res)))
