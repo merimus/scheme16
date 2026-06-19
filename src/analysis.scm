@@ -371,6 +371,70 @@
                                  bound)))
         (cons new-bound escaping-boxes)))
 
+    (define (continuation-escapes? k body)
+      (letrec
+          ((escapes-rec?
+            (lambda (expr)
+              (cond
+                ((not (pair? expr)) #f)
+                (else
+                 (let ((tag (car expr)))
+                   (cond
+                     ((memq tag '(Int Flonum Bool LitStr Null LitSym Void Quote CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy EofObject))
+                      #f)
+
+                     ((eq? tag 'Var)
+                      (eq? (cadr expr) k))
+
+                     ((eq? tag 'SetVar)
+                      (let ((var (cadr expr))
+                            (val (caddr expr)))
+                        (or (eq? var k)
+                            (escapes-rec? val))))
+
+                     ((eq? tag 'App)
+                      (let ((proc (cadr expr))
+                            (args (caddr expr)))
+                        (if (and (eq? (car proc) 'Var) (eq? (cadr proc) k))
+                            (any escapes-rec? args)
+                            (or (escapes-rec? proc)
+                                (any escapes-rec? args)))))
+
+                     ((eq? tag 'Lambda)
+                      (let ((args (cadr expr))
+                            (l-body (caddr expr))
+                            (fvs (cadddr expr))
+                            (word-count (list-ref expr 4))
+                            (escaping? (list-ref expr 5)))
+                        (if (memq k fvs)
+                            (if escaping?
+                                #t
+                                (escapes-rec? l-body))
+                            #f)))
+
+                     ((eq? tag 'LambdaRest)
+                      (let ((fixed-args (cadr expr))
+                            (rest-arg (caddr expr))
+                            (l-body (cadddr expr))
+                            (fvs (list-ref expr 4))
+                            (word-count (list-ref expr 5))
+                            (escaping? (list-ref expr 6)))
+                        (if (memq k fvs)
+                            (if escaping?
+                                #t
+                                (escapes-rec? l-body))
+                            #f)))
+
+                     ((memq tag '(Let Letrec Program))
+                      (let ((bindings (cadr expr))
+                            (l-body (caddr expr)))
+                        (or (any (lambda (b) (escapes-rec? (cadr b))) bindings)
+                            (escapes-rec? l-body))))
+
+                     (else
+                      (any escapes-rec? (cdr expr))))))))))
+        (escapes-rec? body)))
+
     ;; 3. Recursive AST Analysis and Annotation Dispatcher
     (define (analyze-rec ast bound current-depth tail? is-top-level?)
       (cond
@@ -503,6 +567,17 @@
                           proc
                           (analyze-rec proc bound current-depth #f #f))
                       (map (lambda (x) (analyze-rec x bound current-depth #f #f)) args))))
+
+             ((eq? tag 'CallCC)
+              (let ((receiver (analyze-rec (cadr ast) bound current-depth #f #f)))
+                (if (and (pair? receiver) (memq (car receiver) '(Lambda LambdaRest)))
+                    (let* ((args (cadr receiver))
+                           (k (car args))
+                           (body (if (eq? (car receiver) 'Lambda) (caddr receiver) (cadddr receiver))))
+                      (if (not (continuation-escapes? k body))
+                          (list 'CallDC receiver)
+                          (list 'CallCC receiver)))
+                    (list 'CallCC receiver))))
 
              (else
               (cons tag (map (lambda (x) (analyze-rec x bound current-depth #f #f)) (cdr ast)))))))))
