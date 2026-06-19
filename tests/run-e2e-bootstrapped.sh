@@ -142,6 +142,9 @@ Active Local Slots Count: 6, FrameSize: 6, ArgSlots: 0
     "(let ((p (open-output-bytevector))) (write-char #\\x p) (let ((bv (get-output-bytevector p))) (close-port p) (bytevector-u8-ref bv 0)))|120"
     "(letrec ((f (lambda args (if (null? args) 0 (car args))))) (f (make-vector 10 99)))|#(99 99 99 99 99 99 99 99 99 99)"
     "(letrec ((f (lambda (x) (letrec ((g (lambda (y) (letrec ((h (lambda (z) (+ x (+ y z))))) (h 30))))) (g 20))))) (f 10))|60"
+    "(call/dc (lambda (k) (k 42)))|42"
+    "(+ 10 (call/dc (lambda (k) (k 20))))|30"
+    "(let ((f (lambda (k) (k 100) 200))) (call/dc f))|100"
 )
 
 if [ ! -f build/runtime.o ]; then

@@ -3,7 +3,7 @@
   (import (scheme base) (scheme cxr))
   (begin
     (define (parse-primitive? sym)
-      (memq sym '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void integer->char call/cc call-with-current-continuation %primitive-call/dc with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! %string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %primitive-call/cc set! allocate-raw-nursery-object %heap-ref %heap-set! %heap-ptr? %heap-tag %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy quasiquote unquote unquote-splicing %and %or %xor %not %ashift sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-condvar-make sys-condvar-wait! sys-condvar-signal! sys-condvar-broadcast! sys-get-active-winds sys-set-active-winds!)))
+      (memq sym '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void integer->char call/cc call-with-current-continuation call/dc call-with-downward-continuation %primitive-call/dc with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! %string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %primitive-call/cc set! allocate-raw-nursery-object %heap-ref %heap-set! %heap-ptr? %heap-tag %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy quasiquote unquote unquote-splicing %and %or %xor %not %ashift sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-condvar-make sys-condvar-wait! sys-condvar-signal! sys-condvar-broadcast! sys-get-active-winds sys-set-active-winds!)))
 
     
     (define (all-symbols? lst)
@@ -379,8 +379,8 @@
               (parse-fixed-args 'write-char-int 2 (cdr datum) (lambda (x y) (list 'WriteCharInt x y))))
              ((or (eq? (car datum) 'call/cc) (eq? (car datum) 'call-with-current-continuation) (eq? (car datum) '%primitive-call/cc))
               (parse-fixed-args 'call/cc 1 (cdr datum) (lambda (x) (list 'CallCC x))))
-             ((eq? (car datum) '%primitive-call/dc)
-              (parse-fixed-args '%primitive-call/dc 1 (cdr datum) (lambda (x) (list 'CallDC x))))
+             ((or (eq? (car datum) 'call/dc) (eq? (car datum) 'call-with-downward-continuation) (eq? (car datum) '%primitive-call/dc))
+              (parse-fixed-args 'call/dc 1 (cdr datum) (lambda (x) (list 'CallDC x))))
              ((eq? (car datum) 'sys-open)
               (parse-fixed-args 'sys-open 3 (cdr datum) (lambda (x y z) (list 'SysOpen x y z))))
              ((eq? (car datum) 'sys-read)

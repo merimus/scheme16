@@ -1558,11 +1558,12 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
     intptr_t* scheme_rbp = (intptr_t*)payload[0];
     intptr_t* scheme_rsp = (intptr_t*)payload[1];
 
+
     if (type == TYPE_DOWNWARD_CONTINUATION) {
         intptr_t ret_addr = payload[2];
         void* current_rsp;
         asm volatile("movq %%rsp, %0" : "=r"(current_rsp));
-        if ((uintptr_t)scheme_rsp < (uintptr_t)current_rsp) {
+        if (scheme_rsp == NULL || (uintptr_t)scheme_rsp < (uintptr_t)current_rsp) {
             fprintf(stderr, "Fatal Error: Downward continuation escaped dynamic extent!\n");
             exit(1);
         }
@@ -2483,7 +2484,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Fatal: thread_t offset of blocking_c_call_return_address is not 152, got %ld\n", offsetof(thread_t, blocking_c_call_return_address));
         exit(1);
     }
-    // setbuf(stdout, NULL);
+    setbuf(stdout, NULL);
     global_argc = argc;
     global_argv = argv;
     uint64_t nursery_size = 1024 * 1024; // Default 1MB for general running

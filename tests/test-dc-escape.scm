@@ -1,0 +1,20 @@
+(import (scheme base)
+        (scheme write))
+
+(define escaped-k #f)
+
+(define (capture-it)
+  (call/dc (lambda (k)
+             (set! escaped-k k)
+             (display "Captured.")
+             (newline)
+             #t)))
+
+(display "Starting escape test...")
+(newline)
+(capture-it)
+(display "Escaped function exited. Now trying to invoke escaping continuation...")
+(newline)
+(escaped-k 99)
+(display "Should not be printed!")
+(newline)
