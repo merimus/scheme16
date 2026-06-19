@@ -1,0 +1,3 @@
+[submodule "r7rs-benchmarks"]
+	path = r7rs-benchmarks
+	url = https://github.com/ecraven/r7rs-benchmarks.git

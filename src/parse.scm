@@ -112,6 +112,23 @@
               (else (error 'parse-fixed-args-unsupported-arity expected-len))))
           (error (string->symbol (string-append "parse_" (symbol->string name) "_expects_" (number->string expected-len) "_args")) (cons name args))))
 
+    (define (primitive-procedure-arity sym)
+      (cond
+        ((memq sym '(gensym void collect-garbage %eof-object %current-second %current-jiffy sys-thread-yield!)) 0)
+        ((memq sym '(add1 sub1 car cdr integer? char? boolean? symbol? pair? null? string? procedure?
+                     symbol->string string->symbol string-length char->integer integer->char raise
+                     vector? bytevector? bytevector-length code->string file-exists? delete-file
+                     flonum? integer->flonum %heap-ptr? flonum->integer %sin %cos %tan %asin %acos
+                     %atan %log %exp %sqrt %nan? %infinite? %finite? %not list->vector sys-close
+                     sys-mutex-make sys-condvar-make sys-exit sys-thread-make sys-thread-start! sys-thread-join!
+                     command-line get-environment-variable call/cc call-with-current-continuation)) 1)
+        ((memq sym '(%bin+ %bin- %bin* %bin<= %bin>= %bin= %bin< %bin> cons set-car! set-cdr!
+                     string-ref-int vector-length vector-ref bytevector-u8-ref %string-append
+                     %heap-ref %atan2 %and %or %xor %ashift sys-read sys-write sys-mutex-lock!
+                     sys-mutex-unlock! sys-open with-exception-handler call/dc call-with-downward-continuation)) 2)
+        ((memq sym '(vector-set! bytevector-u8-set! %heap-set!)) 3)
+        (else #f)))
+
     (define (parse datum)
       (cond
         ((vector? datum)
@@ -123,7 +140,15 @@
         ((char? datum) (list 'Char (char->integer datum)))
         ((symbol? datum)
          (if (parse-primitive? datum)
-             (error 'parse_keyword_used_as_variable datum)
+             (let ((arity (primitive-procedure-arity datum)))
+               (if arity
+                   (let* ((args-list (let loop ((i 0) (acc '()))
+                                       (if (< i arity)
+                                           (loop (+ i 1) (cons (gensym) acc))
+                                           acc)))
+                          (eta-expr (list 'lambda args-list (cons datum args-list))))
+                     (parse eta-expr))
+                   (error 'parse_keyword_used_as_variable datum)))
              (list 'Var datum)))
         ((list? datum)
          (cond

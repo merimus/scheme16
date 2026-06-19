@@ -1114,3 +1114,46 @@
 (define (logxor a b) (%xor a b))
 (define (lognot a) (%not a))
 (define (ash a b) (%ashift a b))
+
+(define (values . xs)
+  (cond
+    ((null? xs)
+     (list 'values-tuple))
+    ((null? (cdr xs))
+     (car xs))
+    (else
+     (cons 'values-tuple xs))))
+
+(define (round x)
+  (if (flonum? x)
+      (flonum->integer (+ x 0.5))
+      x))
+
+(define (string->number str)
+  (let ((len (string-length str)))
+    (if (= len 0)
+        #f
+        (letrec ((parse-float (lambda (i acc power sign)
+                                (if (= i len)
+                                    (* (/ acc power) sign)
+                                    (let ((c (string-ref-int str i)))
+                                      (if (and (>= c 48) (<= c 57))
+                                          (parse-float (+ i 1) (+ (* acc 10) (- c 48)) (* power 10) sign)
+                                          #f)))))
+                 (parse-int (lambda (i acc sign)
+                              (if (= i len)
+                                  (* acc sign)
+                                  (let ((c (string-ref-int str i)))
+                                    (cond
+                                      ((and (= c 45) (= i 0))
+                                       (parse-int (+ i 1) acc -1))
+                                      ((and (= c 43) (= i 0))
+                                       (parse-int (+ i 1) acc 1))
+                                      ((= c 46)
+                                       (parse-float (+ i 1) (integer->flonum acc) 1.0 (integer->flonum sign)))
+                                      ((and (>= c 48) (<= c 57))
+                                       (parse-int (+ i 1) (+ (* acc 10) (- c 48)) sign))
+                                      (else #f)))))))
+          (parse-int 0 0 1)))))
+
+
