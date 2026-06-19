@@ -84,6 +84,7 @@ typedef struct {
 #define TYPE_THREAD        10
 #define TYPE_MUTEX         11
 #define TYPE_CONDVAR       12
+#define TYPE_DOWNWARD_CONTINUATION 14
 
 // Extern metadata and frame trackers
 extern intptr_t scheme_entry(void* nursery_start, void* nursery_end);
@@ -1211,7 +1212,7 @@ void scheme_trigger_stackmap_dump_explicit(void* rbp_val, void* rsp_val) {
             printf("Active Local Slots Count: %ld, FrameSize: %ld, ArgSlots: %ld\n",
                    (long)sm->local_count, (long)sm->frame_size_in_words, (long)sm->arg_count);
             
-            for (uint64_t j = 0; j < sm->local_count; j++) {
+            for (uint64_t j = 0; j < sm->frame_size_in_words; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 if ((void*)slot_ptr >= (void*)curr || (void*)slot_ptr < rsp_val) {
                     printf("  Local Slot index out of bounds: %p\n", slot_ptr);
@@ -1341,7 +1342,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
             uint64_t type = header & HEAP_TYPE_MASK;
             uint64_t payload_size = GET_PAYLOAD_SIZE(header);
 
-            if (type > 12) { // TYPE_CONDVAR is 12
+            if (type > 14) { // TYPE_DOWNWARD_CONTINUATION is 14
                 fprintf(stderr, "GC ERROR: Invalid object type %ld in header 0x%lx at %p for pointer 0x%lx (%s)\n",
                         (long)type, (unsigned long)header, hdr_ptr, (unsigned long)val, context_msg);
                 valid = 0;
@@ -1524,29 +1525,82 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
     return (intptr_t)payload | HEAP_PTR_TAG;
 }
 
+intptr_t scheme_capture_downward_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr, uint64_t asid) {
+    uint8_t* free_ptr = r15;
+    int payload_words = 4;
+    int total_bytes = (payload_words + 1) * 8; // 40 bytes
+    
+    if (free_ptr + total_bytes > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        if (free_ptr + total_bytes > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow in downward continuation capture!\n");
+            exit(1);
+        }
+    }
+    
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)payload_words * 8 << HEAP_TYPE_SHIFT) | TYPE_DOWNWARD_CONTINUATION | (asid << 36));
+    
+    intptr_t* payload = (intptr_t*)(free_ptr + 8);
+    payload[0] = (intptr_t)scheme_rbp;
+    payload[1] = (intptr_t)scheme_rsp;
+    payload[2] = ret_addr;
+    payload[3] = (intptr_t)scheme_stack_bottom;
+    
+    r15 = free_ptr + total_bytes;
+    return (intptr_t)payload | HEAP_PTR_TAG;
+}
+
 void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
+    uint64_t header = *(uint64_t*)(cont_obj - HEAP_PTR_TAG - 8);
+    uint64_t type = header & HEAP_TYPE_MASK;
     intptr_t* payload = (intptr_t*)(cont_obj - HEAP_PTR_TAG);
     intptr_t* scheme_rbp = (intptr_t*)payload[0];
     intptr_t* scheme_rsp = (intptr_t*)payload[1];
-    intptr_t stack_bytes = payload[2];
-    intptr_t ret_addr = payload[3];
-    void* stack_src = &payload[5];
-    
-    asm volatile (
-        "movq %0, %%rsi\n\t" // Source stack data
-        "movq %1, %%rdi\n\t" // Destination stack (scheme_rsp)
-        "movq %2, %%rcx\n\t" // Size in bytes
-        "movq %1, %%rsp\n\t" // Temporarily switch %rsp to scheme_rsp (safe area for writes)
-        "cld\n\t"
-        "rep movsb\n\t"     // Copy saved stack in place
-        "movq %4, %%rsp\n\t" // Restore actual stack pointer
-        "movq %5, %%rbp\n\t" // Restore actual frame pointer
-        "movq %6, %%rax\n\t" // Place return value in %rax
-        "jmp *%7\n\t"        // Jump to captured return address!
-        :
-        : "r"(stack_src), "r"(scheme_rsp), "r"(stack_bytes), "r"(scheme_stack_bottom), "r"(scheme_rsp), "r"(scheme_rbp), "r"(val), "r"(ret_addr)
-        : "rsi", "rdi", "rcx", "rax"
-    );
+
+    if (type == TYPE_DOWNWARD_CONTINUATION) {
+        intptr_t ret_addr = payload[2];
+        void* current_rsp;
+        asm volatile("movq %%rsp, %0" : "=r"(current_rsp));
+        if ((uintptr_t)scheme_rsp < (uintptr_t)current_rsp) {
+            fprintf(stderr, "Fatal Error: Downward continuation escaped dynamic extent!\n");
+            exit(1);
+        }
+        register intptr_t* r_rsp asm("r8") = scheme_rsp;
+        register intptr_t* r_rbp asm("r9") = scheme_rbp;
+        register intptr_t r_val asm("rax") = val;
+        register intptr_t r_ret asm("rdx") = ret_addr;
+        asm volatile (
+            "movq %0, %%rsp\n\t" // Restore actual stack pointer
+            "movq %1, %%rbp\n\t" // Restore actual frame pointer
+            "jmp *%3\n\t"        // Jump to captured return address!
+            :
+            : "r"(r_rsp), "r"(r_rbp), "r"(r_val), "r"(r_ret)
+            : "memory"
+        );
+    } else {
+        intptr_t stack_bytes = payload[2];
+        intptr_t ret_addr = payload[3];
+        void* stack_src = &payload[5];
+        register void* r_src asm("rsi") = stack_src;
+        register void* r_dst asm("rdi") = scheme_rsp;
+        register intptr_t r_bytes asm("rcx") = stack_bytes;
+        register intptr_t* r_rsp asm("r8") = scheme_rsp;
+        register intptr_t* r_rbp asm("r9") = scheme_rbp;
+        register intptr_t r_val asm("rax") = val;
+        register intptr_t r_ret asm("rdx") = ret_addr;
+        asm volatile (
+            "movq %3, %%rsp\n\t" // Temporarily switch %rsp to scheme_rsp
+            "cld\n\t"
+            "rep movsb\n\t"     // Copy saved stack in place
+            "movq %3, %%rsp\n\t" // Restore actual stack pointer
+            "movq %4, %%rbp\n\t" // Restore actual frame pointer
+            "jmp *%6\n\t"        // Jump to captured return address!
+            :
+            : "r"(r_src), "r"(r_dst), "r"(r_bytes), "r"(r_rsp), "r"(r_rbp), "r"(r_val), "r"(r_ret)
+            : "memory"
+        );
+    }
 }
 
 intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_start, void* nursery_end) {
@@ -1820,7 +1874,7 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
                 fflush(stderr);
             }
             // 1. Scan active local slots
-            for (uint64_t j = 0; j < sm->local_count; j++) {
+            for (uint64_t j = 0; j < sm->frame_size_in_words; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 intptr_t val = *slot_ptr;
                 if (is_heap_ptr(val)) {
@@ -2038,7 +2092,7 @@ void scheme_collect_garbage_internal() {
                 stackmap_entry_t* sm = get_stackmap_entry(curr_ret_addr);
                 if (sm != NULL) {
                     // 1. Scan active local slots
-                    for (uint64_t j = 0; j < sm->local_count; j++) {
+                    for (uint64_t j = 0; j < sm->frame_size_in_words; j++) {
                         intptr_t* slot_ptr = (intptr_t*)curr_copied - 1 - j;
                         intptr_t val = *slot_ptr;
                         if (is_heap_ptr(val)) {

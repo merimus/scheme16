@@ -95,6 +95,9 @@
         ((eq? (car expr) 'CallCC)
          (max-stack-depth (cadr expr) (- si 8)))
 
+        ((eq? (car expr) 'CallDC)
+         (max-stack-depth (cadr expr) (- si 8)))
+
         ((eq? (car expr) 'If)
          (let ((depth-test (max-stack-depth (cadr expr) si))
                (depth-consequent (max-stack-depth (caddr expr) si))

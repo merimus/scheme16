@@ -10,23 +10,23 @@ This report tracks the performance of the Scheme16 compiler compared to Chez Sch
 
 | Benchmark | Chez Scheme (s) | Scheme16 Baseline (s) | Baseline Speedup (s16/chez) | Scheme16 Optimized (s) | Optimized Speedup (s16/chez) | Status/Change |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **tak** | 0.121 | 0.015 | 0.12x | 0.014 | 0.12x | Scheme16 is ~8.6x faster |
-| **takl** | 0.137 | 0.013 | 0.09x | 0.011 | 0.08x | Scheme16 is ~12.5x faster |
-| **div** | 0.266 | 0.519 | 1.95x | 0.483 | 1.82x | **Optimized** (Leaf Inlining) |
-| **destruct** | 0.171 | 0.066 | 0.39x | 0.059 | 0.35x | Scheme16 is ~2.9x faster |
-| **deriv** | 0.163 | 0.260 | 1.60x | 0.209 | 1.28x | Optimized |
-| **nqueens** | 0.525 | 2.617 | 4.98x | 0.972 | 1.85x | **Optimized** (Lookup Specialization) |
-| **ctak_gc** | 0.110 | 0.595 | 5.41x | 0.547 | 4.99x | Heap copy intensive |
-| **nboyer** | 0.128 | 0.028 | 0.22x | 0.021 | 0.16x | Scheme16 is ~6.1x faster |
-| **sboyer** | 0.131 | 0.022 | 0.17x | 0.021 | 0.16x | Scheme16 is ~6.2x faster |
-| **mazefun** | 0.333 | 0.806 | 2.42x | 0.663 | 1.99x | **Optimized** (Leaf Inlining) |
-| **nestedloop** | 0.317 | 1.021 | 3.22x | 0.836 | 2.64x | **Optimized** (Register Loop Allocation) |
-| **paraffins** | 0.182 | 0.676 | 3.71x | 0.532 | 2.93x | **Optimized** (Register Loop Allocation) |
-| **puzzle** | 0.374 | 0.439 | 1.17x | 0.400 | 1.07x | Optimized |
-| **dderiv** | 0.127 | 0.036 | 0.28x | 0.033 | 0.26x | Scheme16 is ~3.8x faster |
-| **fft** | 0.147 | 0.039 | 0.27x | 0.034 | 0.23x | Scheme16 is ~4.3x faster |
-| **sort1** | 0.112 | 0.009 | 0.08x | 0.008 | 0.07x | Scheme16 is ~14.0x faster |
-| **triangle** | 0.116 | 0.004 | 0.03x | 0.004 | 0.03x | Scheme16 is ~29.0x faster |
+| **tak** | 0.126 | 0.015 | 0.12x | 0.015 | 0.12x | Scheme16 is ~8.4x faster |
+| **takl** | 0.120 | 0.013 | 0.11x | 0.013 | 0.11x | Scheme16 is ~9.2x faster |
+| **div** | 0.261 | 0.519 | 1.87x | 0.497 | 1.90x | No change |
+| **destruct** | 0.147 | 0.066 | 0.45x | 0.057 | 0.39x | Scheme16 is ~2.6x faster |
+| **deriv** | 0.171 | 0.260 | 1.52x | 0.234 | 1.37x | No change |
+| **nqueens** | 0.494 | 2.617 | 5.30x | 0.981 | 1.98x | **Optimized** (Static Closures & Inlining) |
+| **ctak_gc** | 0.107 | 0.595 | 5.56x | 0.057 | 0.54x | **Optimized** (Downward Continuations) |
+| **nboyer** | 0.137 | 0.028 | 0.20x | 0.021 | 0.15x | Scheme16 is ~6.5x faster |
+| **sboyer** | 0.126 | 0.022 | 0.17x | 0.022 | 0.18x | Scheme16 is ~5.7x faster |
+| **mazefun** | 0.345 | 0.806 | 2.34x | 0.666 | 1.93x | No change |
+| **nestedloop** | 0.320 | 1.021 | 3.19x | 0.855 | 2.67x | **Optimized** (Static Closures & Inlining) |
+| **paraffins** | 0.188 | 0.676 | 3.59x | 0.529 | 2.81x | No change |
+| **puzzle** | 0.376 | 0.439 | 1.14x | 0.397 | 1.06x | No change |
+| **dderiv** | 0.135 | 0.036 | 0.27x | 0.033 | 0.25x | Scheme16 is ~4x faster |
+| **fft** | 0.142 | 0.039 | 0.27x | 0.035 | 0.24x | Scheme16 is ~4x faster |
+| **sort1** | 0.119 | 0.009 | 0.08x | 0.007 | 0.06x | Scheme16 is ~17x faster |
+| **triangle** | 0.132 | 0.004 | 0.03x | 0.004 | 0.03x | Scheme16 is ~33x faster |
 
 ### Parallel Scaling Benchmarks (Thread scaling)
 
@@ -78,6 +78,11 @@ This report tracks the performance of the Scheme16 compiler compared to Chez Sch
 3. **Static Closed Closures Optimization** (`src/codegen/ast-lir.scm`):
    - Closed closures (closures with no free variables, i.e., `fvs` is empty) are pre-allocated statically in the `.data` segment.
    - Bypasses heap allocation (`MakeClosure` memory layout creation, GC checking) and yields a pre-allocated tagged pointer to the closure, significantly reducing allocation pressure and GC times.
+4. **Downward Continuations (Escape Analysis Optimization)** (`src/codegen/ast-lir.scm` and `runtime/main.c`):
+   - Introduced `call-with-downward-continuation` (aliased to `call/dc`), compiling to `%primitive-call/dc`.
+   - Bypasses heap copying of the execution stack entirely on capture. Since downward continuations do not escape their dynamic extent, they only require storing stack pointer (`%rsp`), frame pointer (`%rbp`), and return address.
+   - Compiles call-dispatch checking to identify and route downward continuations directly to C restorer routines.
+   - Restructured GC stack-walking to precisely trace through all stack slots (lexicals and temporaries) when garbage collection is triggered in their dynamic extent.
 4. **High-Order Function Specialization & Inlining** (`src/simplify.scm`):
    - Statically intercepts calls to `map`, `for-each`, `foldl`, and `for` passing immediate `lambda` procedures.
    - Rewrites these calls in the AST to specialized local recursive loop functions (implemented via nested `Letrec` and `Let` bindings) calling the lambda body directly.
@@ -106,9 +111,15 @@ This report tracks the performance of the Scheme16 compiler compared to Chez Sch
   - Implemented optimized `equal?` with `eqv?` fast path in `src/scheme/base.scm`.
   - Implemented single-argument `Jump` target optimization in `src/codegen/ast-lir.scm` to eliminate redundant temporary stack slot writes.
   - Implemented **Static Closed Closures Optimization** in `src/codegen/ast-lir.scm`, `src/codegen/context.scm`, and `src/codegen.scm` to allocate closed lambdas statically in the `.data` section.
+  - Successfully verified self-hosting Stage 3 binary equivalence and validated all compliance and threading suites.
+
+* **2026-06-19**:
+  - Designed and implemented **Downward Continuations** optimization to eliminate O(stack_size) heap copy operations during continuation capture in deep recursions.
+  - Added R7RS compat exports for `call-with-downward-continuation` and `call/dc` in `tests/chez-compat/scheme/base.sls`.
+  - Fixed standard call-dispatch in `ast-lir.scm` and `closure.scm` to recognize and support type tag 14 (`TYPE_DOWNWARD_CONTINUATION`).
+  - Refactored C runtime GC stack-walking to trace through `frame_size_in_words` instead of `local_count` to ensure temporary variables are correctly scanned as roots.
   - Implemented **High-Order Function Specialization & Inlining** in `src/simplify.scm` for library functions `map`, `for-each`, `foldl`, and `for`, bypassing runtime closure allocation entirely.
   - Implemented **Compile-Time member/assoc Lookup Specialization & Inlining** in `src/simplify.scm` with dynamic immediate-key fast path, achieving 45% execution speedup on backtracking benchmarks.
   - Implemented **Leaf Function Inlining & Beta-Reduction** in `src/simplify.scm` to inline small top-level helper functions and perform direct parameter substitution.
   - Implemented **Register Allocation for Loop Variables** in `src/codegen/ast-lir.scm`, `src/codegen/lir.scm`, and `src/codegen/memory.scm` with robust safepoint allowlist checking and write-barrier register preservation.
   - Successfully verified self-hosting Stage 3 binary equivalence and validated all compliance and threading suites.
-

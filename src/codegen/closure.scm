@@ -763,6 +763,8 @@
                                                      '(movq (offset -9 %r10) %rax)
                                                      '(andq (imm 15) %rax)
                                                      '(cmpq (imm 3) %rax)
+                                                     (list 'je label-continuation)
+                                                     '(cmpq (imm 14) %rax)
                                                      (list 'je label-continuation))
                                                port)
                             (if tail?
@@ -850,6 +852,8 @@
                                                    '(movq (offset -9 %r10) %rax)
                                                    '(andq (imm 15) %rax)
                                                    '(cmpq (imm 3) %rax)
+                                                   (list 'je label-continuation)
+                                                   '(cmpq (imm 14) %rax)
                                                    (list 'je label-continuation))
                                              port)
                           (if tail?

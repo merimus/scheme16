@@ -1075,6 +1075,30 @@
 
 (define call-with-current-continuation call/cc)
 
+(define (call/dc receiver)
+  (let ((captured-winds (sys-get-active-winds)))
+    (%primitive-call/dc
+      (lambda (k)
+        (receiver
+          (lambda (val)
+            (letrec ((rewind (lambda (current target)
+                               (cond
+                                 ((eq? current target) #f)
+                                 ((null? current)
+                                  (rewind '() (cdr target))
+                                  ((car (car target))))
+                                 ((memq (car current) target)
+                                  (rewind current (cdr target))
+                                  ((car (car target))))
+                                 (else
+                                  ((cdr (car current)))
+                                  (rewind (cdr current) target))))))
+              (rewind (sys-get-active-winds) captured-winds)
+              (sys-set-active-winds! captured-winds)
+              (k val))))))))
+
+(define call-with-downward-continuation call/dc)
+
 (define (make-parameter init . opt)
   (let ((converter (if (null? opt) (lambda (x) x) (car opt))))
     (let ((cell (cons (converter init) '())))

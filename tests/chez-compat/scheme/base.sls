@@ -5,7 +5,7 @@
     make-string string string-ref string-set! string-length string-append
     char? char=? char<? char>? char<=? char>=? char->integer integer->char
     boolean? eq? eqv? equal?
-    procedure? apply call-with-current-continuation call/cc
+    procedure? apply call-with-current-continuation call/cc call/dc call-with-downward-continuation
     values call-with-values
     vector? string? symbol? number? integer? real? null? pair?
     set! begin cond case else => and or lambda map for-each do void expt
@@ -16,4 +16,6 @@
   (import (chezscheme))
   (begin
     (define get-environment-variable getenv)
-    (define integer->flonum exact->inexact)))
+    (define integer->flonum exact->inexact)
+    (define call/dc call/cc)
+    (define call-with-downward-continuation call-with-current-continuation)))

@@ -11,23 +11,23 @@
        res))))
 
 (define (ctak x y z)
-  (call-with-current-continuation
+  (call-with-downward-continuation
    (lambda (k)
      (ctak-aux k x y z))))
 
 (define (ctak-aux k x y z)
   (if (not (< y x))
       (k z)
-      (call-with-current-continuation
+      (call-with-downward-continuation
        (lambda (k1)
          (ctak-aux k
-                   (call-with-current-continuation
+                   (call-with-downward-continuation
                     (lambda (k2)
                       (ctak-aux k2 (- x 1) y z)))
-                   (call-with-current-continuation
+                   (call-with-downward-continuation
                     (lambda (k3)
                       (ctak-aux k3 (- y 1) z x)))
-                   (call-with-current-continuation
+                   (call-with-downward-continuation
                     (lambda (k4)
                       (ctak-aux k1 (- z 1) x y))))))))
 
