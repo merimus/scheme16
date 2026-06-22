@@ -898,6 +898,12 @@
 (define (string-ref str idx)
   (integer->char (string-ref-int str idx)))
 
+(define (string-set-int! str idx val)
+  (string-set-int! str idx val))
+
+(define (string-set! str idx char-val)
+  (string-set-int! str idx (char->integer char-val)))
+
 (define (flonum->string x)
   (if (fl< x 0.0)
       (string-append "-" (flonum->string (fl- 0.0 x)))

@@ -2288,6 +2288,17 @@
                        (list 'movq (list 'offset si '%rbp) '%rdi)
                        '(c-call "scheme_string_ref_int"))))
 
+        (('StringSetInt str-expr idx-expr val-expr)
+         (append (expr->lir str-expr env si ctx #f)
+                 (list (list 'movq '%rax (list 'offset si '%rbp)))
+                 (expr->lir idx-expr env (- si 8) ctx #f)
+                 (list (list 'movq '%rax (list 'offset (- si 8) '%rbp)))
+                 (expr->lir val-expr env (- si 16) ctx #f)
+                 (list '(movq %rax %rdx)
+                       (list 'movq (list 'offset (- si 8) '%rbp) '%rsi)
+                       (list 'movq (list 'offset si '%rbp) '%rdi)
+                       '(c-call "scheme_string_set_int"))))
+
         (('StringAppend left right)
          (let ((label-no-gc (gensym))
                (label-gc-check (gensym))

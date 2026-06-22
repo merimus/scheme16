@@ -288,6 +288,17 @@
                     expr
                     (if (eq? head 'quasiquote)
                         (cons 'quasiquote (rename-quasiquote (cdr expr) renaming-map env 0))
+                        (if (eq? head 'case)
+                            (let ((key-expr (cadr expr))
+                                  (clauses (cddr expr)))
+                              (cons 'case
+                                    (cons (rename-expr key-expr renaming-map env)
+                                          (map (lambda (clause)
+                                                 (if (eq? (car clause) 'else)
+                                                     (cons 'else (rename-expr-list (cdr clause) renaming-map env))
+                                                     (cons (car clause)
+                                                           (rename-expr-list (cdr clause) renaming-map env))))
+                                               clauses))))
                         (if (eq? head 'define-syntax)
                             (let ((target (cadr expr))
                                   (val (caddr expr)))
@@ -345,7 +356,7 @@
                                                 (let ((new-bindings (map (lambda (b) (list (car b) (rename-expr (cadr b) renaming-map new-env))) bindings)))
                                                   (cons 'letrec (cons new-bindings (rename-expr-list body renaming-map new-env))))))
                                             (cons (rename-expr (car expr) renaming-map env)
-                                                  (rename-expr-list (cdr expr) renaming-map env))))))))))
+                                                  (rename-expr-list (cdr expr) renaming-map env)))))))))))
               (if (vector? expr)
                   (list->vector (rename-expr-list (vector->list expr) renaming-map env))
                   expr))))
@@ -382,7 +393,7 @@
                 (cons expr (extract-program-body (cdr exprs)))))))
 
     (define (library-primitive? sym)
-      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int char->integer void integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! string-append code->string command-line get-environment-variable file-exists? delete-file %primitive-call/cc fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %heap-ref %heap-set! %heap-ptr? %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else => %and %or %xor %not %ashift sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-get-active-winds sys-set-active-winds!)))
+      (memq sym '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int string-set-int! char->integer void integer->char with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! string-append code->string command-line get-environment-variable file-exists? delete-file %primitive-call/cc fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %heap-ref %heap-set! %heap-ptr? %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let* guard define-record-type let-values let*-values parameterize case when unless quasiquote unquote unquote-splicing append list->vector else => %and %or %xor %not %ashift sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-get-active-winds sys-set-active-winds!)))
 
 
     ;; Check if library is a standard system library

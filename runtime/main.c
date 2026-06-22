@@ -938,6 +938,14 @@ intptr_t scheme_string_ref_int(intptr_t str, intptr_t k) {
     return (intptr_t)((uint8_t)s[index] << 3);
 }
 
+intptr_t scheme_string_set_int(intptr_t str, intptr_t k, intptr_t char_code) {
+    char* s = (char*)(str - 1);
+    int index = k >> 3;
+    char val = (char)(char_code >> 3);
+    s[index] = val;
+    return 19; // void
+}
+
 intptr_t scheme_write_char_int(intptr_t code) {
     char c = (char)(code >> 3);
     putchar(c);
