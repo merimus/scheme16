@@ -56,7 +56,12 @@ typedef struct {
     intptr_t exception_handler;
     intptr_t active_wind_handlers;
     uint8_t* nursery_free;
+    uint64_t bytes_promoted_this_cycle;
+    int consecutive_high_promotions;
+    uint64_t last_seen_gc_cycle;
 } thread_t;
+
+static void refresh_nursery_registers(thread_t* self);
 
 
 // Heap tagging layouts
@@ -142,7 +147,11 @@ pthread_mutex_t thread_table_mutex;
 sem_t suspend_ack_sem;
 pthread_mutex_t resume_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t resume_cond = PTHREAD_COND_INITIALIZER;
+int consecutive_high_old_gen_majors = 0;
+volatile int old_gen_resize_pending = 0;
 volatile int gc_in_progress = 0;
+uint64_t gc_cycle_count = 0;
+volatile int gc_debug = -1;
 
 
 void register_thread(thread_t* t) {
@@ -224,9 +233,8 @@ void check_gc_pending() {
         }
         pthread_mutex_unlock(&resume_mutex);
 
-        // Reset nursery registers
-        r15 = nursery_start;
-        r14 = nursery_end_effective;
+        refresh_nursery_registers(self);
+        self->last_seen_gc_cycle = gc_cycle_count;
     } else {
         pthread_mutex_unlock(&resume_mutex);
     }
@@ -267,6 +275,11 @@ void scheme_exit_blocking_call() {
     }
     __atomic_store_n(&self->state, THREAD_RUNNING, __ATOMIC_SEQ_CST);
     pthread_mutex_unlock(&resume_mutex);
+
+    if (self->last_seen_gc_cycle != gc_cycle_count) {
+        refresh_nursery_registers(self);
+        self->last_seen_gc_cycle = gc_cycle_count;
+    }
 }
 
 void suspend_all_threads() {
@@ -496,8 +509,13 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     if (old_gen_active_free + total_bytes > old_gen_active_end) {
         scheme_collect_garbage_major();
         if (old_gen_active_free + total_bytes > old_gen_active_end) {
-            fprintf(stderr, "Fatal Error: Out of memory (Old Gen space too small for direct allocation of %ld bytes).\n", total_bytes);
-            exit(1);
+            fprintf(stderr, "[GC] Direct Old Gen allocation failed after Major GC. Forcing immediate Old Gen resize...\n");
+            old_gen_resize_pending = 1;
+            scheme_collect_garbage_major();
+            if (old_gen_active_free + total_bytes > old_gen_active_end) {
+                fprintf(stderr, "Fatal Error: Out of memory (Old Gen space too small for direct allocation of %ld bytes even after forced resizing).\n", total_bytes);
+                exit(1);
+            }
         }
     }
 
@@ -1432,19 +1450,30 @@ intptr_t forward(intptr_t val) {
     uint64_t type = header & HEAP_TYPE_MASK;
     uint64_t alloc_size = get_object_alloc_size(type, payload_size);
     
-    if (old_gen_active_free + alloc_size + 8 > old_gen_active_end) {
+    uint64_t total_object_size = alloc_size + 8;
+    if (old_gen_active_free + total_object_size > old_gen_active_end) {
         fprintf(stderr, "Fatal Error: Out of memory (Old Gen space exhausted). Free=%p, End=%p, SizeNeeded=%ld\n",
-                old_gen_active_free, old_gen_active_end, (long)(alloc_size + 8));
+                old_gen_active_free, old_gen_active_end, (long)total_object_size);
         exit(1);
+    }
+    
+    // Track promoted bytes per thread nursery
+    for (int i = 0; i < active_thread_count; i++) {
+        thread_t* t = active_threads[i];
+        if (t && t->initialized && t->nursery_start &&
+            (uint8_t*)old_ptr >= t->nursery_start && (uint8_t*)old_ptr < t->nursery_end) {
+            t->bytes_promoted_this_cycle += total_object_size;
+            break;
+        }
     }
     
     // Copy header + payload (up to alloc_size) to Old Gen
     uint8_t* target_addr = old_gen_active_free;
-    for (uint64_t i = 0; i < alloc_size + 8; i++) {
+    for (uint64_t i = 0; i < total_object_size; i++) {
         target_addr[i] = ((uint8_t*)old_hdr_ptr)[i];
     }
-    old_gen_active_free += (alloc_size + 8);
-    if (gc_verbose == 1) {
+    old_gen_active_free += total_object_size;
+    if (gc_debug == 1) {
         fprintf(stderr, "[GC] Promoted object from %p to %p, New Free=%p\n", old_ptr, target_addr, old_gen_active_free);
     }
     
@@ -1701,6 +1730,7 @@ void* scheme_thread_entry(void* arg) {
     self->remembered_set_count_ptr = &remembered_set_count;
     self->active_syscall_buffer_ptr = &active_syscall_buffer;
     self->remembered_set_base = remembered_set;
+    self->last_seen_gc_cycle = gc_cycle_count;
     
     r15 = nursery_start;
     r14 = nursery_end_effective;
@@ -1751,6 +1781,7 @@ intptr_t scheme_thread_make(intptr_t thunk, uint64_t asid) {
     t->blocking_c_call_return_address = NULL;
     t->exception_handler = 47; // #f
     t->active_wind_handlers = 19; // '()
+    t->last_seen_gc_cycle = gc_cycle_count;
     
     register_thread(t);
     
@@ -1938,13 +1969,34 @@ static void format_bytes(char* buf, size_t buf_size, uint64_t bytes) {
     }
 }
 
+static void refresh_nursery_registers(thread_t* self) {
+    nursery_start = self->nursery_start;
+    nursery_end = self->nursery_end;
+    uint64_t safety_margin = (nursery_end - nursery_start) / 8;
+    if (safety_margin > 8 * 1024 * 1024) {
+        safety_margin = 8 * 1024 * 1024;
+    }
+    nursery_end_effective = nursery_end - safety_margin;
+    asm volatile("movq %0, %%r15" : : "r"(nursery_start) : "memory");
+    asm volatile("movq %0, %%r14" : : "r"(nursery_end_effective) : "memory");
+}
+
 void scheme_collect_garbage_internal() {
     uint8_t* initial_old_gen_active_free = old_gen_active_free;
+    gc_cycle_count++;
+    for (int i = 0; i < active_thread_count; i++) {
+        if (active_threads[i]) {
+            active_threads[i]->bytes_promoted_this_cycle = 0;
+        }
+    }
     if (gc_verbose == -1) {
         gc_verbose = getenv("SCHEME16_GC_VERBOSE") ? 1 : 0;
     }
     if (gc_poison == -1) {
         gc_poison = getenv("SCHEME16_GC_POISON") ? 1 : 0;
+    }
+    if (gc_debug == -1) {
+        gc_debug = getenv("SCHEME16_GC_DEBUG") ? 1 : 0;
     }
     if (gc_verbose == 1) {
         fprintf(stderr, "[GC] Collection cycle started (Major=%d). Active Old Gen Free/End: %p/%p\n",
@@ -2194,20 +2246,67 @@ void scheme_collect_garbage_internal() {
         }
     }
 
-    // 3. Reset nursery allocation registers in CPU context
-    asm("movq %0, %%r15" : : "r"(nursery_start));
-    asm("movq %0, %%r14" : : "r"(nursery_end_effective));
+    // Process per-thread nursery promotion rates (Minor GC only)
+    if (!gc_in_major_cycle) {
+        for (int i = 0; i < active_thread_count; i++) {
+            thread_t* t = active_threads[i];
+            if (t && t->initialized && t->nursery_start) {
+                uint64_t nursery_sz = t->nursery_end - t->nursery_start;
+                double percent_moved = nursery_sz > 0 ? ((double)t->bytes_promoted_this_cycle / nursery_sz) * 100.0 : 0.0;
+                
+                if (gc_verbose == 1) {
+                    char nursery_str[32];
+                    format_bytes(nursery_str, sizeof(nursery_str), nursery_sz);
+                    fprintf(stderr, "[GC] Thread %p: %.0f%% of %s moved to old gen\n", t, percent_moved, nursery_str);
+                }
+                
+                if (percent_moved > 30.0) {
+                    t->consecutive_high_promotions++;
+                    if (t->consecutive_high_promotions >= 2) {
+                        uint64_t new_nursery_size = nursery_sz * 2;
+                        uint8_t* new_ptr = malloc(new_nursery_size);
+                        if (new_ptr) {
+                            free(t->nursery_start);
+                            t->nursery_start = new_ptr;
+                            t->nursery_end = new_ptr + new_nursery_size;
+                            t->nursery_free = new_ptr;
+                            
+                            char sz_str[32];
+                            format_bytes(sz_str, sizeof(sz_str), new_nursery_size);
+                            fprintf(stderr, "[GC] Doubled nursery size of thread %p to %s\n", t, sz_str);
+                        } else {
+                            fprintf(stderr, "[GC-WARNING] Failed to allocate memory to double nursery size of thread %p\n", t);
+                        }
+                        t->consecutive_high_promotions = 0;
+                    }
+                } else {
+                    t->consecutive_high_promotions = 0;
+                }
+            }
+        }
+    }
+
+    // Process Old Gen fullness tracking
+    uint64_t old_gen_used = old_gen_active_free - old_gen_active_start;
+    uint64_t old_gen_total = old_gen_active_end - old_gen_active_start;
+    double percent_full = old_gen_total > 0 ? ((double)old_gen_used / old_gen_total) * 100.0 : 0.0;
 
     if (gc_verbose == 1) {
         if (gc_in_major_cycle) {
-            uint64_t old_gen_used = old_gen_active_free - old_gen_active_start;
-            uint64_t old_gen_total = old_gen_active_end - old_gen_active_start;
-            double percent_full = 0.0;
-            if (old_gen_total > 0) {
-                percent_full = ((double)old_gen_used / old_gen_total) * 100.0;
-            }
             fprintf(stderr, "[GC] %.0f%% of oldgen size full after move\n", percent_full);
+            
+            if (percent_full > 50.0) {
+                consecutive_high_old_gen_majors++;
+                if (consecutive_high_old_gen_majors >= 2) {
+                    old_gen_resize_pending = 1;
+                    fprintf(stderr, "[GC] Old Gen fullness exceeded 50%% after two consecutive Major GCs. Resize pending...\n");
+                    consecutive_high_old_gen_majors = 0;
+                }
+            } else {
+                consecutive_high_old_gen_majors = 0;
+            }
         } else {
+            // For minor GC, still print the general promotion rate across all threads combined for logging
             uint64_t bytes_moved = old_gen_active_free - initial_old_gen_active_free;
             uint64_t total_nursery_size = 0;
             for (int i = 0; i < active_thread_count; i++) {
@@ -2216,15 +2315,15 @@ void scheme_collect_garbage_internal() {
                     total_nursery_size += (t->nursery_end - t->nursery_start);
                 }
             }
-            double percent_moved = 0.0;
-            if (total_nursery_size > 0) {
-                percent_moved = ((double)bytes_moved / total_nursery_size) * 100.0;
-            }
+            double combined_percent = total_nursery_size > 0 ? ((double)bytes_moved / total_nursery_size) * 100.0 : 0.0;
             char nursery_str[32];
             format_bytes(nursery_str, sizeof(nursery_str), total_nursery_size);
-            fprintf(stderr, "[GC] %.0f%% of %s moved to old gen\n", percent_moved, nursery_str);
+            fprintf(stderr, "[GC] %.0f%% of %s moved to old gen\n", combined_percent, nursery_str);
         }
     }
+
+    refresh_nursery_registers(current_thread_descriptor);
+    current_thread_descriptor->last_seen_gc_cycle = gc_cycle_count;
 
     // Resume other threads
     resume_all_threads();
@@ -2251,8 +2350,8 @@ void scheme_collect_garbage() {
             }
             pthread_mutex_unlock(&resume_mutex);
             
-            r15 = nursery_start;
-            r14 = nursery_end_effective;
+            refresh_nursery_registers(self);
+            self->last_seen_gc_cycle = gc_cycle_count;
             return;
         }
         pthread_mutex_unlock(&resume_mutex);
@@ -2265,12 +2364,22 @@ void scheme_collect_garbage() {
     }
     pthread_mutex_unlock(&thread_table_mutex);
 
-    if ((uint64_t)(old_gen_active_end - old_gen_active_free) < total_nursery_size) {
-        fprintf(stderr, "[GC] Low Old Gen space. Running Major GC first...\n");
+    if ((uint64_t)(old_gen_active_end - old_gen_active_free) < total_nursery_size || old_gen_resize_pending) {
+        if (old_gen_resize_pending) {
+            fprintf(stderr, "[GC] Escalating minor GC to Major GC to process old gen resize...\n");
+        } else {
+            fprintf(stderr, "[GC] Low Old Gen space. Running Major GC first...\n");
+        }
         scheme_collect_garbage_major();
         if ((uint64_t)(old_gen_active_end - old_gen_active_free) < total_nursery_size) {
-            fprintf(stderr, "Fatal Error: Out of memory (Old Gen space too small even after Major GC).\n");
-            exit(1);
+            fprintf(stderr, "[GC] Old Gen remaining space (%lu B) still smaller than nursery size (%lu B) after Major GC. Forcing immediate Old Gen resize...\n",
+                    (unsigned long)(old_gen_active_end - old_gen_active_free), (unsigned long)total_nursery_size);
+            old_gen_resize_pending = 1;
+            scheme_collect_garbage_major();
+            if ((uint64_t)(old_gen_active_end - old_gen_active_free) < total_nursery_size) {
+                fprintf(stderr, "Fatal Error: Out of memory (Old Gen space too small even after forced Major GC resizing to %lu B).\n", (unsigned long)old_gen_size);
+                exit(1);
+            }
         }
     }
     scheme_collect_garbage_internal();
@@ -2278,6 +2387,25 @@ void scheme_collect_garbage() {
 
 void scheme_collect_garbage_major() {
     gc_in_major_cycle = 1;
+    
+    int resized = 0;
+    uint64_t old_size = old_gen_size;
+    uint8_t* old_inactive_to_free = NULL;
+    
+    if (old_gen_resize_pending) {
+        uint64_t new_size = old_gen_size * 2;
+        uint8_t* new_inactive = malloc(new_size);
+        if (new_inactive) {
+            old_inactive_to_free = old_gen_inactive_start;
+            old_gen_inactive_start = new_inactive;
+            old_gen_inactive_end = new_inactive + new_size;
+            old_gen_size = new_size;
+            resized = 1;
+        } else {
+            fprintf(stderr, "[GC-WARNING] Failed to allocate memory to double old gen size to %lu bytes\n", (unsigned long)new_size);
+        }
+        old_gen_resize_pending = 0;
+    }
     
     // Swap Old Gen active/inactive spaces
     uint8_t* temp_start = old_gen_active_start;
@@ -2297,6 +2425,39 @@ void scheme_collect_garbage_major() {
     }
     if (gc_poison == 1) {
         memset(old_gen_inactive_start, 0x55, old_gen_inactive_end - old_gen_inactive_start);
+    }
+    
+    if (resized) {
+        // Free old active space (which is now inactive after swap)
+        free(old_gen_inactive_start);
+        
+        // Free old inactive space replaced before swap
+        if (old_inactive_to_free) {
+            free(old_inactive_to_free);
+        }
+        
+        // Allocate second space of the new size
+        uint8_t* new_inactive = malloc(old_gen_size);
+        if (new_inactive) {
+            old_gen_inactive_start = new_inactive;
+            old_gen_inactive_end = new_inactive + old_gen_size;
+            if (gc_poison == 1) {
+                memset(old_gen_inactive_start, 0x55, old_gen_size);
+            }
+            
+            // Sync pointer validation boundaries
+            old_gen_space1 = old_gen_active_start;
+            old_gen_space2 = old_gen_inactive_start;
+            
+            char old_sz_str[32];
+            char new_sz_str[32];
+            format_bytes(old_sz_str, sizeof(old_sz_str), old_size);
+            format_bytes(new_sz_str, sizeof(new_sz_str), old_gen_size);
+            fprintf(stderr, "[GC] Old Gen size doubled from %s to %s\n", old_sz_str, new_sz_str);
+        } else {
+            fprintf(stderr, "Fatal Error: Failed to allocate second space for doubled old gen of size %lu bytes\n", (unsigned long)old_gen_size);
+            exit(1);
+        }
     }
     
     gc_in_major_cycle = 0;
@@ -2617,6 +2778,7 @@ int main(int argc, char** argv) {
     main_thread.blocking_c_call_return_address = NULL;
     main_thread.exception_handler = 47; // #f
     main_thread.active_wind_handlers = 19; // '()
+    main_thread.last_seen_gc_cycle = 0;
     
     current_thread_descriptor = &main_thread;
     register_thread(&main_thread);
