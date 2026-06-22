@@ -1920,6 +1920,24 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
     }
 }
 
+static void format_bytes(char* buf, size_t buf_size, uint64_t bytes) {
+    if (bytes >= 1024 * 1024) {
+        if (bytes % (1024 * 1024) == 0) {
+            snprintf(buf, buf_size, "%luMB", bytes / (1024 * 1024));
+        } else {
+            snprintf(buf, buf_size, "%.2fMB", (double)bytes / (1024 * 1024));
+        }
+    } else if (bytes >= 1024) {
+        if (bytes % 1024 == 0) {
+            snprintf(buf, buf_size, "%luKB", bytes / 1024);
+        } else {
+            snprintf(buf, buf_size, "%.2fKB", (double)bytes / 1024);
+        }
+    } else {
+        snprintf(buf, buf_size, "%luB", bytes);
+    }
+}
+
 void scheme_collect_garbage_internal() {
     uint8_t* initial_old_gen_active_free = old_gen_active_free;
     if (gc_verbose == -1) {
@@ -2180,6 +2198,34 @@ void scheme_collect_garbage_internal() {
     asm("movq %0, %%r15" : : "r"(nursery_start));
     asm("movq %0, %%r14" : : "r"(nursery_end_effective));
 
+    if (gc_verbose == 1) {
+        if (gc_in_major_cycle) {
+            uint64_t old_gen_used = old_gen_active_free - old_gen_active_start;
+            uint64_t old_gen_total = old_gen_active_end - old_gen_active_start;
+            double percent_full = 0.0;
+            if (old_gen_total > 0) {
+                percent_full = ((double)old_gen_used / old_gen_total) * 100.0;
+            }
+            fprintf(stderr, "[GC] %.0f%% of oldgen size full after move\n", percent_full);
+        } else {
+            uint64_t bytes_moved = old_gen_active_free - initial_old_gen_active_free;
+            uint64_t total_nursery_size = 0;
+            for (int i = 0; i < active_thread_count; i++) {
+                thread_t* t = active_threads[i];
+                if (t && t->initialized && t->nursery_start) {
+                    total_nursery_size += (t->nursery_end - t->nursery_start);
+                }
+            }
+            double percent_moved = 0.0;
+            if (total_nursery_size > 0) {
+                percent_moved = ((double)bytes_moved / total_nursery_size) * 100.0;
+            }
+            char nursery_str[32];
+            format_bytes(nursery_str, sizeof(nursery_str), total_nursery_size);
+            fprintf(stderr, "[GC] %.0f%% of %s moved to old gen\n", percent_moved, nursery_str);
+        }
+    }
+
     // Resume other threads
     resume_all_threads();
 }
@@ -2271,8 +2317,10 @@ void scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
     }
     
     int old_gc_validate = gc_validate;
+    int old_gc_verbose = gc_verbose;
     if (is_debug) {
         gc_validate = 1;
+        gc_verbose = 1;
     }
     
     if (is_major) {
@@ -2317,6 +2365,7 @@ void scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
     asm("movq %0, %%r14" : : "r"(nursery_end_effective));
     
     gc_validate = old_gc_validate;
+    gc_verbose = old_gc_verbose;
     
     if (is_debug) {
         uint64_t nursery_size = nursery_end - nursery_start;
