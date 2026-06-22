@@ -141,7 +141,8 @@ test: build/.verification_ok \
       build/dynamic_wind_threads.passed \
       build/match_tests.passed \
       build/srfi143_tests.passed \
-      build/contify_tests.passed
+      build/contify_tests.passed \
+      build/test_dynamic_resizing.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -214,6 +215,19 @@ build/srfi143_tests.passed: build/test-srfi-143
 build/contify_tests.passed: tests/test-contify.scm src/contify.scm | build-dir
 	@echo "--- Running Contification Unit Tests ---"
 	$(GOSH) -Isrc $<
+	@touch $@
+
+# 13. Dynamic GC Resizing Tests
+build/test-dynamic-resizing.s: tests/test-dynamic-resizing.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 ./build/stage3 $< > $@
+
+build/test-dynamic-resizing: build/test-dynamic-resizing.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/test_dynamic_resizing.passed: build/test-dynamic-resizing
+	@echo "--- Running Dynamic GC Resizing E2E Test ---"
+	@SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 SCHEME16_GC_VERBOSE=1 $< > build/test_dynamic_resizing_run.log 2>&1
+	@echo "PASS: Dynamic GC Resizing E2E Test"
 	@touch $@
 
 # Benchmark Target
