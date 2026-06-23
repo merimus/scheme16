@@ -84,6 +84,7 @@
     (define active-inlines '())
     (define global-ref-counts '())
     (define global-call-sites '())
+    (define global-no-optimization #f)
 
     (define (any-in-list? pred lst)
       (cond
@@ -422,30 +423,30 @@
                         (map (lambda (b) (list (car b) (simplify-rec (cadr b) new-env))) bindings)
                         (simplify-rec body new-env)))))
              
-             ((eq? tag 'If)
-              (let ((test (cadr ast))
-                    (consequent (caddr ast))
-                    (alternate (cadddr ast)))
-                (let ((pred (extract-type-predicate test)))
-                  (if pred
-                      (let* ((var-name (car pred))
-                             (target-type (cdr pred))
-                             (old-type (cdr (or (assq var-name type-env) (cons var-name type-top))))
-                             (consequent-type (type-intersection old-type target-type))
-                             (alternate-type (type-difference old-type target-type))
-                             (consequent-env (env-set type-env var-name consequent-type))
-                             (alternate-env (env-set type-env var-name alternate-type)))
-                        (list 'If
-                              (simplify-rec test type-env)
-                              (simplify-rec consequent consequent-env)
-                              (simplify-rec alternate alternate-env)))
-                      (list 'If
-                            (simplify-rec test type-env)
-                            (simplify-rec consequent type-env)
-                            (simplify-rec alternate type-env))))))
+              ((eq? tag 'If)
+               (let ((test (cadr ast))
+                     (consequent (caddr ast))
+                     (alternate (cadddr ast)))
+                 (let ((pred (extract-type-predicate test)))
+                   (if pred
+                       (let* ((var-name (car pred))
+                              (target-type (cdr pred))
+                              (old-type (cdr (or (assq var-name type-env) (cons var-name type-top))))
+                              (consequent-type (type-intersection old-type target-type))
+                              (alternate-type (type-difference old-type target-type))
+                              (consequent-env (env-set type-env var-name consequent-type))
+                              (alternate-env (env-set type-env var-name alternate-type)))
+                         (list 'If
+                               (simplify-rec test type-env)
+                               (simplify-rec consequent consequent-env)
+                               (simplify-rec alternate alternate-env)))
+                       (list 'If
+                             (simplify-rec test type-env)
+                             (simplify-rec consequent type-env)
+                             (simplify-rec alternate type-env))))))
              
              ((eq? tag 'App)
-              (let* ((no-opt (get-environment-variable "SCHEME16_NO_OPTIMIZATION"))
+              (let* ((no-opt global-no-optimization)
                      (op (simplify-rec (cadr ast) type-env))
                      (operands (map (lambda (o) (simplify-rec o type-env)) (caddr ast))))
                 (cond
@@ -528,6 +529,7 @@
                           (cond
                             ((null? operands) (list 'Int 0))
                             ((= (length operands) 1) (car operands))
+                            ((= (length operands) 2) (list 'App op operands))
                             (else
                              (let ((first-two (list 'App op (list (car operands) (cadr operands)))))
                                (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env)))))
@@ -535,6 +537,7 @@
                           (cond
                             ((null? operands) (list 'Int 1))
                             ((= (length operands) 1) (car operands))
+                            ((= (length operands) 2) (list 'App op operands))
                             (else
                              (let ((first-two (list 'App op (list (car operands) (cadr operands)))))
                                (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env)))))
@@ -545,6 +548,7 @@
                              (if (lib-prefixed? name)
                                  (simplify-rec `(App (Var ,(resolve-sibling-operator name 'binary--)) ((Int 0) ,(car operands))) type-env)
                                  (simplify-rec `(App ,op ((Int 0) ,(car operands))) type-env)))
+                            ((= (length operands) 2) (list 'App op operands))
                             (else
                              (let ((first-two (list 'App op (list (car operands) (cadr operands)))))
                                (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env)))))
@@ -555,6 +559,7 @@
                              (if (lib-prefixed? name)
                                  (simplify-rec `(App (Var ,(resolve-sibling-operator name 'binary-/)) ((Int 1) ,(car operands))) type-env)
                                  (simplify-rec `(App ,op ((Int 1) ,(car operands))) type-env)))
+                            ((= (length operands) 2) (list 'App op operands))
                             (else
                              (let ((first-two (list 'App op (list (car operands) (cadr operands)))))
                                (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env)))))
@@ -912,6 +917,7 @@
                           '())))
         (set! global-ref-counts (car metadata))
         (set! global-call-sites (cdr metadata))
+        (set! global-no-optimization (get-environment-variable "SCHEME16_NO_OPTIMIZATION"))
         (set! inline-env (collect-inlinable-procs ast (collect-mutated-vars ast)))
         (set! active-inlines '())
         (simplify-rec (box-convert ast '() globals) '())))

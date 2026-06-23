@@ -49,7 +49,7 @@
              (if (predicate x)
                  (let ((cell (assq 'field (cddr x))))
                    (if cell (cdr cell) (error 'record_accessor_field_not_found 'field)))
-                 (error 'record_accessor_type_mismatch 'type)))
+                 (error 'record_accessor_type_mismatch 'type x)))
            (%define-record-fields type predicate rest ...)))
         ((%define-record-fields type predicate (field accessor mutator) rest ...)
          (begin
@@ -57,12 +57,12 @@
              (if (predicate x)
                  (let ((cell (assq 'field (cddr x))))
                    (if cell (cdr cell) (error 'record_accessor_field_not_found 'field)))
-                 (error 'record_accessor_type_mismatch 'type)))
+                 (error 'record_accessor_type_mismatch 'type x)))
            (define (mutator x val)
              (if (predicate x)
                  (let ((cell (assq 'field (cddr x))))
                    (if cell (set-cdr! cell val) (error 'record_mutator_field_not_found 'field)))
-                 (error 'record_mutator_type_mismatch 'type)))
+                 (error 'record_mutator_type_mismatch 'type x)))
            (%define-record-fields type predicate rest ...)))))
 
     (define-syntax define-record-type

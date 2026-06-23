@@ -401,9 +401,12 @@
                 (let ((write-metadata (if (null? opt-write-metadata) #t (car opt-write-metadata))))
                   (if write-metadata
                       (let ((out (open-output-file "build/ast-envs.scm")))
-                        (write (list 'ast ast) out)
-                        (newline out)
-                        (write (list 'environments (car closure-metadata-box)) out)
-                        (newline out)
-                        (close-port out))
+                        (if out
+                            (begin
+                              (write (list 'ast ast) out)
+                              (newline out)
+                              (write (list 'environments (car closure-metadata-box)) out)
+                              (newline out)
+                              (close-port out))
+                            (void)))
                       #f))))))))))
