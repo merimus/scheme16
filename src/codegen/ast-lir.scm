@@ -7,14 +7,57 @@
           (scheme16 compat)
           (srfi 1)
           (codegen stackmap)
-          (codegen context))
+          (codegen context)
+          (type-inference))
   (begin
     (define app-error-counter 0)
     (define (next-app-error-id!)
       (set! app-error-counter (+ app-error-counter 1))
       app-error-counter)
 
+    (define global-var-types '())
+    (define global-captured-vars '())
+
+    (define (collect-captured-vars ast)
+      (let ((captured '()))
+        (define (rec node)
+          (cond
+            ((not (pair? node)) #f)
+            ((symbol? (car node))
+             (let ((tag (car node)))
+               (cond
+                 ((memq tag '(Lambda LambdaRest))
+                  (set! captured (append (lambda-free-vars node) captured))
+                  (rec (caddr node)))
+                 ((eq? tag 'MakeClosure)
+                  (let ((fv-syms (map cadr (caddr node))))
+                    (set! captured (append fv-syms captured))))
+                 ((eq? tag 'Program)
+                  (for-each (lambda (b) (rec (cadr b))) (cadr node))
+                  (rec (caddr node))
+                  (for-each rec (cadddr node)))
+                 ((memq tag '(LambdaLabel LambdaRestLabel))
+                  (set! captured (append (caddr node) captured))
+                  (rec (car (cddddr node))))
+                 (else
+                  (for-each rec (cdr node))))))
+            (else
+             (rec (car node))
+             (rec (cdr node)))))
+        (rec ast)
+        (remove-duplicates captured)))
+
+    (define (variable-escapes? var)
+      (memq var global-captured-vars))
+
+    (define (variable-unboxed? var)
+      (and (not (variable-escapes? var))
+           (let ((t-cell (assq var global-var-types)))
+             (and t-cell (type-equal? (cdr t-cell) type-fixnum)))))
+
     (define (ast->lir expr env si ctx)
+      (set! global-var-types (infer-and-collect-var-types expr))
+      (set! global-captured-vars (collect-captured-vars expr))
       (expr->lir expr env si ctx #f))
 
     (define (emit-static-link-traversal depth)
@@ -228,7 +271,7 @@
                    (error 'codegen_unbound_fv fv-sym))))
            fvs))
 
-    (define (construct-letrec-env-lir bindings parent-env start-si letrec-ast)
+    (define (construct-letrec-env-lir bindings parent-env start-si letrec-ast ctx)
       (letrec ((loop (lambda (bs env-acc current-si optimized-acc)
                        (if (null? bs)
                            (list env-acc current-si optimized-acc)
@@ -282,10 +325,18 @@
                                         current-si
                                         (cons (list var lbl val) optimized-acc))))
                                (else
-                                (loop (cdr bs)
-                                      (cons (list var 'stack current-si) env-acc)
-                                      (- current-si 8)
-                                      optimized-acc))))))))
+                                (if (variable-unboxed? var)
+                                    (begin
+                                      (let ((frame-size-box (codegen-context-frame-size ctx)))
+                                        (set-car! (cdr frame-size-box) (+ (cadr frame-size-box) 1)))
+                                      (loop (cdr bs)
+                                            (cons (list var 'unboxed-stack current-si) env-acc)
+                                            (- current-si 8)
+                                            optimized-acc))
+                                    (loop (cdr bs)
+                                          (cons (list var 'stack current-si) env-acc)
+                                          (- current-si 8)
+                                          optimized-acc)))))))))
         (loop bindings parent-env start-si '())))
 
     (define (emit-clear-slots-lir start-si count)
@@ -1564,6 +1615,10 @@
             ((_ 'stack offset)
              (list (list 'comment (string-append "read var '" (symbol->string sym) "' from stack slot " (number->string offset)))
                    (list 'movq (list 'offset offset '%rbp) '%rax)))
+            ((_ 'unboxed-stack offset)
+             (list (list 'comment (string-append "read unboxed var '" (symbol->string sym) "' from stack slot " (number->string offset) " (boxing on the fly)"))
+                   (list 'movq (list 'offset offset '%rbp) '%rax)
+                   (list 'box-fixnum '%rax '%rax)))
             ((_ 'global label)
              (list (list 'comment (string-append "read global var '" (symbol->string sym) "' from global slot " (symbol->string label)))
                    (list 'movq (list 'offset (string-append (symbol->string label) "_slot") '%rip) '%rax)))
@@ -1593,11 +1648,15 @@
             (error "ast->lir: unbound variable" sym))))
 
         (('Let bindings body)
-         (let* ((env-res (construct-letrec-env-lir bindings env si expr))
+         (let* ((partitioned (partition (lambda (b) (variable-unboxed? (car b))) bindings))
+                (unboxed (car partitioned))
+                (boxed (cdr partitioned))
+                (sorted-bindings (append boxed unboxed))
+                (env-res (construct-letrec-env-lir sorted-bindings env si expr ctx))
                 (let-env (car env-res))
                 (next-si (cadr env-res))
                 (optimized (caddr env-res)))
-           (let loop ((bs bindings) (current-si si) (acc '()))
+           (let loop ((bs sorted-bindings) (current-si si) (acc '()))
              (match bs
                ('()
                 (append acc
@@ -1610,8 +1669,12 @@
                        val env next-si ctx lbl)
                       (loop rest-bs current-si acc))
                     (let ((val-lir (expr->lir val env current-si ctx #f))
-                          (store-lir (list (list 'comment (string-append "store let var '" (symbol->string var) "' to stack slot " (number->string current-si)))
-                                           (list 'movq '%rax (list 'offset current-si '%rbp)))))
+                          (store-lir (if (variable-unboxed? var)
+                                         (list (list 'comment (string-append "store unboxed let var '" (symbol->string var) "' to stack slot " (number->string current-si)))
+                                               (list 'unbox-fixnum '%rax '%rax)
+                                               (list 'movq '%rax (list 'offset current-si '%rbp)))
+                                         (list (list 'comment (string-append "store let var '" (symbol->string var) "' to stack slot " (number->string current-si)))
+                                               (list 'movq '%rax (list 'offset current-si '%rbp))))))
                       (loop rest-bs
                             (- current-si 8)
                             (append acc val-lir store-lir)))))))))
@@ -1628,6 +1691,10 @@
              ((_ 'stack offset)
               (append val-lir
                       (list (list 'movq '%rax (list 'offset offset '%rbp)))))
+             ((_ 'unboxed-stack offset)
+              (append val-lir
+                      (list (list 'unbox-fixnum '%rax '%rax)
+                            (list 'movq '%rax (list 'offset offset '%rbp)))))
              ((_ 'env offset)
               (append val-lir
                       (list '(movq (offset -8 %rbp) %r11)
@@ -1866,7 +1933,11 @@
                            (list 'label label-end))))))
 
         (('Letrec bindings body . _)
-         (let* ((env-res (construct-letrec-env-lir bindings env si expr))
+         (let* ((partitioned (partition (lambda (b) (variable-unboxed? (car b))) bindings))
+                (unboxed (car partitioned))
+                (boxed (cdr partitioned))
+                (sorted-bindings (append boxed unboxed))
+                (env-res (construct-letrec-env-lir sorted-bindings env si expr ctx))
                 (letrec-env (car env-res))
                 (next-si (cadr env-res))
                 (optimized (caddr env-res)))
@@ -1896,8 +1967,12 @@
                                        (loop (cdr bs) evaluated-bindings current-si acc)))
                                     (else
                                      (let ((val-lir (expr->lir val-expr letrec-env current-si ctx #f))
-                                           (store-lir (list (list 'comment (string-append "store letrec var '" (symbol->string var) "' to stack slot " (number->string current-si)))
-                                                            (list 'movq '%rax (list 'offset current-si '%rbp)))))
+                                           (store-lir (if (variable-unboxed? var)
+                                                          (list (list 'comment (string-append "store unboxed letrec var '" (symbol->string var) "' to stack slot " (number->string current-si)))
+                                                                (list 'unbox-fixnum '%rax '%rax)
+                                                                (list 'movq '%rax (list 'offset current-si '%rbp)))
+                                                          (list (list 'comment (string-append "store letrec var '" (symbol->string var) "' to stack slot " (number->string current-si)))
+                                                                (list 'movq '%rax (list 'offset current-si '%rbp))))))
                                        (let ((new-evaluated (cons b evaluated-bindings)))
                                          (let ((patch-lir (letrec-patch-lir var new-evaluated letrec-env)))
                                            (loop (cdr bs)
@@ -1906,7 +1981,7 @@
                                                  (append acc val-lir store-lir patch-lir))))))))))))
              (append
                (list (list 'comment "enter letrec"))
-               (loop bindings '() si '())))))
+               (loop sorted-bindings '() si '())))))
 
         (('Lambda args body fvs word-count escaping?)
          (let ((label (gensym)))

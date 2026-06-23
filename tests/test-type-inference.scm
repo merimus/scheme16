@@ -153,6 +153,17 @@
             (let ((arg (car (caddr rec-call))))
               (assert-equal? (car arg) 'Plus "loop increment specialized to Plus")))))))
 
+  ;; I. Test infer-and-collect-var-types
+  (let* ((ast (parse '(let ((x 1) (y 2.5))
+                        (if x
+                            (let ((z (%bin+ x 2)))
+                              z)
+                            y))))
+         (var-types (infer-and-collect-var-types ast)))
+    (assert-equal? (cdr (assq 'x var-types)) type-fixnum "x is Fixnum")
+    (assert-equal? (cdr (assq 'y var-types)) type-flonum "y is Flonum")
+    (assert-equal? (cdr (assq 'z var-types)) type-fixnum "z is Fixnum"))
+
   (display "ALL TESTS PASSED SUCCESSFULLY!")
   (newline))
 

@@ -20,6 +20,32 @@
 
     (define (lir->assembly-insn insn ctx)
       (match insn
+        (('box-fixnum src dest)
+         (if (eq? src dest)
+             (list (list 'salq '(imm 3) dest))
+             (list (list 'movq src dest)
+                   (list 'salq '(imm 3) dest))))
+
+        (('unbox-fixnum src dest)
+         (if (eq? src dest)
+             (list (list 'sarq '(imm 3) dest))
+             (list (list 'movq src dest)
+                   (list 'sarq '(imm 3) dest))))
+
+        (('box-flonum src dest label local-count frame-size arg-count asid)
+         (let ((moves '()))
+           (let ((moves (if (eq? src '%xmm0) moves (cons (list 'movsd src '%xmm0) moves))))
+             (let ((moves (cons (list 'movq (list 'imm asid) '%rdi) moves)))
+               (let ((call (list 'c-call-with-label "allocate_flonum" label local-count frame-size arg-count)))
+                 (let ((post (if (eq? dest '%rax) '() (list (list 'movq '%rax dest)))))
+                   (append (reverse moves) (list call) post)))))))
+
+        (('unbox-flonum src dest)
+         (if (symbol? src)
+             (list (list 'movsd (list 'offset -1 src) dest))
+             (list (list 'movq src '%r10)
+                   (list 'movsd '(offset -1 %r10) dest))))
+
         ;; 1. LIR Macro: Safepoint
         (('safepoint label local-count frame-size arg-count)
          (register-stackmap! (codegen-context-stackmaps ctx) label local-count frame-size arg-count)

@@ -9,8 +9,9 @@
           extract-type-predicate
           infer-types-expr
           collect-ast-metadata
-          infer-letrec-parameter-types-worklist)
-  (import (scheme base) (scheme cxr))
+          infer-letrec-parameter-types-worklist
+          infer-and-collect-var-types)
+  (import (scheme base) (scheme cxr) (scheme write))
   (begin
     (define (env-set env var val)
       (cond
@@ -363,4 +364,106 @@
                                             (solve (union-eq (cdr wl) (map car param-env))))
                                           (solve (cdr wl))))))))
                 (solve worklist))))))
-  ))
+
+    (define (infer-and-collect-var-types ast)
+      (let ((var-types '()))
+        (define (add-type! var t)
+          (let ((cell (assq var var-types)))
+            (if cell
+                (set-cdr! cell (type-union (cdr cell) t))
+                (set! var-types (cons (cons var t) var-types)))))
+        
+        (define (rec node type-env)
+          (cond
+            ((not (pair? node)) #f)
+            (else
+             (let ((tag (car node)))
+               (cond
+                 ((eq? tag 'Var)
+                  (let ((var (cadr node)))
+                    (let ((t (cdr (or (assq var type-env) (cons var type-top)))))
+                      (add-type! var t))))
+                 ((eq? tag 'Let)
+                  (let ((bindings (cadr node))
+                        (body (caddr node)))
+                    (let* ((new-env (fold (lambda (b acc-env)
+                                            (let* ((var (car b))
+                                                   (val (cadr b))
+                                                   (t (infer-types-expr val acc-env)))
+                                              (add-type! var t)
+                                              (env-set acc-env var t)))
+                                          type-env
+                                          bindings)))
+                      (rec body new-env))))
+                 ((eq? tag 'Letrec)
+                  (let ((bindings (cadr node))
+                        (body (caddr node)))
+                    (let* ((initial-env (fold (lambda (b acc-env)
+                                                (cons (cons (car b) type-top) acc-env))
+                                              type-env
+                                              bindings))
+                           (new-env (fold (lambda (b acc-env)
+                                            (let* ((var (car b))
+                                                   (val (cadr b))
+                                                   (t (infer-types-expr val acc-env)))
+                                              (add-type! var t)
+                                              (env-set acc-env var t)))
+                                          initial-env
+                                          bindings)))
+                      (rec body new-env))))
+                 ((eq? tag 'Lambda)
+                  (let ((params (cadr node))
+                        (body (caddr node)))
+                    (let ((new-env (fold (lambda (p acc-env)
+                                           (add-type! p type-top)
+                                           (cons (cons p type-top) acc-env))
+                                         type-env
+                                         params)))
+                      (rec body new-env))))
+                 ((eq? tag 'LambdaRest)
+                  (let ((params (cadr node))
+                        (rest-param (caddr node))
+                        (body (cadddr node)))
+                    (let* ((new-env1 (fold (lambda (p acc-env)
+                                            (add-type! p type-top)
+                                            (cons (cons p type-top) acc-env))
+                                          type-env
+                                          params))
+                           (new-env (begin
+                                      (add-type! rest-param type-top)
+                                      (cons (cons rest-param type-top) new-env1))))
+                      (rec body new-env))))
+                 ((eq? tag 'If)
+                  (let ((test (cadr node))
+                        (consequent (caddr node))
+                        (alternate (cadddr node)))
+                    (rec test type-env)
+                    (let ((pred (extract-type-predicate test)))
+                      (if pred
+                          (let* ((var-name (car pred))
+                                 (target-type (cdr pred))
+                                 (old-type (cdr (or (assq var-name type-env) (cons var-name type-top))))
+                                 (consequent-type (type-intersection old-type target-type))
+                                 (alternate-type (type-difference old-type target-type)))
+                            (rec consequent (env-set type-env var-name consequent-type))
+                            (rec alternate (env-set type-env var-name alternate-type)))
+                          (begin
+                            (rec test type-env)
+                            (rec consequent type-env)
+                            (rec alternate type-env))))))
+                 ((eq? tag 'Program)
+                  (let ((bindings (cadr node))
+                        (body (caddr node)))
+                    (let* ((new-env (fold (lambda (b acc-env)
+                                            (let* ((var (car b))
+                                                   (val (cadr b))
+                                                   (t (infer-types-expr val acc-env)))
+                                              (add-type! var t)
+                                              (env-set acc-env var t)))
+                                          type-env
+                                          bindings)))
+                      (rec body new-env))))
+                 (else
+                  (for-each (lambda (child) (rec child type-env)) (cdr node))))))))
+        (rec ast '())
+        var-types))))

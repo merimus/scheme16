@@ -10,7 +10,10 @@
       (quotient (if (< val 0) (- 0 val) val) 8))
 
     (define (calculate-stackmap-local-count current-frame-size-in-words-box)
-      (car current-frame-size-in-words-box))
+      (- (car current-frame-size-in-words-box)
+         (if (null? (cdr current-frame-size-in-words-box))
+             0
+             (cadr current-frame-size-in-words-box))))
 
     (define (calculate-stackmap-arg-count si excess-args current-frame-size-in-words-box)
       (let* ((F (car current-frame-size-in-words-box))

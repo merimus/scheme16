@@ -145,7 +145,8 @@ test: build/.verification_ok \
       build/contify_tests.passed \
       build/test_dynamic_resizing.passed \
       build/gc_continuation_regs.passed \
-      build/gc_blocked_regs.passed
+      build/gc_blocked_regs.passed \
+      build/lir_unboxing_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -217,6 +218,11 @@ build/srfi143_tests.passed: build/test-srfi-143
 
 build/contify_tests.passed: tests/test-contify.scm src/contify.scm | build-dir
 	@echo "--- Running Contification Unit Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
+build/lir_unboxing_tests.passed: tests/test-lir-unboxing.scm src/codegen/lir.scm | build-dir
+	@echo "--- Running LIR Unboxing Unit Tests ---"
 	$(GOSH) -Isrc $<
 	@touch $@
 
