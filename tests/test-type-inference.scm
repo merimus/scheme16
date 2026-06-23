@@ -1,0 +1,140 @@
+(import (scheme base)
+        (scheme write)
+        (scheme cxr)
+        (type-inference)
+        (parse)
+        (simplify))
+
+(define (assert-true val msg)
+  (if (not val)
+      (begin
+        (display "FAIL: ")
+        (display msg)
+        (newline)
+        (error "assertion failed" msg))
+      #t))
+
+(define (assert-equal? val1 val2 msg)
+  (if (not (equal? val1 val2))
+      (begin
+        (display "FAIL: ")
+        (display msg)
+        (display " (expected ")
+        (write val2)
+        (display ", got ")
+        (write val1)
+        (display ")")
+        (newline)
+        (error "assertion failed" msg))
+      #t))
+
+(define (run-tests)
+  (display "=== Running Type Inference Unit Tests ===")
+  (newline)
+
+  ;; 1. Test Type Lattice Operations
+  (assert-true (type-subtype? type-fixnum type-top) "Fixnum is subtype of Top")
+  (assert-true (type-subtype? type-bot type-fixnum) "Bot is subtype of Fixnum")
+  (assert-true (not (type-subtype? type-fixnum type-flonum)) "Fixnum is not subtype of Flonum")
+  (assert-true (type-subtype? (type-union type-fixnum type-flonum) type-top) "Union is subtype of Top")
+  (assert-true (type-subtype? type-fixnum (type-union type-fixnum type-flonum)) "Fixnum is subtype of Union")
+  
+  (assert-equal? (type-intersection type-fixnum (type-union type-fixnum type-flonum))
+                 type-fixnum
+                 "Intersection of Fixnum and Union is Fixnum")
+                 
+  (assert-equal? (type-difference (type-union type-fixnum type-flonum) type-flonum)
+                 type-fixnum
+                 "Difference of Union and Flonum is Fixnum")
+
+  ;; 2. Test Type Propagation on Literals
+  (assert-equal? (type-of-literal (parse '1)) type-fixnum "Literal 1 is Fixnum")
+  (assert-equal? (type-of-literal (parse '1.5)) type-flonum "Literal 1.5 is Flonum")
+  (assert-equal? (type-of-literal (parse '#t)) type-boolean "Literal #t is Boolean")
+  (assert-equal? (type-of-literal (parse '"hello")) type-string "Literal \"hello\" is String")
+
+  ;; 3. Test Type Inference on Expressions
+  (assert-equal? (infer-types-expr (parse '1) '()) type-fixnum "Expr 1 is Fixnum")
+  (assert-equal? (infer-types-expr (parse 'x) `((x . ,type-fixnum))) type-fixnum "Var x bound to Fixnum")
+  
+  (let ((let-expr (parse '(let ((x 1) (y 2.5)) x))))
+    (assert-equal? (infer-types-expr let-expr '()) type-fixnum "Let body returning x (Fixnum)"))
+  
+  (let ((if-expr (parse '(if #t 1 2.5))))
+    (assert-equal? (infer-types-expr if-expr '()) (type-union type-fixnum type-flonum) "If returning union of Fixnum and Flonum"))
+
+  ;; 4. Test Simplification & Specialization
+  
+  ;; A. Basic Fixnum Addition Specialization
+  (let* ((input (parse '(let ((x 1) (y 2)) (+ x y))))
+         (output (simplify-ast input)))
+    (assert-equal? output
+                   '(Let ((x (Int 1)) (y (Int 2)))
+                      (Plus (Var x) (Var y)))
+                   "Specializes (+ x y) to Plus when both are Fixnums"))
+
+  ;; B. Basic Flonum Addition Specialization
+  (let* ((input (parse '(let ((x 1.5) (y 2.5)) (+ x y))))
+         (output (simplify-ast input)))
+    (assert-equal? output
+                   '(Let ((x (Flonum 1.5)) (y (Flonum 2.5)))
+                      (FlPlus (Var x) (Var y)))
+                   "Specializes (+ x y) to FlPlus when both are Flonums"))
+
+  ;; C. Mixed Type Addition (should not specialize, stays binary-+)
+  (let* ((input (parse '(let ((x 1) (y 2.5)) (+ x y))))
+         (output (simplify-ast input)))
+    (assert-true (and (pair? output)
+                      (eq? (car output) 'Let)
+                      (let ((body (caddr output)))
+                        (and (pair? body)
+                             (eq? (car body) 'App)
+                             (let ((op (cadr body)))
+                               (and (pair? op)
+                                    (eq? (car op) 'Var)
+                                    (let ((name (cadr op)))
+                                      (or (eq? name 'binary-+)
+                                          (eq? name 'lib_scheme_base_binary-+)
+                                          (eq? name '+))))))))
+                 "Does not specialize mixed addition, keeps binary-+"))
+
+  ;; D. Multi-argument Addition Folding & Specialization
+  (let* ((input (parse '(let ((x 1) (y 2) (z 3)) (+ x y z))))
+         (output (simplify-ast input)))
+    (assert-equal? output
+                   '(Let ((x (Int 1)) (y (Int 2)) (z (Int 3)))
+                      (Plus (Plus (Var x) (Var y)) (Var z)))
+                   "Folds and specializes multi-argument (+ x y z) to nested Plus"))
+
+  ;; E. Flow-Sensitive Fixnum Specialization in Consequent
+  (let* ((input (parse '(lambda (x) (if (integer? x) (+ x 1) 0))))
+         (output (simplify-ast input)))
+    (assert-equal? (caddr (caddr output)) ; the consequent branch of the If
+                   '(Plus (Var x) (Int 1))
+                   "Flow-sensitively specializes (+ x 1) to Plus in consequent after integer? check"))
+
+  ;; F. Flow-Sensitive Flonum Specialization in Consequent
+  (let* ((input (parse '(lambda (x) (if (flonum? x) (+ x 1.5) 0.0))))
+         (output (simplify-ast input)))
+    (assert-equal? (caddr (caddr output))
+                   '(FlPlus (Var x) (Flonum 1.5))
+                   "Flow-sensitively specializes (+ x 1.5) to FlPlus in consequent after flonum? check"))
+
+  ;; G. Flow-Sensitive Union Type Refinement in Consequent and Alternate
+  (let* ((input (parse '(let ((x (if #t 1 1.5)))
+                          (if (integer? x)
+                              (+ x 1)
+                              (+ x 1.5)))))
+         (output (simplify-ast input)))
+    (let ((if-expr (caddr output)))
+      (assert-equal? (caddr if-expr) ; consequent
+                     '(Plus (Var x) (Int 1))
+                     "Flow-sensitively refines union to Fixnum in consequent")
+      (assert-equal? (cadddr if-expr) ; alternate
+                     '(FlPlus (Var x) (Flonum 1.5))
+                     "Flow-sensitively refines union to Flonum in alternate by subtracting Fixnum")))
+
+  (display "ALL TESTS PASSED SUCCESSFULLY!")
+  (newline))
+
+(run-tests)
