@@ -7,6 +7,7 @@ CFLAGS = -Wall -g -pthread
 COMPILER_SOURCES = src/compile.scm \
                    src/parse.scm \
                    src/simplify.scm \
+                   src/type-inference.scm \
                    src/anf.scm \
                    src/analysis.scm \
                    src/codegen.scm \
@@ -142,7 +143,9 @@ test: build/.verification_ok \
       build/match_tests.passed \
       build/srfi143_tests.passed \
       build/contify_tests.passed \
-      build/test_dynamic_resizing.passed
+      build/test_dynamic_resizing.passed \
+      build/gc_continuation_regs.passed \
+      build/gc_blocked_regs.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -228,6 +231,32 @@ build/test_dynamic_resizing.passed: build/test-dynamic-resizing
 	@echo "--- Running Dynamic GC Resizing E2E Test ---"
 	@SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 SCHEME16_GC_VERBOSE=1 $< > build/test_dynamic_resizing_run.log 2>&1
 	@echo "PASS: Dynamic GC Resizing E2E Test"
+	@touch $@
+
+# 14. Continuation Register Preservation GC Tests
+build/test-gc-continuation-regs.s: tests/test-gc-continuation-regs.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+
+build/test-gc-continuation-regs: build/test-gc-continuation-regs.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/gc_continuation_regs.passed: build/test-gc-continuation-regs
+	@echo "--- Running Continuation Register Preservation GC Test ---"
+	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 build/test-gc-continuation-regs > build/gc_continuation_regs_run.log 2>&1
+	@echo "PASS: Continuation Register Preservation GC Test"
+	@touch $@
+
+# 15. Blocked Thread Register Scanning GC Tests
+build/test-gc-blocked-regs.s: tests/test-gc-blocked-regs.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+
+build/test-gc-blocked-regs: build/test-gc-blocked-regs.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/gc_blocked_regs.passed: build/test-gc-blocked-regs
+	@echo "--- Running Blocked Thread Register Scanning GC Test ---"
+	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 build/test-gc-blocked-regs > build/gc_blocked_regs_run.log 2>&1
+	@echo "PASS: Blocked Thread Register Scanning GC Test"
 	@touch $@
 
 # Benchmark Target

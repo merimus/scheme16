@@ -1,5 +1,14 @@
 #define _GNU_SOURCE
 #include <stdio.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#ifndef PR_SET_PTRACER
+#define PR_SET_PTRACER 0x59616d61
+#endif
+#ifndef PR_SET_PTRACER_ANY
+#define PR_SET_PTRACER_ANY ((unsigned long)-1)
+#endif
+#endif
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -22,6 +31,8 @@ register uint8_t* r14 asm("r14");
 // Forward declarations
 int is_in_nursery(void* ptr);
 intptr_t forward(intptr_t val);
+void scheme_enter_blocking_call();
+void scheme_exit_blocking_call();
 
 
 typedef enum {
@@ -59,7 +70,12 @@ typedef struct {
     uint64_t bytes_promoted_this_cycle;
     int consecutive_high_promotions;
     uint64_t last_seen_gc_cycle;
+    intptr_t c_saved_rbx;
+    intptr_t c_saved_r12;
+    intptr_t c_saved_r13;
 } thread_t;
+
+
 
 static void refresh_nursery_registers(thread_t* self);
 
@@ -155,6 +171,7 @@ volatile int gc_debug = -1;
 
 
 void register_thread(thread_t* t) {
+    scheme_enter_blocking_call();
     pthread_mutex_lock(&thread_table_mutex);
     if (active_thread_count >= MAX_THREADS) {
         fprintf(stderr, "Fatal Error: Maximum thread limit exceeded!\n");
@@ -162,9 +179,11 @@ void register_thread(thread_t* t) {
     }
     active_threads[active_thread_count++] = t;
     pthread_mutex_unlock(&thread_table_mutex);
+    scheme_exit_blocking_call();
 }
 
 void deregister_thread(thread_t* t) {
+    scheme_enter_blocking_call();
     pthread_mutex_lock(&thread_table_mutex);
     int found = -1;
     for (int i = 0; i < active_thread_count; i++) {
@@ -180,6 +199,7 @@ void deregister_thread(thread_t* t) {
         active_thread_count--;
     }
     pthread_mutex_unlock(&thread_table_mutex);
+    scheme_exit_blocking_call();
 }
 void sigsegv_handler(int sig, siginfo_t* info, void* context) {
     ucontext_t* uc = (ucontext_t*)context;
@@ -209,7 +229,7 @@ void sigusr1_handler(int sig, siginfo_t* info, void* context) {
     gc_pending = 1;
 }
 
-void check_gc_pending() {
+__attribute__((noinline)) void check_gc_pending() {
     thread_t* self = current_thread_descriptor;
     if (!self) return;
     
@@ -240,9 +260,17 @@ void check_gc_pending() {
     }
 }
 
-void scheme_enter_blocking_call() {
+__attribute__((noinline)) void scheme_enter_blocking_call() {
     thread_t* self = current_thread_descriptor;
     if (!self) return;
+    
+    // Capture register context for GC stack walking
+    void* rbp_val;
+    void* rsp_val;
+    asm("movq %%rbp, %0" : "=r"(rbp_val));
+    asm("movq %%rsp, %0" : "=r"(rsp_val));
+    self->saved_rbp = rbp_val;
+    self->saved_rsp = rsp_val;
     
     while (1) {
         thread_state_t expected = THREAD_RUNNING;
@@ -265,15 +293,27 @@ void scheme_enter_blocking_call() {
     }
 }
 
-void scheme_exit_blocking_call() {
+__attribute__((noinline)) void scheme_exit_blocking_call() {
     thread_t* self = current_thread_descriptor;
     if (!self) return;
     
     pthread_mutex_lock(&resume_mutex);
     while (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
+        thread_state_t expected = THREAD_SUSPEND_PENDING;
+        if (__atomic_compare_exchange_n(&self->state, &expected, THREAD_BLOCKED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            sem_post(&suspend_ack_sem);
+        }
         pthread_cond_wait(&resume_cond, &resume_mutex);
     }
     __atomic_store_n(&self->state, THREAD_RUNNING, __ATOMIC_SEQ_CST);
+    
+    // Clear saved context
+    self->saved_rbp = NULL;
+    self->saved_rsp = NULL;
+    
+    // Clear stale gc_pending flags to prevent self-suspension after GC completes
+    gc_pending = 0;
+    
     pthread_mutex_unlock(&resume_mutex);
 
     if (self->last_seen_gc_cycle != gc_cycle_count) {
@@ -504,6 +544,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     long payload_bytes = size_val;
     long total_bytes = payload_bytes + 8;
 
+    scheme_enter_blocking_call();
     pthread_mutex_lock(&thread_table_mutex);
 
     if (old_gen_active_free + total_bytes > old_gen_active_end) {
@@ -523,6 +564,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     old_gen_active_free += total_bytes;
 
     pthread_mutex_unlock(&thread_table_mutex);
+    scheme_exit_blocking_call();
 
     *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | ((uint64_t)asid << 36) | type);
 
@@ -981,7 +1023,9 @@ intptr_t scheme_sys_open(intptr_t path_str, intptr_t flags, intptr_t mode) {
     
     int c_flags = flags >> 3;
     int c_mode = mode >> 3;
+    scheme_enter_blocking_call();
     int fd = open(path_copy, c_flags, c_mode);
+    scheme_exit_blocking_call();
     free(path_copy);
     return (intptr_t)fd << 3;
 }
@@ -1003,7 +1047,9 @@ intptr_t scheme_sys_read(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, 
     
     active_syscall_buffer = &bv_val;
     
+    scheme_enter_blocking_call();
     int bytes_read = read(fd, temp_buf, count);
+    scheme_exit_blocking_call();
     
     active_syscall_buffer = NULL;
     
@@ -1039,7 +1085,9 @@ intptr_t scheme_sys_write(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val,
     }
     memcpy(temp_buf, (uint8_t*)(bv_val - 1) + offset, count);
     
+    scheme_enter_blocking_call();
     int bytes_written = write(fd, temp_buf, count);
+    scheme_exit_blocking_call();
     if (bytes_written < 0) {
         fprintf(stderr, "scheme_sys_write error: fd=%d offset=%d count=%d err=%s\n", fd, offset, count, strerror(errno));
     }
@@ -1050,7 +1098,9 @@ intptr_t scheme_sys_write(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val,
 
 intptr_t scheme_sys_close(intptr_t fd_val) {
     int fd = fd_val >> 3;
+    scheme_enter_blocking_call();
     int res = close(fd);
+    scheme_exit_blocking_call();
     return (intptr_t)res << 3;
 }
 
@@ -1522,6 +1572,7 @@ void scheme_collect_garbage();
 
 intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr, uint64_t asid) {
     uint8_t* free_ptr = r15;
+    thread_t* self = current_thread_descriptor;
     
     // Calculate stack size to copy
     intptr_t stack_bytes = (uint8_t*)scheme_stack_bottom - (uint8_t*)scheme_rsp;
@@ -1529,9 +1580,10 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
         fprintf(stderr, "Fatal Error: Stack underflow/corruption in continuation capture!\n");
         exit(1);
     }
+    stack_bytes = (stack_bytes + 7) & ~7; // Align to 8-byte boundary to prevent buffer overflow
     
     int stack_words = stack_bytes / 8;
-    int payload_words = 5 + stack_words;
+    int payload_words = 8 + stack_words; // 5 metadata + 3 saved registers + stack_words
     int total_bytes = (payload_words + 1) * 8; // +1 for header word
     
     if (free_ptr + total_bytes > r14) {
@@ -1555,8 +1607,13 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
     payload[3] = ret_addr;
     payload[4] = (intptr_t)scheme_stack_bottom;
     
-    // Copy stack memory
-    memcpy(&payload[5], scheme_rsp, stack_bytes);
+    // Save active Scheme registers at capture time
+    payload[5] = self->saved_rbx;
+    payload[6] = self->saved_r12;
+    payload[7] = self->saved_r13;
+    
+    // Copy stack memory to payload[8]
+    memcpy(&payload[8], scheme_rsp, stack_bytes);
     
     r15 = free_ptr + total_bytes;
     return (intptr_t)payload | HEAP_PTR_TAG;
@@ -1629,7 +1686,14 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
     } else {
         intptr_t stack_bytes = payload[2];
         intptr_t ret_addr = payload[3];
-        void* stack_src = &payload[5];
+        
+        // Restore captured Scheme registers back to thread descriptor
+        thread_t* self = current_thread_descriptor;
+        self->saved_rbx = payload[5];
+        self->saved_r12 = payload[6];
+        self->saved_r13 = payload[7];
+        
+        void* stack_src = &payload[8];
         register void* r_src asm("rsi") = stack_src;
         register void* r_dst asm("rdi") = scheme_rsp;
         register intptr_t r_bytes asm("rcx") = stack_bytes;
@@ -1656,16 +1720,16 @@ intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_s
     asm volatile (
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
-        "movq %%rbx, 128(%%r11)\n\t"
-        "movq %%r12, 136(%%r11)\n\t"
-        "movq %%r13, 144(%%r11)\n\t"
+        "movq %%rbx, 208(%%r11)\n\t"
+        "movq %%r12, 216(%%r11)\n\t"
+        "movq %%r13, 224(%%r11)\n\t"
         "call *%3\n\t"
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
         "movq %%r15, 176(%%r11)\n\t"
-        "movq 128(%%r11), %%rbx\n\t"
-        "movq 136(%%r11), %%r12\n\t"
-        "movq 144(%%r11), %%r13\n\t"
+        "movq 208(%%r11), %%rbx\n\t"
+        "movq 216(%%r11), %%r12\n\t"
+        "movq 224(%%r11), %%r13\n\t"
         : "=a"(res), "+D"(nursery_start), "+S"(nursery_end)
         : "r"(entry)
         : "rcx", "rdx", "r8", "r9", "r10", "r11"
@@ -1685,16 +1749,16 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
     asm volatile (
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
-        "movq %%rbx, 128(%%r11)\n\t"
-        "movq %%r12, 136(%%r11)\n\t"
-        "movq %%r13, 144(%%r11)\n\t"
+        "movq %%rbx, 208(%%r11)\n\t"
+        "movq %%r12, 216(%%r11)\n\t"
+        "movq %%r13, 224(%%r11)\n\t"
         "call *%2\n\t"
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
         "movq %%r15, 176(%%r11)\n\t"
-        "movq 128(%%r11), %%rbx\n\t"
-        "movq 136(%%r11), %%r12\n\t"
-        "movq 144(%%r11), %%r13\n\t"
+        "movq 208(%%r11), %%rbx\n\t"
+        "movq 216(%%r11), %%r12\n\t"
+        "movq 224(%%r11), %%r13\n\t"
         : "=a"(res), "+r"(r10_val), "+r"(rdx_val)
         : "r"(rax_val)
         : "rcx", "rsi", "rdi", "r8", "r9", "r11"
@@ -1747,7 +1811,29 @@ void* scheme_thread_entry(void* arg) {
     
     self->result = call_scheme_procedure(self->thunk);
     
-    self->state = THREAD_TERMINATED;
+    // Atomically transition to THREAD_TERMINATED to prevent GC race deadlocks
+    while (1) {
+        thread_state_t expected = THREAD_RUNNING;
+        if (__atomic_compare_exchange_n(&self->state, &expected, THREAD_TERMINATED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            break;
+        }
+        if (expected == THREAD_SUSPEND_PENDING) {
+            if (__atomic_compare_exchange_n(&self->state, &expected, THREAD_TERMINATED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                // Thread was marked suspend pending by GC coordinator; we MUST post the ACK before terminating
+                sem_post(&suspend_ack_sem);
+                break;
+            }
+        } else if (expected == THREAD_SUSPENDED) {
+            if (__atomic_compare_exchange_n(&self->state, &expected, THREAD_TERMINATED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                sem_post(&suspend_ack_sem);
+                break;
+            }
+        } else {
+            // If already terminated or blocked, just break
+            break;
+        }
+    }
+    
     self->stack_bottom = NULL;
     self->remembered_set_ptr = NULL;
     self->remembered_set_count_ptr = NULL;
@@ -1809,7 +1895,9 @@ intptr_t scheme_thread_yield() {
 
 intptr_t scheme_thread_join(intptr_t thread_obj) {
     thread_t* t = *(thread_t**)(thread_obj - 1);
+    scheme_enter_blocking_call();
     pthread_join(t->sys_thread, NULL);
+    scheme_exit_blocking_call();
     intptr_t res = t->result;
     
     if (t->nursery_start) {
@@ -1847,7 +1935,9 @@ intptr_t scheme_mutex_make(uint64_t asid) {
 
 intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
     pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    scheme_enter_blocking_call();
     pthread_mutex_lock(m);
+    scheme_exit_blocking_call();
     return 111;
 }
 
@@ -1876,7 +1966,9 @@ intptr_t scheme_sys_condvar_make(uint64_t asid) {
 intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
     pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
     pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    scheme_enter_blocking_call();
     pthread_cond_wait(cv, m);
+    scheme_exit_blocking_call();
     return 111;
 }
 
@@ -2150,11 +2242,18 @@ void scheme_collect_garbage_internal() {
                 }
             }
         } else if (type == TYPE_CONTINUATION) {
+            // Scan saved registers in continuation payload
+            for (int j = 5; j <= 7; j++) {
+                if (is_heap_ptr(payload[j])) {
+                    validate_heap_pointer(payload[j], "continuation saved register during GC", &payload[j]);
+                    payload[j] = forward(payload[j]);
+                }
+            }
             // Continuation stack-walk
             intptr_t* scheme_rbp = (intptr_t*)payload[0];
             intptr_t* scheme_rsp = (intptr_t*)payload[1];
             
-            uint8_t* stack_buf = (uint8_t*)&payload[5];
+            uint8_t* stack_buf = (uint8_t*)&payload[8];
             intptr_t stack_offset = stack_buf - (uint8_t*)scheme_rsp;
             void* cont_stack_bottom = (void*)payload[4];
             
@@ -2691,6 +2790,9 @@ void report_call_error(intptr_t val, int error_id) {
 }
 
 int main(int argc, char** argv) {
+#ifdef __linux__
+    prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+#endif
     atexit(dump_heap_allocation_profile);
     if (offsetof(thread_t, last_scheme_rbp) != 96) {
         fprintf(stderr, "Fatal: thread_t offset of last_scheme_rbp is not 96, got %ld\n", offsetof(thread_t, last_scheme_rbp));
