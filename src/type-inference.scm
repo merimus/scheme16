@@ -7,7 +7,9 @@
           type-subtype? type-equal? type-single? type-name
           type-of-literal
           extract-type-predicate
-          infer-types-expr)
+          infer-types-expr
+          collect-ast-metadata
+          infer-letrec-parameter-types-worklist)
   (import (scheme base) (scheme cxr))
   (begin
     (define (env-set env var val)
@@ -223,4 +225,142 @@
               type-top)
              
              (else type-top))))))
-))
+
+    ;; 5. Single-Pass Metadata Gathering & Local Worklist Solver (Phase 3)
+    
+    (define (append-map proc lst)
+      (if (null? lst)
+          '()
+          (append (proc (car lst)) (append-map proc (cdr lst)))))
+
+    (define (filter-map proc lst)
+      (if (null? lst)
+          '()
+          (let ((res (proc (car lst))))
+            (if res
+                (cons res (filter-map proc (cdr lst)))
+                (filter-map proc (cdr lst))))))
+
+    (define (iota n)
+      (let loop ((i 0) (acc '()))
+        (if (= i n)
+            (reverse acc)
+            (loop (+ i 1) (cons i acc)))))
+
+    (define (find pred lst)
+      (cond
+        ((null? lst) #f)
+        ((pred (car lst)) (car lst))
+        (else (find pred (cdr lst)))))
+
+    (define (list-index pred lst)
+      (let loop ((lst lst) (idx 0))
+        (cond
+          ((null? lst) #f)
+          ((pred (car lst)) idx)
+          (else (loop (cdr lst) (+ idx 1))))))
+
+    (define (union-eq lst1 lst2)
+      (cond
+        ((null? lst1) lst2)
+        ((memq (car lst1) lst2) (union-eq (cdr lst1) lst2))
+        (else (cons (car lst1) (union-eq (cdr lst1) lst2)))))
+
+    (define (collect-ast-metadata ast)
+      (let ((ref-counts '())
+            (call-sites '()))
+        (define (add-ref! var)
+          (let ((cell (assq var ref-counts)))
+            (if cell
+                (set-cdr! cell (+ (cdr cell) 1))
+                (set! ref-counts (cons (cons var 1) ref-counts)))))
+        (define (add-call-site! proc-name args)
+          (let ((cell (assq proc-name call-sites)))
+            (if cell
+                (set-cdr! cell (cons args (cdr cell)))
+                (set! call-sites (cons (cons proc-name (list args)) call-sites)))))
+        (define (rec node)
+          (cond
+            ((not (pair? node)) #f)
+            (else
+             (let ((tag (car node)))
+               (cond
+                 ((eq? tag 'Var)
+                  (add-ref! (cadr node)))
+                 ((eq? tag 'SetVar)
+                  (rec (caddr node)))
+                 ((eq? tag 'App)
+                  (let ((op (cadr node))
+                        (operands (caddr node)))
+                    (if (and (pair? op) (eq? (car op) 'Var))
+                        (add-call-site! (cadr op) operands)
+                        (rec op))
+                    (for-each rec operands)))
+                 ((eq? tag 'Program)
+                  (for-each (lambda (b) (rec (cadr b))) (cadr node))
+                  (rec (caddr node)))
+                 ((eq? tag 'Let)
+                  (for-each (lambda (b) (rec (cadr b))) (cadr node))
+                  (rec (caddr node)))
+                 ((eq? tag 'Letrec)
+                  (for-each (lambda (b) (rec (cadr b))) (cadr node))
+                  (rec (caddr node)))
+                 ((eq? tag 'Lambda)
+                  (rec (caddr node)))
+                 ((eq? tag 'LambdaRest)
+                  (rec (cadddr node)))
+                 ((eq? tag 'If)
+                  (rec (cadr node))
+                  (rec (caddr node))
+                  (rec (cadddr node)))
+                 ((eq? tag 'Begin)
+                  (for-each rec (cdr node)))
+                 (else
+                  (for-each rec (cdr node))))))))
+        (rec ast)
+        (cons ref-counts call-sites)))
+
+    (define (infer-letrec-parameter-types-worklist bindings outer-env ref-counts call-sites)
+      (let* ((procs (filter-map (lambda (b)
+                                  (let ((name (car b))
+                                        (val (cadr b)))
+                                    (let ((refs (assq name ref-counts)))
+                                      (if (and (pair? val) (memq (car val) '(Lambda LambdaRest))
+                                               (or (not refs) (= (cdr refs) 0)))
+                                          (list name
+                                                (if (eq? (car val) 'Lambda) (cadr val) (cadr val))
+                                                (cdr (or (assq name call-sites) '(Void))))
+                                          #f))))
+                                bindings)))
+        (if (null? procs)
+            '()
+            (let* ((all-params (append-map (lambda (p-info)
+                                             (map (lambda (p) (cons p type-bot)) (cadr p-info)))
+                                           procs))
+                   (worklist (map car all-params))
+                   (param-env all-params))
+              (letrec ((solve (lambda (wl)
+                                (if (null? wl)
+                                    param-env
+                                    (let* ((p (car wl))
+                                           (p-info (find (lambda (pi) (memq p (cadr pi))) procs))
+                                           (proc-name (car p-info))
+                                           (params (cadr p-info))
+                                           (call-sites-list (caddr p-info))
+                                           (idx (list-index (lambda (x) (eq? x p)) params))
+                                           (eval-env (append param-env outer-env))
+                                           (old-type (cdr (assq p param-env)))
+                                           (new-type (fold (lambda (args acc-type)
+                                                             (if (< idx (length args))
+                                                                 (type-union acc-type (infer-types-expr (list-ref args idx) eval-env))
+                                                                 acc-type))
+                                                           type-bot
+                                                           call-sites-list)))
+                                      (if (not (type-equal? old-type new-type))
+                                          (begin
+                                            (let ((cell (assq p param-env)))
+                                              (set-cdr! cell new-type))
+                                            (solve (union-eq (cdr wl) (map car param-env))))
+                                          (solve (cdr wl))))))))
+                (solve worklist))))))
+  ))

@@ -1,6 +1,6 @@
 (define-library (simplify)
   (export simplify-ast)
-  (import (scheme base) (scheme cxr) (srfi 1) (scheme16 compat) (type-inference))
+  (import (scheme base) (scheme cxr) (scheme write) (srfi 1) (scheme16 compat) (scheme process-context) (type-inference))
   (begin
     (define (collect-mutated-vars ast)
       (cond
@@ -82,6 +82,8 @@
 
     (define inline-env '())
     (define active-inlines '())
+    (define global-ref-counts '())
+    (define global-call-sites '())
 
     (define (any-in-list? pred lst)
       (cond
@@ -361,10 +363,12 @@
              ((eq? tag 'Lambda)
               (let ((args (cadr ast))
                     (body (caddr ast)))
-                (let ((new-env (fold (lambda (arg acc-env)
-                                       (cons (cons arg type-top) acc-env))
-                                     type-env
-                                     args)))
+                (let* ((env-with-args (fold (lambda (arg acc-env)
+                                              (let ((inferred (assq arg type-env)))
+                                                (cons (cons arg (if inferred (cdr inferred) type-top)) acc-env)))
+                                            type-env
+                                            args))
+                       (new-env (cons '(*in-lambda* . #t) env-with-args)))
                   (list 'Lambda args (simplify-rec body new-env)))))
              
              ((eq? tag 'LambdaRest)
@@ -372,10 +376,12 @@
                     (rest-arg (caddr ast))
                     (body (cadddr ast)))
                 (let* ((all-args (append fixed-args (list rest-arg)))
-                       (new-env (fold (lambda (arg acc-env)
-                                        (cons (cons arg type-top) acc-env))
-                                      type-env
-                                      all-args)))
+                       (env-with-args (fold (lambda (arg acc-env)
+                                              (let ((inferred (assq arg type-env)))
+                                                (cons (cons arg (if inferred (cdr inferred) type-top)) acc-env)))
+                                            type-env
+                                            all-args))
+                       (new-env (cons '(*in-lambda* . #t) env-with-args)))
                   (list 'LambdaRest fixed-args rest-arg (simplify-rec body new-env)))))
              
              ((eq? tag 'Let)
@@ -395,16 +401,22 @@
              ((eq? tag 'Letrec)
               (let ((bindings (cadr ast))
                     (body (caddr ast)))
-                (let* ((initial-env (fold (lambda (b acc-env)
+                (let* ((no-param-inf (get-environment-variable "SCHEME16_NO_PARAMETER_INFERENCE"))
+                       (in-lambda? (assq '*in-lambda* type-env))
+                       (param-types (if (and in-lambda? (not no-param-inf))
+                                        (infer-letrec-parameter-types-worklist bindings type-env global-ref-counts global-call-sites)
+                                        '()))
+                       (initial-env (fold (lambda (b acc-env)
                                             (cons (cons (car b) type-top) acc-env))
                                           type-env
                                           bindings))
+                       (env-with-params (append param-types initial-env))
                        (new-env (fold (lambda (b acc-env)
                                         (let ((var (car b))
                                               (val (cadr b)))
                                           (let ((t (infer-types-expr val acc-env)))
                                             (env-set acc-env var t))))
-                                      initial-env
+                                      env-with-params
                                       bindings)))
                   (list 'Letrec
                         (map (lambda (b) (list (car b) (simplify-rec (cadr b) new-env))) bindings)
@@ -433,11 +445,13 @@
                             (simplify-rec alternate type-env))))))
              
              ((eq? tag 'App)
-              (let ((op (simplify-rec (cadr ast) type-env))
-                    (operands (map (lambda (o) (simplify-rec o type-env)) (caddr ast))))
-                 (cond
+              (let* ((no-opt (get-environment-variable "SCHEME16_NO_OPTIMIZATION"))
+                     (op (simplify-rec (cadr ast) type-env))
+                     (operands (map (lambda (o) (simplify-rec o type-env)) (caddr ast))))
+                (cond
                     ;; Type-Based Primitive Specialization
-                    ((and (pair? op) (eq? (car op) 'Var)
+                    ((and (not no-opt)
+                          (pair? op) (eq? (car op) 'Var)
                           (or (is-operator? (cadr op) 'binary-+)
                               (is-operator? (cadr op) 'binary--)
                               (is-operator? (cadr op) 'binary-*)
@@ -892,9 +906,12 @@
               (cons tag (map (lambda (x) (simplify-rec x type-env)) (cdr ast)))))))))
 
     (define (simplify-ast ast)
-      (let ((globals (if (and (pair? ast) (eq? (car ast) 'Program))
-                         (map (lambda (x) (car x)) (cadr ast))
-                         '())))
+      (let* ((metadata (collect-ast-metadata ast))
+             (globals (if (and (pair? ast) (eq? (car ast) 'Program))
+                          (map (lambda (x) (car x)) (cadr ast))
+                          '())))
+        (set! global-ref-counts (car metadata))
+        (set! global-call-sites (cdr metadata))
         (set! inline-env (collect-inlinable-procs ast (collect-mutated-vars ast)))
         (set! active-inlines '())
         (simplify-rec (box-convert ast '() globals) '())))

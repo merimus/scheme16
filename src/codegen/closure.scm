@@ -41,18 +41,40 @@
     (define (emit-safepoint-check word-count stackmaps-box port)
       (let ((label-safe (gensym))
             (label-ret (gensym)))
-        (emit-instructions (list '(raw "    movq gc_pending@gottpoff(%rip), %r11\n")
-                                 '(raw "    cmpl $0, %fs:(%r11)\n")
+        (emit-instructions (list '(raw "    movq gc_pending@gottpoff(%rip), %r11
+")
+                                 '(raw "    cmpl $0, %fs:(%r11)
+")
                                  (list 'je label-safe)
+                                 '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11
+")
+                                 '(raw "    movq %fs:(%r11), %r11
+")
+                                 '(raw "    movq %rbx, 128(%r11)
+")
+                                 '(raw "    movq %r12, 136(%r11)
+")
+                                 '(raw "    movq %r13, 144(%r11)
+")
                                  '(movq %rsp %r12)
                                  '(andq (imm -16) %rsp))
-                           port)
+                            port)
         (register-stackmap! stackmaps-box label-ret word-count word-count 0)
         (emit-instructions (list (list 'call "check_gc_pending")
                                  (list 'label label-ret)
                                  '(movq %r12 %rsp)
+                                 '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11
+")
+                                 '(raw "    movq %fs:(%r11), %r11
+")
+                                 '(raw "    movq 128(%r11), %rbx
+")
+                                 '(raw "    movq 136(%r11), %r12
+")
+                                 '(raw "    movq 144(%r11), %r13
+")
                                  (list 'label label-safe))
-                           port)))
+                            port)))
 
     (define (remove-duplicates lst)
       (cond

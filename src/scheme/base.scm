@@ -159,7 +159,7 @@
 
 (define (binary-< x y)
   (cond
-    ((or (not (real? x)) (not (real? y))) (error "cannot compare complex numbers with <"))
+    ((or (not (real? x)) (not (real? y))) (error "cannot compare complex numbers with <" x y))
     ((and (integer? x) (integer? y)) (%bin< x y))
     ((or (flonum? x) (flonum? y))
      (fl< (coerce-to-flonum x) (coerce-to-flonum y)))

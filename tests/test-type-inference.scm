@@ -134,6 +134,25 @@
                      '(FlPlus (Var x) (Flonum 1.5))
                      "Flow-sensitively refines union to Flonum in alternate by subtracting Fixnum")))
 
+  ;; H. Loop Parameter Type Inference and Specialization (Phase 3)
+  (let* ((input (parse '(lambda ()
+                          (letrec ((loop (lambda (i)
+                                           (if (%bin< i 100)
+                                               (loop (%bin+ i 1))
+                                               #f))))
+                            (loop 0)))))
+         (output (simplify-ast input)))
+    (let ((letrec-expr (caddr output)))
+      (let ((loop-def (cadr (car (cadr letrec-expr))))) ; the loop lambda definition
+        (let ((body (caddr loop-def))) ; the loop body (If ...)
+          (assert-true (pair? body) "loop body is a pair")
+          ;; Verify that the comparison (< i 100) is specialized to Less
+          (assert-equal? (car (cadr body)) 'Less "loop condition specialized to Less")
+          ;; Verify that the recursive call (loop (+ i 1)) has specialized Plus
+          (let ((rec-call (caddr body))) ; the consequent: (App (Var loop) ((Plus ...)))
+            (let ((arg (car (caddr rec-call))))
+              (assert-equal? (car arg) 'Plus "loop increment specialized to Plus")))))))
+
   (display "ALL TESTS PASSED SUCCESSFULLY!")
   (newline))
 

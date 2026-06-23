@@ -48,19 +48,19 @@ build/runtime_standalone.o: runtime/main.c | build-dir
 
 # 2. Bootstrap Stages
 build/stage1.s: $(COMPILER_SOURCES) | build-dir
-	$(GOSH) -Isrc src/compile.scm src/compile.scm > $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > $@
 
 build/stage1: build/runtime.o build/stage1.s
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 build/stage2.s: build/stage1 $(COMPILER_SOURCES)
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage1 src/compile.scm > $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage1 src/compile.scm > $@
 
 build/stage2: build/runtime.o build/stage2.s
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 build/stage3.s: build/stage2 $(COMPILER_SOURCES)
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage2 src/compile.scm > $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage2 src/compile.scm > $@
 
 build/stage3: build/runtime.o build/stage3.s
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
