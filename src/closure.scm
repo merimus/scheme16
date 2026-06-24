@@ -210,5 +210,5 @@
                `(LambdaRestLabel ,(cadr ast) ,(caddr ast) ,(cadddr ast) ,new-body ,word-count))))
                
         (else
-         (cons (car ast) (map recalculate-word-counts (cdr ast))))))
+         (cons (recalculate-word-counts (car ast)) (map recalculate-word-counts (cdr ast))))))
   ))
