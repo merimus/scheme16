@@ -516,7 +516,7 @@
                                                 (let ((var (car b))
                                                       (val (cadr b)))
                                                   (if (and (pair? val) (or (eq? (car val) 'Lambda) (eq? (car val) 'LambdaRest)))
-                                                      (list (list var val clones-box))
+                                                      (list (list var val clones-box (count-nodes val)))
                                                       '())))
                                               bindings))
                        (old-local-procs global-local-procs)
@@ -1030,19 +1030,23 @@
                             (App (Var ,loop-sym) ((Var ,x-sym) (Var ,lst-sym)))))
                        type-env)))
 
-                    ;; 11. On-Demand Procedure Specialization & Cloning
-                    ((and (pair? op) (eq? (car op) 'Var)
-                          (assoc (cadr op) global-local-procs))
-                     (let* ((proc-name (cadr op))
-                            (proc-entry (assoc proc-name global-local-procs))
-                            (lam (cadr proc-entry))
-                            (clones-box (caddr proc-entry))
-                            (op-types (map (lambda (o) (infer-types-expr o type-env)) operands)))
-                       (if (any-concrete-types? op-types)
-                           (let* ((spec-sig (cons proc-name op-types))
-                                  (existing-clone (find-clone-by-signature spec-sig (car clones-box))))
-                             (if existing-clone
-                                 (list 'App (list 'Var (car existing-clone)) operands)
+                     ;; 11. On-Demand Procedure Specialization & Cloning
+                     ((and (pair? op) (eq? (car op) 'Var)
+                           (assoc (cadr op) global-local-procs))
+                      (let* ((proc-name (cadr op))
+                             (proc-entry (assoc proc-name global-local-procs))
+                             (lam (cadr proc-entry))
+                             (clones-box (caddr proc-entry))
+                             (proc-size (cadddr proc-entry))
+                             (op-types (map (lambda (o) (infer-types-expr o type-env)) operands)))
+                        (if (and (any-concrete-types? op-types)
+                                 (< proc-size 80))
+                            (let* ((spec-sig (cons proc-name op-types))
+                                   (existing-clone (find-clone-by-signature spec-sig (car clones-box))))
+                              (cond
+                                (existing-clone
+                                 (list 'App (list 'Var (car existing-clone)) operands))
+                                ((< (length (car clones-box)) 3)
                                  (let* ((clone-name (gensym))
                                         (dummy (set-car! clones-box (cons (list clone-name #f spec-sig) (car clones-box))))
                                         (cloned-lam (alpha-convert lam '()))
@@ -1068,8 +1072,10 @@
                                    ;; Update placeholder with completed lambda
                                    (let ((cell (find (lambda (c) (eq? (car c) clone-name)) (car clones-box))))
                                      (set-car! (cdr cell) specialized-lam))
-                                   (list 'App (list 'Var clone-name) operands))))
-                           (list 'App op operands))))
+                                   (list 'App (list 'Var clone-name) operands)))
+                                (else
+                                 (list 'App op operands))))
+                            (list 'App op operands))))
 
                    (else
                     (list 'App op operands)))))
