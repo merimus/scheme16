@@ -2016,7 +2016,7 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
                 fflush(stderr);
             }
             // 1. Scan active local slots
-            for (uint64_t j = 0; j < sm->frame_size_in_words; j++) {
+            for (uint64_t j = 0; j < sm->local_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 intptr_t val = *slot_ptr;
                 if (is_heap_ptr(val)) {

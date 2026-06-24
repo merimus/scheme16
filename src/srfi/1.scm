@@ -230,8 +230,12 @@
     (loop lst 0)))
 
 (define (append-map proc lst)
-  (letrec ((recur (lambda (l)
-                    (if (null? l)
-                        '()
-                        (append (proc (car l)) (recur (cdr l)))))))
-    (recur lst)))
+  (letrec ((loop (lambda (l acc)
+                   (if (null? l)
+                       (letrec ((rev-app (lambda (lists res)
+                                           (if (null? lists)
+                                               res
+                                               (rev-app (cdr lists) (append (car lists) res))))))
+                         (rev-app acc '()))
+                       (loop (cdr l) (cons (proc (car l)) acc))))))
+    (loop lst '())))

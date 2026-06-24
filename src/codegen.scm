@@ -11,6 +11,7 @@
           (codegen lir)
           (codegen stackmap)
           (codegen dsl)
+          (codegen reg-alloc)
           (analysis)
           (srfi 1))
   (begin
@@ -22,6 +23,30 @@
 
     (define (round-up-8 n)
       (* (quotient (+ n 1 7) 8) 8))
+
+    (define (string-prefix? prefix str)
+      (and (>= (string-length str) (string-length prefix))
+           (string=? (substring str 0 (string-length prefix)) prefix)))
+
+    (define (calculate-init-si lir)
+      (let ((first-comment (let loop ((insns lir))
+                             (cond
+                               ((null? insns) #f)
+                               ((and (pair? (car insns)) (eq? (caar insns) 'comment))
+                                (cadar insns))
+                               (else (loop (cdr insns)))))))
+        (if (and first-comment (string-prefix? "procedure entry (lambda-rest" first-comment))
+            -64
+            (let ((reg-count (let loop ((insns lir) (count 0))
+                               (cond
+                                 ((null? insns) count)
+                                 ((and (pair? (car insns))
+                                       (eq? (caar insns) 'comment)
+                                       (string? (cadar insns))
+                                       (string-prefix? "spill argument" (cadar insns)))
+                                  (loop (cdr insns) (+ count 1)))
+                                 (else (loop (cdr insns) count))))))
+              (- -16 (* reg-count 8))))))
 
     (define (codegen ast port . opt-write-metadata)
       (let* ((lambdas-box (list '()))
@@ -39,6 +64,8 @@
              (globals-box (list '()))
              (static-closures-box (list '()))
              (sites-box (list '()))
+             (parent-lowered-mappings-box (list #f))
+             (global-lowered-mappings-box (list '()))
              (ctx (make-codegen-context
                    lambdas-box
                    stackmaps-box
@@ -51,8 +78,47 @@
                    symbols-box
                    globals-box
                    static-closures-box
-                   sites-box)))
+                   sites-box
+                   parent-lowered-mappings-box)))
         
+        ;; Local helper to remove duplicates
+        (define (remove-duplicates lst)
+          (cond
+            ((null? lst) '())
+            ((member (car lst) (cdr lst)) (remove-duplicates (cdr lst)))
+            (else (cons (car lst) (remove-duplicates (cdr lst))))))
+
+        (define (collect-captured-vars ast)
+          (let ((captured '()))
+            (define (lambda-free-vars expr)
+              (if (eq? (car expr) 'Lambda) (cadddr expr) (car (cddddr expr))))
+            (define (rec node)
+              (cond
+                ((not (pair? node)) #f)
+                ((symbol? (car node))
+                 (let ((tag (car node)))
+                   (cond
+                     ((memq tag '(Lambda LambdaRest))
+                      (set! captured (append (lambda-free-vars node) captured))
+                      (rec (caddr node)))
+                     ((eq? tag 'MakeClosure)
+                      (let ((fv-syms (map cadr (caddr node))))
+                        (set! captured (append fv-syms captured))))
+                     ((eq? tag 'Program)
+                      (for-each (lambda (b) (rec (cadr b))) (cadr node))
+                      (rec (caddr node))
+                      (for-each rec (cadddr node)))
+                     ((memq tag '(LambdaLabel LambdaRestLabel))
+                      (set! captured (append (caddr node) captured))
+                      (rec (car (cddddr node))))
+                     (else
+                      (for-each rec (cdr node))))))
+                (else
+                 (rec (car node))
+                 (rec (cdr node)))))
+            (rec ast)
+            (remove-duplicates captured)))
+
         (define (emit-escaped-string-payload val)
           (let ((len (string-length val)))
             (letrec ((loop (lambda (i)
@@ -68,8 +134,10 @@
               (loop 0))))
 
         ;; 1. Generate LIR for the top-level main program S-expression
-        (let* ((main-lir (ast->lir ast '() -16 ctx))
+        (let* ((raw-main-lir (ast->lir ast '() -16 ctx))
+               (main-lir (lower-symbolic-lir raw-main-lir -16 parent-lowered-mappings-box global-lowered-mappings-box (collect-captured-vars ast) '() variable-unboxed?))
                (main-assembly (lir->assembly main-lir ctx)))
+          (set! main-word-count (calculate-frame-size-from-lir main-lir -16))
           
           ;; 2. Loop to compile all lambda procedures registered during ast->lir translations
           (letrec ((compile-all-lambdas
@@ -84,7 +152,21 @@
                                       (lambda (l)
                                         (let* ((lbl (car l))
                                                (thunk (cadr l))
-                                               (lambda-lir (thunk))
+                                               (parent-cell (if (and (pair? (cdr l)) (pair? (cddr l)) (pair? (cdddr l)))
+                                                                (cadddr l)
+                                                                #f))
+                                               (_ (set-car! parent-lowered-mappings-box parent-cell))
+                                               (raw-lir (thunk))
+                                               (init-si (if (and (pair? (cdr l)) (pair? (cddr l)) (integer? (caddr l)))
+                                                            (caddr l)
+                                                            (calculate-init-si raw-lir)))
+                                               (captured-vars (if (and (pair? (cdr l)) (pair? (cddr l)) (pair? (cdddr l)) (pair? (cddddr l)))
+                                                                  (list-ref l 4)
+                                                                  '()))
+                                               (parameter-vars (if (and (pair? (cdr l)) (pair? (cddr l)) (pair? (cdddr l)) (pair? (cddddr l)) (pair? (cdr (cddddr l))))
+                                                                   (list-ref l 5)
+                                                                   '()))
+                                               (lambda-lir (lower-symbolic-lir raw-lir init-si parent-lowered-mappings-box global-lowered-mappings-box captured-vars parameter-vars variable-unboxed?))
                                                (lambda-assembly (lir->assembly lambda-lir ctx)))
                                           lambda-assembly))
                                       lambdas)))

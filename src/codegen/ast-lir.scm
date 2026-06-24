@@ -1,5 +1,5 @@
 (define-library (codegen ast-lir)
-  (export ast->lir expr->lir)
+  (export ast->lir expr->lir variable-unboxed?)
   (import (scheme base)
           (scheme write)
           (scheme match)
@@ -264,6 +264,8 @@
                      (cond
                        ((eq? type 'stack)
                         (list fv-sym 'static-link-chain 1 (caddr b)))
+                       ((eq? type 'local)
+                        (list fv-sym 'static-link-chain 1 (caddr b)))
                        ((eq? type 'env)
                         (list fv-sym 'static-link-closure 1 (caddr b)))
                        ((eq? type 'static-link-chain)
@@ -418,6 +420,8 @@
             (list 'offset offset '%rbp))
            ((_ 'global label)
             (list 'offset (string-append (symbol->string label) "_slot") '%rip))
+           ((_ 'local _)
+            (list 'var sym 'local))
            (_ #f)))
         (('Int val)
          (list 'imm (fixnum-immediate-string val)))
@@ -444,6 +448,8 @@
                            (list (list 'movq r reg))))
                       ((_ 'stack offset)
                        (list (list 'movq (list 'offset offset '%rbp) reg)))
+                      ((_ 'local _)
+                       (list (list 'movq (list 'var sym 'local) reg)))
                       ((_ 'unboxed-register r)
                        (if (eq? r reg)
                            (list (list 'box-fixnum reg reg))
@@ -842,7 +848,7 @@
                                (if (null? as)
                                    '()
                                    (cons (list (car as)
-                                               'stack
+                                               'local
                                                (if (< idx 6)
                                                    (- 0 (* (+ idx 2) 8))
                                                    (+ 16 (* (- idx 6) 8))))
@@ -867,9 +873,10 @@
                (lambda-env (cons (cons '*current-depth* (+ parent-depth 1))
                                  (cons (or (assoc '*chain-root* env) (cons '*chain-root* 'top))
                                        (append arg-bindings (append fv-bindings globals))))))
-          (set-car! lambdas-to-emit-box
-                    (cons (list label
-                                (lambda ()
+          (let ((new-parent-cell (list #f)))
+            (set-car! lambdas-to-emit-box
+                      (cons (list label
+                                  (lambda ()
                                   (let* ((arg-count (length args))
                                          (reg-count (if (< arg-count 6) arg-count 6))
                                          (init-si (- 0 (* (+ reg-count 2) 8)))
@@ -917,21 +924,28 @@
                                                                       (list 'movq '(imm 19) (list 'offset (- 0 (* idx 8)) '%rbp)))))
                                               acc))
                                         (list (list 'cooperative-gc-check label-no-gc word-count word-count))
-                                        (let ((old-proc (car current-proc-label-box)))
+                                        (let ((old-proc (car current-proc-label-box))
+                                              (old-parent-cell (codegen-context-parent-cell ctx)))
+                                          (codegen-context-parent-cell-set! ctx new-parent-cell)
                                           (set-car! current-proc-label-box label)
                                           (let ((body-lir (expr->lir body lambda-env init-si ctx #t)))
                                              (set-car! current-proc-label-box old-proc)
+                                             (codegen-context-parent-cell-set! ctx old-parent-cell)
                                              body-lir))
                                          (if has-sp-jps?
-                                             (let ((orig-words (list-ref expr 4)))
-                                               (list (list 'comment "restore callee-saved registers for loop variables")
-                                                     (list 'movq (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp) '%r12)
-                                                      (list 'movq (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp) '%r13)))
-                                             '())
+                                              (let ((orig-words (list-ref expr 4)))
+                                                (list (list 'comment "restore callee-saved registers for loop variables")
+                                                      (list 'movq (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp) '%r12)
+                                                       (list 'movq (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp) '%r13)))
+                                              '())
                                          '((movq %rbp %rsp)
                                            (popq %rbp)
-                                           (ret)))))))
-                          (car lambdas-to-emit-box))))))
+                                           (ret))))))
+                                #f
+                                new-parent-cell
+                                (collect-captured-vars body)
+                                args)
+                                (car lambdas-to-emit-box)))))))
 
     (define (compile-lambda-rest-lir expr env si ctx label)
       (let ((fixed-args (cadr expr))
@@ -948,7 +962,7 @@
                                (if (null? as)
                                    '()
                                    (cons (list (car as)
-                                               'stack
+                                               'local
                                                (if (< idx 6)
                                                    (- 0 (* (+ idx 2) 8))
                                                    (+ 16 (* (- idx 6) 8))))
@@ -973,9 +987,10 @@
                (lambda-env (cons (cons '*current-depth* (+ parent-depth 1))
                                  (cons (or (assoc '*chain-root* env) (cons '*chain-root* 'top))
                                        (append arg-bindings (append fv-bindings globals))))))
-          (set-car! lambdas-to-emit-box
-                    (cons (list label
-                                (lambda ()
+          (let ((new-parent-cell (list #f)))
+            (set-car! lambdas-to-emit-box
+                      (cons (list label
+                                  (lambda ()
                                   (let* ((fixed-count (length fixed-args))
                                          (init-si -64)
                                          (var-count (count-var-bindings lambda-env))
@@ -1100,21 +1115,28 @@
                                             (list 'movq '(imm 19) (list 'offset rest-offset '%rbp))
                                             (list 'label label-done)
                                             (list 'cooperative-gc-check label-no-gc-check word-count word-count))
-                                      (let ((old-proc (car current-proc-label-box)))
+                                      (let ((old-proc (car current-proc-label-box))
+                                            (old-parent-cell (codegen-context-parent-cell ctx)))
+                                        (codegen-context-parent-cell-set! ctx new-parent-cell)
                                         (set-car! current-proc-label-box label)
                                         (let ((body-lir (expr->lir body lambda-env init-si ctx #t)))
                                            (set-car! current-proc-label-box old-proc)
+                                           (codegen-context-parent-cell-set! ctx old-parent-cell)
                                            body-lir))
-                                       (if has-sp-jps?
-                                           (let ((orig-words (list-ref expr 5)))
-                                             (list (list 'comment "restore callee-saved registers for loop variables")
-                                                   (list 'movq (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp) '%r12)
-                                                      (list 'movq (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp) '%r13)))
-                                           '())
-                                       '((movq %rbp %rsp)
-                                         (popq %rbp)
-                                         (ret))))))
-                          (car lambdas-to-emit-box))))))
+                                      (if has-sp-jps?
+                                          (let ((orig-words (list-ref expr 5)))
+                                            (list (list 'comment "restore callee-saved registers for loop variables")
+                                                  (list 'movq (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp) '%r12)
+                                                     (list 'movq (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp) '%r13)))
+                                          '())
+                                      '((movq %rbp %rsp)
+                                        (popq %rbp)
+                                        (ret)))))
+                              #f
+                              new-parent-cell
+                              (collect-captured-vars body)
+                              args)
+                              (car lambdas-to-emit-box)))))))
 
     (define (compile-lambda-label-lir expr env si ctx label)
       (let* ((env-var (car (caddr expr)))
@@ -1129,7 +1151,7 @@
                                (if (null? as)
                                    '()
                                    (cons (list (car as)
-                                               'stack
+                                               'local
                                                (if (< idx 6)
                                                    (- 0 (* (+ idx 2) 8))
                                                    (+ 16 (* (- idx 6) 8))))
@@ -1137,9 +1159,10 @@
                (env-binding (list env-var 'stack -8))
                (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (eq? (cadr b) 'global))) env))
                (lambda-env (cons env-binding (cons (cons '*chain-root* 'local) (append arg-bindings globals)))))
-          (set-car! lambdas-to-emit-box
-                    (cons (list label
-                                (lambda ()
+          (let ((new-parent-cell (list #f)))
+            (set-car! lambdas-to-emit-box
+                      (cons (list label
+                                  (lambda ()
                                   (let* ((arg-count (length args))
                                          (reg-count (if (< arg-count 6) arg-count 6))
                                          (init-si (- 0 (* (+ reg-count 2) 8)))
@@ -1179,15 +1202,22 @@
                                                                       (list 'movq '(imm 19) (list 'offset (- 0 (* idx 8)) '%rbp)))))
                                               acc))
                                         (list (list 'cooperative-gc-check label-no-gc word-count word-count))
-                                        (let ((old-proc (car current-proc-label-box)))
+                                        (let ((old-proc (car current-proc-label-box))
+                                              (old-parent-cell (codegen-context-parent-cell ctx)))
+                                          (codegen-context-parent-cell-set! ctx new-parent-cell)
                                           (set-car! current-proc-label-box label)
                                           (let ((body-lir (expr->lir body lambda-env init-si ctx #t)))
-                                            (set-car! current-proc-label-box old-proc)
-                                            body-lir))
-                                        '((movq %rbp %rsp)
-                                          (popq %rbp)
-                                          (ret)))))))
-                          (car lambdas-to-emit-box))))))
+                                             (set-car! current-proc-label-box old-proc)
+                                             (codegen-context-parent-cell-set! ctx old-parent-cell)
+                                             body-lir))
+                                         '((movq %rbp %rsp)
+                                           (popq %rbp)
+                                           (ret))))))
+                                #f
+                                new-parent-cell
+                                (collect-captured-vars body)
+                                args)
+                                (car lambdas-to-emit-box)))))))
 
     (define (compile-lambdarest-label-lir expr env si ctx label)
       (let* ((env-var (car (caddr expr)))
@@ -1204,7 +1234,7 @@
                                (if (null? as)
                                    '()
                                    (cons (list (car as)
-                                               'stack
+                                               'local
                                                (if (< idx 6)
                                                    (- 0 (* (+ idx 2) 8))
                                                    (+ 16 (* (- idx 6) 8))))
@@ -1212,9 +1242,10 @@
                (env-binding (list env-var 'stack -8))
                (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (eq? (cadr b) 'global))) env))
                (lambda-env (cons env-binding (cons (cons '*chain-root* 'local) (append arg-bindings globals)))))
-          (set-car! lambdas-to-emit-box
-                    (cons (list label
-                                (lambda ()
+          (let ((new-parent-cell (list #f)))
+            (set-car! lambdas-to-emit-box
+                      (cons (list label
+                                  (lambda ()
                                   (let* ((fixed-count (length fixed-args))
                                          (init-si -64)
                                          (var-count (count-var-bindings lambda-env))
@@ -1332,15 +1363,22 @@
                                             (list 'movq '(imm 19) (list 'offset rest-offset '%rbp))
                                             (list 'label label-done)
                                             (list 'cooperative-gc-check label-no-gc-check word-count word-count))
-                                      (let ((old-proc (car current-proc-label-box)))
+                                      (let ((old-proc (car current-proc-label-box))
+                                            (old-parent-cell (codegen-context-parent-cell ctx)))
+                                        (codegen-context-parent-cell-set! ctx new-parent-cell)
                                         (set-car! current-proc-label-box label)
                                         (let ((body-lir (expr->lir body lambda-env init-si ctx #t)))
-                                          (set-car! current-proc-label-box old-proc)
-                                          body-lir))
-                                      '((movq %rbp %rsp)
-                                        (popq %rbp)
-                                        (ret))))))
-                          (car lambdas-to-emit-box))))))
+                                           (set-car! current-proc-label-box old-proc)
+                                           (codegen-context-parent-cell-set! ctx old-parent-cell)
+                                           body-lir))
+                                     '((movq %rbp %rsp)
+                                       (popq %rbp)
+                                       (ret)))))
+                              #f
+                              new-parent-cell
+                              (collect-captured-vars body)
+                              args)
+                              (car lambdas-to-emit-box)))))))
 
     (define (compile-join-point-lir expr env si ctx label)
       (let* ((params (caddr expr))
@@ -1374,8 +1412,12 @@
                                       res
                                       '((movq %rbp %rsp)
                                         (popq %rbp)
-                                        (ret)))))))
-                        (car lambdas-to-emit-box)))))
+                                        (ret))))))
+                      si
+                      (codegen-context-parent-cell ctx)
+                      (collect-captured-vars body)
+                      params)
+                (car lambdas-to-emit-box)))))
 
     (define (compile-global-lambda-label-lir expr env si ctx label)
       (let* ((args (cadr expr))
@@ -1388,16 +1430,17 @@
                                (if (null? as)
                                    '()
                                    (cons (list (car as)
-                                               'stack
+                                               'local
                                                (if (< idx 6)
                                                    (- 0 (* (+ idx 2) 8))
                                                    (+ 16 (* (- idx 6) 8))))
                                          (loop (cdr as) (+ idx 1))))))
                (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (eq? (cadr b) 'global))) env))
                (lambda-env (cons (cons '*chain-root* 'local) (append arg-bindings globals))))
-          (set-car! lambdas-to-emit-box
-                    (cons (list label
-                                (lambda ()
+          (let ((new-parent-cell (list #f)))
+            (set-car! lambdas-to-emit-box
+                      (cons (list label
+                                  (lambda ()
                                   (let* ((arg-count (length args))
                                          (reg-count (if (< arg-count 6) arg-count 6))
                                          (init-si (- 0 (* (+ reg-count 2) 8)))
@@ -1436,15 +1479,22 @@
                                                                       (list 'movq '(imm 19) (list 'offset (- 0 (* idx 8)) '%rbp)))))
                                               acc))
                                         (list (list 'cooperative-gc-check label-no-gc word-count word-count))
-                                        (let ((old-proc (car current-proc-label-box)))
+                                        (let ((old-proc (car current-proc-label-box))
+                                              (old-parent-cell (codegen-context-parent-cell ctx)))
+                                          (codegen-context-parent-cell-set! ctx new-parent-cell)
                                           (set-car! current-proc-label-box label)
                                           (let ((body-lir (expr->lir body lambda-env init-si ctx #t)))
-                                            (set-car! current-proc-label-box old-proc)
-                                            body-lir))
-                                        '((movq %rbp %rsp)
-                                          (popq %rbp)
-                                          (ret)))))))
-                          (car lambdas-to-emit-box))))))
+                                             (set-car! current-proc-label-box old-proc)
+                                             (codegen-context-parent-cell-set! ctx old-parent-cell)
+                                             body-lir))
+                                         '((movq %rbp %rsp)
+                                           (popq %rbp)
+                                           (ret))))))
+                                #f
+                                new-parent-cell
+                                (collect-captured-vars body)
+                                args)
+                                (car lambdas-to-emit-box)))))))
 
     (define (compile-global-lambdarest-label-lir expr env si ctx label)
       (let* ((fixed-args (cadr expr))
@@ -1459,16 +1509,17 @@
                                (if (null? as)
                                    '()
                                    (cons (list (car as)
-                                               'stack
+                                               'local
                                                (if (< idx 6)
                                                    (- 0 (* (+ idx 2) 8))
                                                    (+ 16 (* (- idx 6) 8))))
                                          (loop (cdr as) (+ idx 1))))))
                (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (eq? (cadr b) 'global))) env))
                (lambda-env (cons (cons '*chain-root* 'local) (append arg-bindings globals))))
-          (set-car! lambdas-to-emit-box
-                    (cons (list label
-                                (lambda ()
+          (let ((new-parent-cell (list #f)))
+            (set-car! lambdas-to-emit-box
+                      (cons (list label
+                                  (lambda ()
                                   (let* ((fixed-count (length fixed-args))
                                          (init-si -64)
                                          (var-count (count-var-bindings lambda-env))
@@ -1584,15 +1635,22 @@
                                             (list 'movq '(imm 19) (list 'offset rest-offset '%rbp))
                                             (list 'label label-done)
                                             (list 'cooperative-gc-check label-no-gc-check word-count word-count))
-                                      (let ((old-proc (car current-proc-label-box)))
+                                      (let ((old-proc (car current-proc-label-box))
+                                            (old-parent-cell (codegen-context-parent-cell ctx)))
+                                        (codegen-context-parent-cell-set! ctx new-parent-cell)
                                         (set-car! current-proc-label-box label)
                                         (let ((body-lir (expr->lir body lambda-env init-si ctx #t)))
-                                          (set-car! current-proc-label-box old-proc)
-                                          body-lir))
-                                      '((movq %rbp %rsp)
-                                        (popq %rbp)
-                                        (ret))))))
-                          (car lambdas-to-emit-box))))))
+                                           (set-car! current-proc-label-box old-proc)
+                                           (codegen-context-parent-cell-set! ctx old-parent-cell)
+                                           body-lir))
+                                     '((movq %rbp %rsp)
+                                       (popq %rbp)
+                                       (ret)))))
+                              #f
+                              new-parent-cell
+                              (collect-captured-vars body)
+                              args)
+                              (car lambdas-to-emit-box)))))))
 
 
     (define (emit-comparison-lir op-set left right env si ctx)
@@ -1697,6 +1755,9 @@
             ((_ 'stack offset)
              (list (list 'comment (string-append "read var '" (symbol->string sym) "' from stack slot " (number->string offset)))
                    (list 'movq (list 'offset offset '%rbp) '%rax)))
+            ((_ 'local _)
+             (list (list 'comment (string-append "read var '" (symbol->string sym) "' from symbolic local"))
+                   (list 'movq (list 'var sym 'local) '%rax)))
             ((_ 'unboxed-fixnum-stack offset)
              (list (list 'comment (string-append "read unboxed fixnum '" (symbol->string sym) "' from stack slot " (number->string offset) " (boxing on the fly)"))
                    (list 'movq (list 'offset offset '%rbp) '%rax)
@@ -1791,6 +1852,9 @@
              ((_ 'stack offset)
               (append val-lir
                       (list (list 'movq '%rax (list 'offset offset '%rbp)))))
+             ((_ 'local _)
+              (append val-lir
+                      (list (list 'movq '%rax (list 'var sym 'local)))))
              ((_ 'unboxed-fixnum-stack offset)
               (append val-lir
                       (list (list 'unbox-fixnum '%rax '%rax)
