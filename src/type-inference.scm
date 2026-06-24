@@ -138,7 +138,112 @@
                 #f))
           #f))
     
-    ;; 4. Local Type Inference Engine
+    ;; 4. Global/Library Primitive Signatures (Phase 4)
+    (define (symbol-suffix-eq? sym suffix)
+      (let ((sym-str (symbol->string sym))
+            (suf-str (symbol->string suffix)))
+        (let ((sym-len (string-length sym-str))
+              (suf-len (string-length suf-str)))
+          (if (>= sym-len suf-len)
+              (let ((part (substring sym-str (- sym-len suf-len) sym-len)))
+                (and (string=? part suf-str)
+                     (or (= sym-len suf-len)
+                         (char=? (string-ref sym-str (- sym-len suf-len 1)) #\_))))
+              #f))))
+
+    (define primitive-signatures
+      (list
+        ;; 1. Fixnum
+        (cons 'string-length type-fixnum)
+        (cons 'vector-length type-fixnum)
+        (cons 'bytevector-length type-fixnum)
+        (cons 'char->integer type-fixnum)
+        (cons 'flonum->integer type-fixnum)
+        (cons 'string-ref-int type-fixnum)
+        
+        ;; 2. Flonum
+        (cons 'integer->flonum type-flonum)
+        
+        ;; 3. Boolean
+        (cons 'zero? type-boolean)
+        (cons 'positive? type-boolean)
+        (cons 'negative? type-boolean)
+        (cons 'odd? type-boolean)
+        (cons 'even? type-boolean)
+        (cons 'number? type-boolean)
+        (cons 'integer? type-boolean)
+        (cons 'real? type-boolean)
+        (cons 'rational? type-boolean)
+        (cons 'complex? type-boolean)
+        (cons 'exact? type-boolean)
+        (cons 'inexact? type-boolean)
+        (cons 'nan? type-boolean)
+        (cons 'infinite? type-boolean)
+        (cons 'finite? type-boolean)
+        (cons 'char=? type-boolean)
+        (cons 'char<? type-boolean)
+        (cons 'char>? type-boolean)
+        (cons 'char<=? type-boolean)
+        (cons 'char>=? type-boolean)
+        (cons 'string=? type-boolean)
+        (cons 'vector? type-boolean)
+        (cons 'bytevector? type-boolean)
+        (cons 'string? type-boolean)
+        (cons 'pair? type-boolean)
+        (cons 'null? type-boolean)
+        (cons 'boolean? type-boolean)
+        (cons 'symbol? type-boolean)
+        (cons 'procedure? type-boolean)
+        (cons 'port? type-boolean)
+        (cons 'eof-object? type-boolean)
+        (cons 'eq? type-boolean)
+        (cons 'eqv? type-boolean)
+        (cons 'equal? type-boolean)
+        
+        ;; 4. Char
+        (cons 'integer->char type-char)
+        (cons 'char-upcase type-char)
+        (cons 'char-downcase type-char)
+        (cons 'string-ref type-char)
+        
+        ;; 5. String
+        (cons 'make-string type-string)
+        (cons 'string type-string)
+        (cons 'list->string type-string)
+        (cons 'string-append type-string)
+        (cons 'substring type-string)
+        (cons 'string-copy type-string)
+        (cons 'number->string type-string)
+        
+        ;; 6. Vector
+        (cons 'make-vector type-vector)
+        (cons 'vector type-vector)
+        (cons 'list->vector type-vector)
+        (cons 'vector-copy type-vector)
+        
+        ;; 7. Bytevector
+        (cons 'make-bytevector type-bytevector)
+        (cons 'bytevector type-bytevector)
+        (cons 'bytevector-copy type-bytevector)
+        
+        ;; 8. Pair
+        (cons 'cons type-pair)
+        
+        ;; 9. Symbol
+        (cons 'string->symbol type-symbol)
+        
+        ;; 10. Eof
+        (cons 'eof-object type-eof)))
+
+    (define (lookup-primitive-signature sym)
+      (let loop ((lst primitive-signatures))
+        (cond
+          ((null? lst) #f)
+          ((symbol-suffix-eq? sym (caar lst))
+           (cdar lst))
+          (else (loop (cdr lst))))))
+
+    ;; 5. Local Type Inference Engine
     ;; Will map variables to their inferred types.
     ;; type-env is a list of (var-name . type) pairs.
     
@@ -211,11 +316,20 @@
              ((eq? tag 'LambdaRest)
               type-procedure)
              
-             ((memq tag '(Plus Minus Times Add1 Sub1 Quotient Remainder Modulo))
+             ((memq tag '(Plus Minus Times Add1 Sub1 Quotient Remainder Modulo FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref))
               type-fixnum)
              
-             ((memq tag '(FlPlus FlMinus FlTimes FlDiv))
+             ((memq tag '(FlPlus FlMinus FlTimes FlDiv IntegerToFlonum))
               type-flonum)
+             
+             ((memq tag '(IntegerToChar))
+              type-char)
+
+             ((memq tag '(StringToSymbol))
+              type-symbol)
+
+             ((memq tag '(SymbolToString))
+              type-string)
              
              ((memq tag '(Equal Less Greater LessEqual GreaterEqual FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq NullP PairP IntegerP FlonumP BooleanP SymbolP CharP VectorP BytevectorP ProcedureP PortP))
               type-boolean)
@@ -225,17 +339,18 @@
                     (operands (caddr expr)))
                 (if (and (pair? op) (eq? (car op) 'Var))
                     (let ((op-name (cadr op)))
-                      (cond
-                        ((memq op-name '(+ - * quotient remainder modulo))
-                         (let ((types (map (lambda (arg) (infer-types-expr arg env)) operands)))
-                           (let loop ((ts types))
-                             (cond
-                               ((null? ts) type-fixnum)
-                               ((type-subtype? (car ts) type-flonum) type-flonum)
-                               (else (loop (cdr ts)))))))
-                        ((memq op-name '(= < > <= >=))
-                         type-boolean)
-                        (else type-top)))
+                      (or (lookup-primitive-signature op-name)
+                          (cond
+                            ((memq op-name '(+ - * quotient remainder modulo))
+                             (let ((types (map (lambda (arg) (infer-types-expr arg env)) operands)))
+                               (let loop ((types types))
+                                 (cond
+                                   ((null? types) type-fixnum)
+                                   ((type-subtype? (car types) type-flonum) type-flonum)
+                                   (else (loop (cdr types)))))))
+                            ((memq op-name '(= < > <= >=))
+                             type-boolean)
+                            (else type-top))))
                     type-top)))
              
              (else type-top))))))
