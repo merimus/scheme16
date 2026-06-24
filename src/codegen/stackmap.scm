@@ -17,8 +17,12 @@
 
     (define (calculate-stackmap-arg-count si excess-args current-frame-size-in-words-box)
       (let* ((F (car current-frame-size-in-words-box))
+             (var-count (if (or (null? (cdr current-frame-size-in-words-box))
+                                (null? (cdr (cdr current-frame-size-in-words-box))))
+                            0
+                            (car (cdr (cdr current-frame-size-in-words-box)))))
              (occupied (- (div-8 si) 1))
-             (outer-args (- occupied F)))
+             (outer-args (- occupied F var-count)))
         (+ (if (< 0 outer-args) outer-args 0)
            excess-args)))
 
