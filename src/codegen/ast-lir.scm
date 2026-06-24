@@ -427,6 +427,14 @@
                            (list (list 'movq r reg))))
                       ((_ 'stack offset)
                        (list (list 'movq (list 'offset offset '%rbp) reg)))
+                      ((_ 'unboxed-register r)
+                       (if (eq? r reg)
+                           (list (list 'box-fixnum reg reg))
+                           (list (list 'movq r reg)
+                                 (list 'box-fixnum reg reg))))
+                      ((_ 'unboxed-stack offset)
+                       (list (list 'movq (list 'offset offset '%rbp) reg)
+                             (list 'box-fixnum reg reg)))
                       ((_ 'global label)
                        (list (list 'movq (list 'offset (string-append (symbol->string label) "_slot") '%rip) reg)))
                       ((_ 'env offset)
@@ -819,6 +827,7 @@
                                           (word-count (+ (list-ref expr 4) (if has-sp-jps? 2 0)))
                                           (frame-size (* word-count 8)))
                                     (set-car! current-frame-size-in-words-box word-count)
+                                    (set-car! (cdr current-frame-size-in-words-box) 0)
                                     (let ((label-no-gc (gensym)))
                                       (append
                                         (list (list 'label label)
@@ -933,6 +942,7 @@
                                                           (- 0 (* (+ fixed-count 2) 8))
                                                           (+ 16 (* (- fixed-count 6) 8)))))
                                     (set-car! current-frame-size-in-words-box word-count)
+                                    (set-car! (cdr current-frame-size-in-words-box) 0)
                                     (append
                                       (list (list 'label label)
                                             (list 'comment (string-append "procedure entry (lambda-rest (fixed: "
@@ -1079,6 +1089,7 @@
                                          (init-si (- 0 (* (+ reg-count 2) 8)))
                                          (frame-size (* word-count 8)))
                                     (set-car! current-frame-size-in-words-box word-count)
+                                    (set-car! (cdr current-frame-size-in-words-box) 0)
                                     (let ((label-no-gc (gensym)))
                                       (append
                                         (list (list 'label label)
@@ -1163,6 +1174,7 @@
                                                           (- 0 (* (+ fixed-count 2) 8))
                                                           (+ 16 (* (- fixed-count 6) 8)))))
                                     (set-car! current-frame-size-in-words-box word-count)
+                                    (set-car! (cdr current-frame-size-in-words-box) 0)
                                     (append
                                       (list (list 'label label)
                                             (list 'comment (string-append "procedure entry (lambda-rest (fixed: "
@@ -1329,6 +1341,7 @@
                                          (init-si (- 0 (* (+ reg-count 2) 8)))
                                          (frame-size (* word-count 8)))
                                     (set-car! current-frame-size-in-words-box word-count)
+                                    (set-car! (cdr current-frame-size-in-words-box) 0)
                                     (let ((label-no-gc (gensym)))
                                       (append
                                         (list (list 'label label)
@@ -1408,6 +1421,7 @@
                                                           (- 0 (* (+ fixed-count 2) 8))
                                                           (+ 16 (* (- fixed-count 6) 8)))))
                                     (set-car! current-frame-size-in-words-box word-count)
+                                    (set-car! (cdr current-frame-size-in-words-box) 0)
                                     (append
                                       (list (list 'label label)
                                             (list 'comment (string-append "procedure entry (lambda-rest (fixed: "

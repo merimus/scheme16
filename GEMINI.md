@@ -45,6 +45,7 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
 - **Step 18**: Symbolic assembly annotations for step-by-step debug visibility.
 - **Step 19**: Native POSIX Multithreading & Synchronization (TDD verified, GC stabilized, evaluated under thread counts 1-16).
 - **Step 20**: Contification optimization pass, transforming tail-recursive local procedures inside letrec into JoinLabels and direct Jumps sharing the parent procedure stack frame (reducing closure allocation overhead and call stack depth).
+- **Step 21**: Resolved parameter unboxing parameter-passing bugs (on-the-fly boxing in `atom->lir`) and stackmap `local-count` corruption (resetting unboxed spilled count in all 6 procedure entry generators), achieving 100% bootstrapped fixed-point equivalence and passing all E2E and compliance test suites.
 
 ---
 

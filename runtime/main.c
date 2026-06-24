@@ -2264,7 +2264,8 @@ void scheme_collect_garbage_internal() {
             while (w_curr != NULL) {
                 void** curr_copied = (void**)((uint8_t*)w_curr + stack_offset);
                 if (w_curr == (void**)cont_stack_bottom) {
-                    if (callee_copied != NULL) {
+                    extern thread_t main_thread;
+                    if (callee_copied != NULL && cont_stack_bottom == main_thread.stack_bottom) {
                         extern intptr_t scheme_entry_frame_size;
                         for (intptr_t j = 0; j < scheme_entry_frame_size; j++) {
                             intptr_t* slot_ptr = (intptr_t*)callee_copied - 1 - j;
