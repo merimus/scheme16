@@ -185,6 +185,13 @@
     (define global-ref-counts '())
     (define global-call-sites '())
     (define global-no-optimization #f)
+    (define global-local-procs '())
+
+    (define (any-concrete-types? types)
+      (any-in-list? (lambda (t) (or (type-equal? t type-fixnum) (type-equal? t type-flonum))) types))
+
+    (define (find-clone-by-signature sig clones)
+      (find (lambda (c) (equal? (caddr c) sig)) clones))
 
     (define (any-in-list? pred lst)
       (cond
@@ -493,7 +500,7 @@
                 (let* ((new-env (fold (lambda (b acc-env)
                                         (let ((var (car b))
                                               (val (cadr b)))
-                                          (let ((t (infer-types-expr val type-env)))
+                                          (let ((t (infer-types-expr val acc-env)))
                                             (cons (cons var t) acc-env))))
                                       type-env
                                       bindings)))
@@ -504,7 +511,17 @@
              ((eq? tag 'Letrec)
               (let ((bindings (cadr ast))
                     (body (caddr ast)))
-                (let* ((no-param-inf (get-environment-variable "SCHEME16_NO_PARAMETER_INFERENCE"))
+                (let* ((clones-box (cons '() '()))
+                       (new-procs (append-map (lambda (b)
+                                                (let ((var (car b))
+                                                      (val (cadr b)))
+                                                  (if (and (pair? val) (or (eq? (car val) 'Lambda) (eq? (car val) 'LambdaRest)))
+                                                      (list (list var val clones-box))
+                                                      '())))
+                                              bindings))
+                       (old-local-procs global-local-procs)
+                       (dummy-set-procs (set! global-local-procs (append new-procs global-local-procs)))
+                       (no-param-inf (get-environment-variable "SCHEME16_NO_PARAMETER_INFERENCE"))
                        (in-lambda? (assq '*in-lambda* type-env))
                        (param-types (if (and in-lambda? (not no-param-inf))
                                         (infer-letrec-parameter-types-worklist bindings type-env global-ref-counts global-call-sites)
@@ -521,9 +538,14 @@
                                             (env-set acc-env var t))))
                                       env-with-params
                                       bindings)))
-                  (list 'Letrec
-                        (map (lambda (b) (list (car b) (simplify-rec (cadr b) new-env))) bindings)
-                        (simplify-rec body new-env)))))
+                  (let* ((simplified-bindings (map (lambda (b) (list (car b) (simplify-rec (cadr b) new-env))) bindings))
+                         (simplified-body (simplify-rec body new-env))
+                         (generated-clones (car clones-box)))
+                    (set! global-local-procs old-local-procs)
+                    (list 'Letrec
+                          (append simplified-bindings
+                                  (map (lambda (c) (list (car c) (cadr c))) (reverse generated-clones)))
+                          simplified-body)))))
              
               ((eq? tag 'If)
                (let ((test (cadr ast))
@@ -1008,6 +1030,47 @@
                             (App (Var ,loop-sym) ((Var ,x-sym) (Var ,lst-sym)))))
                        type-env)))
 
+                    ;; 11. On-Demand Procedure Specialization & Cloning
+                    ((and (pair? op) (eq? (car op) 'Var)
+                          (assoc (cadr op) global-local-procs))
+                     (let* ((proc-name (cadr op))
+                            (proc-entry (assoc proc-name global-local-procs))
+                            (lam (cadr proc-entry))
+                            (clones-box (caddr proc-entry))
+                            (op-types (map (lambda (o) (infer-types-expr o type-env)) operands)))
+                       (if (any-concrete-types? op-types)
+                           (let* ((spec-sig (cons proc-name op-types))
+                                  (existing-clone (find-clone-by-signature spec-sig (car clones-box))))
+                             (if existing-clone
+                                 (list 'App (list 'Var (car existing-clone)) operands)
+                                 (let* ((clone-name (gensym))
+                                        (dummy (set-car! clones-box (cons (list clone-name #f spec-sig) (car clones-box))))
+                                        (cloned-lam (alpha-convert lam '()))
+                                        (cloned-params (cadr cloned-lam))
+                                        (cloned-body (if (eq? (car cloned-lam) 'Lambda)
+                                                         (caddr cloned-lam)
+                                                         (cadddr cloned-lam)))
+                                        (clone-type-env (if (eq? (car cloned-lam) 'Lambda)
+                                                            (let loop ((ps cloned-params) (ts op-types) (acc type-env))
+                                                              (if (null? ps)
+                                                                  acc
+                                                                  (loop (cdr ps) (cdr ts) (env-set acc (car ps) (car ts)))))
+                                                            (let* ((rest-arg (caddr cloned-lam))
+                                                                   (env1 (let loop ((ps cloned-params) (ts op-types) (acc type-env))
+                                                                           (if (null? ps)
+                                                                               acc
+                                                                               (loop (cdr ps) (cdr ts) (env-set acc (car ps) (car ts)))))))
+                                                              (env-set env1 rest-arg type-top))))
+                                        (simplified-cloned-body (simplify-rec cloned-body clone-type-env))
+                                        (specialized-lam (if (eq? (car cloned-lam) 'Lambda)
+                                                             (list 'Lambda cloned-params simplified-cloned-body)
+                                                             (list 'LambdaRest cloned-params (caddr cloned-lam) simplified-cloned-body))))
+                                   ;; Update placeholder with completed lambda
+                                   (let ((cell (find (lambda (c) (eq? (car c) clone-name)) (car clones-box))))
+                                     (set-car! (cdr cell) specialized-lam))
+                                   (list 'App (list 'Var clone-name) operands))))
+                           (list 'App op operands))))
+
                    (else
                     (list 'App op operands)))))
              (else
@@ -1024,5 +1087,6 @@
         (set! global-no-optimization (get-environment-variable "SCHEME16_NO_OPTIMIZATION"))
         (set! inline-env (collect-inlinable-procs ast (collect-mutated-vars ast globals)))
         (set! active-inlines '())
+        (set! global-local-procs '())
         (simplify-rec (box-convert ast '() globals) init-type-env)))
 ))
