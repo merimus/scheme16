@@ -46,6 +46,8 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
 - **Step 19**: Native POSIX Multithreading & Synchronization (TDD verified, GC stabilized, evaluated under thread counts 1-16).
 - **Step 20**: Contification optimization pass, transforming tail-recursive local procedures inside letrec into JoinLabels and direct Jumps sharing the parent procedure stack frame (reducing closure allocation overhead and call stack depth).
 - **Step 21**: Resolved parameter unboxing parameter-passing bugs (on-the-fly boxing in `atom->lir`) and stackmap `local-count` corruption (resetting unboxed spilled count in all 6 procedure entry generators), achieving 100% bootstrapped fixed-point equivalence and passing all E2E and compliance test suites.
+- **Step 22**: Deep Nesting Contification and Stack Overflow Resolution (Gabriel Benchmark Success), achieving O(1) stack space and 100% correct output on the nestedloop benchmark.
+- **Step 23**: Unified Calling Convention Argument-Passing & Type Solver Parameter-Shifting Alignment, passing all 147 E2E integration tests and Chibi compliance tests under full 3-stage self-hosting bootstrap fixed-point validation.
 
 ---
 
@@ -391,5 +393,37 @@ To resolve stack overflow crashes (`SIGSEGV`) in highly recursive nested-loop al
 ### 3. Verification & Benchmark Performance
 - **Unit & Integration Tests**: 100% of the bootstrapped compiler test suites, native threading, exceptions, and Valgrind GC type tests pass.
 - **Benchmark Stability**: The `nestedloop` benchmark under input size $n = 18$ now runs in constant stack space ($O(1)$) and completes instantly in **0.8 seconds** with 100% correct output: `Benchmark Result: (34012224 34012224)`.
+
+---
+
+## 23. Unified Calling Convention Argument-Passing & Type Solver Parameter-Shifting Alignment
+
+To simplify parameter unboxing and assembly generation, we refactored the compiled procedure calling convention to pass the closure pointer in register `%r10` and align user arguments unshifted starting from `%rdi`. This aligned our native assembly generator with the standard System V ABI for register argument-passing.
+
+### 1. The Challenges & Diagnostic Discovery
+Following the calling convention transition, the compiler bootstrapped successfully, but the compiled binaries crashed with `SIGSEGV` segmentation faults on all string port operations (such as `open-output-string`/`get-output-string`).
+
+Using GDB, we traced the segfault to a float subtraction instruction (`movsd -1(%rax), %xmm0`) inside the local recursive `loop` helper of `bytevector-slice->string`. The index parameters `s` and `e` were incorrectly inferred as flonums instead of fixnums.
+
+We traced the root cause to a **parameter-shifting bug in the type solver** ([src/type-inference.scm](file:///usr/local/google/home/merimus/gemini/scheme16/src/type-inference.scm)):
+1. To run local type inference on lifted top-level closures, the type solver reconstructs standard `Lambda`/`LambdaRest` nodes from `LambdaLabel`/`LambdaRestLabel` definitions.
+2. In the old compiler design, the closure environment pointer `env-var` was prepended to the user argument list. The type solver's reconstruction logic was still doing this prepending.
+3. Because the new calling convention passes the closure pointer separately in `%r10` (and not in the user argument list), the type solver's reconstructed parameter list was shifted by 1 relative to the actual call site signatures.
+4. This shift caused user arguments to inherit shifted types, and the final parameter to fall back to `type-bot` (bottom type).
+5. Since `type-bot` is a subtype of everything, the type solver specialized integer subtraction `(- e s)` into float subtraction (`FlMinus`/`subsd`), attempting to dereference raw fixnums as float pointers and crashing.
+
+### 2. The Architectural Solutions
+1. **Aligned Lambda Reconstruction**:
+   - Corrected the lambda reconstruction logic in [src/type-inference.scm](file:///usr/local/google/home/merimus/gemini/scheme16/src/type-inference.scm) (lines 465–467) to extract arguments directly from the new 6-element `LambdaLabel` and 7-element `LambdaRest` layouts using index 3 (`cadddr`) for args and index 4 (`list-ref 4`) for body, without prepending `env-var`.
+   - This perfectly aligns the type solver with the Unified Calling Convention.
+
+### 3. Verification & Performance
+- **Fixed-Point Bootstrap Success**: Rebuilt the entire 3-stage self-hosting compiler chain. The compiler successfully reached a 100% stable binary fixed point.
+- **E2E Integration Test Suite**: Passed **all 147 E2E integration tests and Chibi compliance tests** with zero failures or crashes!
+```
+REPL Test Summary: 147 passed, 0 failed.
+OVERALL STATUS: SUCCESS (All test suites passed)
+```
+
 
 

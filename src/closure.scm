@@ -111,7 +111,7 @@
                                     (let ((closed-body (if (null? env-bindings)
                                                            converted-body
                                                            `(Let ,env-bindings ,converted-body))))
-                                      (register-lifted! `(LambdaLabel ,label (,env-var ,@args) ,closed-body ,word-count))
+                                      (register-lifted! `(LambdaLabel ,label ,env-var ,args ,closed-body ,word-count))
                                       `(MakeClosure ,label ,(map (lambda (fv) `(Var ,fv)) dedup-fvs))))))
                               ;; Non-escaping lambda: keep as optimized local proc, but recursively process body
                               `(Lambda ,args ,(cc-rec body local-procs) ,fvs ,word-count ,escaping?))))
@@ -137,7 +137,7 @@
                                     (let ((closed-body (if (null? env-bindings)
                                                            converted-body
                                                            `(Let ,env-bindings ,converted-body))))
-                                      (register-lifted! `(LambdaRestLabel ,label (,env-var ,@fixed-args) ,rest-arg ,closed-body ,word-count))
+                                      (register-lifted! `(LambdaRestLabel ,label ,env-var ,fixed-args ,rest-arg ,closed-body ,word-count))
                                       `(MakeClosure ,label ,(map (lambda (fv) `(Var ,fv)) dedup-fvs))))))
                               `(LambdaRest ,fixed-args ,rest-arg ,(cc-rec body local-procs) ,fvs ,word-count ,escaping?))))
 
@@ -192,22 +192,22 @@
         ((not (pair? ast)) ast)
         
         ((or (eq? (car ast) 'Lambda) (eq? (car ast) 'LambdaLabel))
-         (let* ((body (if (eq? (car ast) 'Lambda) (caddr ast) (cadddr ast)))
+         (let* ((body (if (eq? (car ast) 'Lambda) (caddr ast) (list-ref ast 4)))
                 (new-body (recalculate-word-counts body))
                 (depth (quotient (- 0 (max-stack-depth new-body 0)) 8))
                 (word-count (align-even (+ 8 depth))))
            (if (eq? (car ast) 'Lambda)
                `(Lambda ,(cadr ast) ,new-body ,(cadddr ast) ,word-count ,(list-ref ast 5))
-               `(LambdaLabel ,(cadr ast) ,(caddr ast) ,new-body ,word-count))))
+               `(LambdaLabel ,(cadr ast) ,(caddr ast) ,(cadddr ast) ,new-body ,word-count))))
 
         ((or (eq? (car ast) 'LambdaRest) (eq? (car ast) 'LambdaRestLabel))
-         (let* ((body (if (eq? (car ast) 'LambdaRest) (cadddr ast) (list-ref ast 4)))
+         (let* ((body (if (eq? (car ast) 'LambdaRest) (cadddr ast) (list-ref ast 5)))
                 (new-body (recalculate-word-counts body))
                 (depth (quotient (- 0 (max-stack-depth new-body 0)) 8))
                 (word-count (align-even (+ 8 depth))))
            (if (eq? (car ast) 'LambdaRest)
                `(LambdaRest ,(cadr ast) ,(caddr ast) ,new-body ,(list-ref ast 4) ,word-count ,(list-ref ast 6))
-               `(LambdaRestLabel ,(cadr ast) ,(caddr ast) ,(cadddr ast) ,new-body ,word-count))))
+               `(LambdaRestLabel ,(cadr ast) ,(caddr ast) ,(cadddr ast) ,(list-ref ast 4) ,new-body ,word-count))))
                
         (else
          (cons (recalculate-word-counts (car ast)) (map recalculate-word-counts (cdr ast))))))

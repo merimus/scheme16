@@ -108,9 +108,10 @@
                       (for-each (lambda (b) (rec (cadr b))) (cadr node))
                       (rec (caddr node))
                       (for-each rec (cadddr node)))
-                     ((memq tag '(LambdaLabel LambdaRestLabel))
-                      (set! captured (append (caddr node) captured))
-                      (rec (car (cddddr node))))
+                     ((eq? tag 'LambdaLabel)
+                      (rec (list-ref node 4)))
+                     ((eq? tag 'LambdaRestLabel)
+                      (rec (list-ref node 5)))
                      (else
                       (for-each rec (cdr node))))))
                 (else
@@ -132,6 +133,18 @@
                                    (loop (+ i 1)))
                                  #f))))
               (loop 0))))
+
+        ;; Print debug AST/Env S-expression metadata BEFORE compiling
+        (let ((write-metadata (if (null? opt-write-metadata) #t (car opt-write-metadata))))
+          (if write-metadata
+              (let ((out (open-output-file "build/ast-envs.scm")))
+                (if out
+                    (begin
+                      (write (list 'ast ast) out)
+                      (newline out)
+                      (close-port out))
+                    (void)))
+              #f))
 
         ;; 1. Generate LIR for the top-level main program S-expression
         (let* ((raw-main-lir (ast->lir ast '() -16 ctx))
@@ -156,7 +169,13 @@
                                                                 (cadddr l)
                                                                 #f))
                                                (_ (set-car! parent-lowered-mappings-box parent-cell))
-                                               (raw-lir (thunk))
+                                               (raw-lir (with-exception-handler
+                                                           (lambda (e)
+                                                             (display "ERROR compiling lambda: " (current-error-port))
+                                                             (write l (current-error-port))
+                                                             (newline (current-error-port))
+                                                             (raise e))
+                                                           (lambda () (thunk))))
                                                (init-si (if (and (pair? (cdr l)) (pair? (cddr l)) (integer? (caddr l)))
                                                             (caddr l)
                                                             (calculate-init-si raw-lir)))

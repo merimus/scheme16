@@ -463,8 +463,8 @@
                                                   (let ((lifted (find (lambda (p) (eq? (cadr p) (cadr val))) global-lifted-procedures)))
                                                     (and lifted
                                                          (if (eq? (car lifted) 'LambdaLabel)
-                                                             (list 'Lambda (caddr lifted) (cadddr lifted))
-                                                             (list 'LambdaRest (caddr lifted) (cadddr lifted) (list-ref lifted 4))))))
+                                                             (list 'Lambda (cadddr lifted) (list-ref lifted 4))
+                                                             (list 'LambdaRest (cadddr lifted) (list-ref lifted 4) (list-ref lifted 5))))))
                                                  (else #f))))
                                       (if (and lam (or (not refs) (= (cdr refs) 0)))
                                           (list name

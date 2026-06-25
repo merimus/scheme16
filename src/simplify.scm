@@ -1,5 +1,5 @@
 (define-library (simplify)
-  (export simplify-ast)
+  (export simplify-ast alpha-convert)
   (import (scheme base) (scheme cxr) (scheme write) (srfi 1) (scheme16 compat) (scheme process-context) (type-inference))
   (begin
     (define (count-setvars ast)
