@@ -341,6 +341,8 @@
              (spills (cadr alloc))
              
              ;; 3. Allocate spill slots (partitioned by boxedness)
+             (naive-frame-size-words (calculate-frame-size-from-lir instructions init-si))
+             (spill-init-si (- 0 (* naive-frame-size-words 8)))
              (boxed-spills (filter (lambda (v) (not (unboxed? v))) spills))
              (unboxed-spills (filter (lambda (v) (unboxed? v)) spills))
              (boxed-slots (allocate-spill-slots boxed-spills))
@@ -349,13 +351,13 @@
              (unboxed-diff (if (null? unboxed-slots) 0 (max-list (map cdr unboxed-slots))))
              (total-diff (+ boxed-diff unboxed-diff))
              
-             ;; Convert local slots to absolute stack offsets
+             ;; Convert local slots to absolute stack offsets (starting after all naive slots!)
              (local-slots-offsets
               (append (map (lambda (b)
-                             (cons (car b) (- init-si (* (cdr b) 8))))
+                             (cons (car b) (- spill-init-si (* (cdr b) 8))))
                            boxed-slots)
                       (map (lambda (b)
-                             (cons (car b) (- init-si (* (+ boxed-diff (cdr b)) 8))))
+                             (cons (car b) (- spill-init-si (* (+ boxed-diff (cdr b)) 8))))
                            unboxed-slots)))
                                         
              ;; Merged mapping to save for child scopes/joinpoints
@@ -371,5 +373,5 @@
         (set-car! global-lowered-mappings-box (append merged-mapping (car global-lowered-mappings-box)))
         
         ;; 4. Rewrite LIR instructions (replace variables and patch frame sizes)
-        (let ((lambda-lir (rewrite-lir instructions allocations local-slots-offsets parent-mappings (car global-lowered-mappings-box) init-si boxed-diff total-diff boxed-slots)))
+        (let ((lambda-lir (rewrite-lir instructions allocations local-slots-offsets parent-mappings (car global-lowered-mappings-box) spill-init-si boxed-diff total-diff boxed-slots)))
           lambda-lir)))))

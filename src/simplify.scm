@@ -540,11 +540,12 @@
                                       bindings)))
                   (let* ((simplified-bindings (map (lambda (b) (list (car b) (simplify-rec (cadr b) new-env))) bindings))
                          (simplified-body (simplify-rec body new-env))
-                         (generated-clones (car clones-box)))
+                         (generated-clones (car clones-box))
+                         (all-bindings (append simplified-bindings
+                                               (map (lambda (c) (list (car c) (cadr c))) (reverse generated-clones)))))
                     (set! global-local-procs old-local-procs)
                     (list 'Letrec
-                          (append simplified-bindings
-                                  (map (lambda (c) (list (car c) (cadr c))) (reverse generated-clones)))
+                          (eliminate-dead-bindings all-bindings simplified-body)
                           simplified-body)))))
              
               ((eq? tag 'If)
@@ -1049,7 +1050,7 @@
                                 ((< (length (car clones-box)) 3)
                                  (let* ((clone-name (gensym))
                                         (dummy (set-car! clones-box (cons (list clone-name #f spec-sig) (car clones-box))))
-                                        (cloned-lam (alpha-convert lam '()))
+                                        (cloned-lam (alpha-convert lam (list (cons proc-name clone-name))))
                                         (cloned-params (cadr cloned-lam))
                                         (cloned-body (if (eq? (car cloned-lam) 'Lambda)
                                                          (caddr cloned-lam)
@@ -1075,12 +1076,43 @@
                                    (list 'App (list 'Var clone-name) operands)))
                                 (else
                                  (list 'App op operands))))
-                            (list 'App op operands))))
+                           (list 'App op operands))))
 
                    (else
                     (list 'App op operands)))))
              (else
               (cons tag (map (lambda (x) (simplify-rec x type-env)) (cdr ast)))))))))
+
+    (define (collect-var-refs ast)
+      (cond
+        ((null? ast) '())
+        ((not (pair? ast)) '())
+        ((eq? (car ast) 'Var) (list (cadr ast)))
+        (else (append-map collect-var-refs ast))))
+
+    (define (eliminate-dead-bindings bindings body)
+      (let loop ((active-vars (collect-var-refs body))
+                 (checked '()))
+        (let* ((new-active
+                (fold (lambda (b acc)
+                        (let ((var (car b))
+                              (val (cadr b)))
+                          (if (and (memq var active-vars) (not (memq var checked)))
+                              (append (collect-var-refs val) acc)
+                              acc)))
+                      '()
+                      bindings))
+               (new-checked
+                (fold (lambda (b acc)
+                        (let ((var (car b)))
+                          (if (memq var active-vars)
+                              (cons var acc)
+                              acc)))
+                      checked
+                      bindings)))
+          (if (null? new-active)
+              (filter (lambda (b) (memq (car b) active-vars)) bindings)
+              (loop (append new-active active-vars) new-checked)))))
 
     (define (simplify-ast ast . opt-type-env)
       (let* ((metadata (collect-ast-metadata ast))

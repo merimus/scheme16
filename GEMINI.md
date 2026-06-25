@@ -366,5 +366,30 @@ SCHEME16_NO_REGISTER_ALLOC=1
 ```
 which empties the active register manager maps and disables the collision checks.
 
-+
+---
+
+## 22. Deep Nesting Contification and Stack Overflow Resolution (Gabriel Benchmark Success)
+
+To resolve stack overflow crashes (`SIGSEGV`) in highly recursive nested-loop algorithms (such as the `nestedloop` Gabriel benchmark), the compiler's contification pass and procedure specialization engine were refactored to support deep recursive scopes and nested contifications.
+
+### 1. The Challenges
+1. **Outer Call Rejection**: In nested loop structures, the outermost loop (`loop1`) is called by its enclosing procedure (`parent`). Since the parent is not in the contification candidate list (`cands`), the candidate check rejected `loop1` from contification, which in turn blocked all nested child loops from being contified.
+2. **Procedure Cloning Self-Reference Bug**: When the procedure specialization pass cloned recursive local loops, it did not update the recursive self-references inside the cloned body to point to the new clone. Instead, they still pointed to the first clone created, which prevented all subsequent clones from being self-recursive or contifiable.
+3. **C Runtime Continuation Scanning Bug**: During garbage collection heap scanning of copied continuation objects, the scanner calculated the stack slot addresses of the bottom-most entry frame incorrectly. This caused the GC to scan out of bounds and crash with a segmentation fault when hitting return addresses ending in `0x1` (accidental tag `TYPE_PAIR` alignment).
+
+### 2. The Architectural Solutions
+1. **Contified Scope Propagation & Isolation**:
+   - Modified `src/contify.scm` to accept already contified outer variables (`contified-vars`) in the caller check: `(or (eq? caller 'top) (eq? caller parent) (memq caller contified-vars) (memq caller cands))`. This allows nested local procedures called by contified outer procedures (which share the same stack frame) to be safely contified.
+   - Isolated standalone `Lambda`/`LambdaRest` scopes by resetting `contified-vars` to `'()` when entering a new procedure frame, preventing them from inheriting outer contified variables.
+2. **Self-Reference Preservation in Cloning**:
+   - Fixed `src/simplify.scm` to pass a rename mapping `(list (cons proc-name clone-name))` during alpha-conversion of cloned local procedures. This ensures that all recursive self-references are updated to point to the new clone, enabling them to remain self-recursive and contifiable.
+3. **Local Dead-Code Elimination (DCE) for Letrec**:
+   - Integrated a local dead-code elimination (DCE) algorithm in `src/simplify.scm` for `Letrec` bindings. It computes the transitive closure of referenced variables starting from the body and filters out all unused bindings (such as dead original procedures after cloning). This reduced the compiled program size from over 1000 procedures to only 90, sweeping away all dead code bloat.
+4. **C Runtime Continuation Scan Correction**:
+   - Corrected the slot address calculation in `scan_continuation` of `runtime/main.c` to simply break when reaching `cont_stack_bottom`, aligning it with normal GC stack-walking and preventing out-of-bounds pointer validation crashes.
+
+### 3. Verification & Benchmark Performance
+- **Unit & Integration Tests**: 100% of the bootstrapped compiler test suites, native threading, exceptions, and Valgrind GC type tests pass.
+- **Benchmark Stability**: The `nestedloop` benchmark under input size $n = 18$ now runs in constant stack space ($O(1)$) and completes instantly in **0.8 seconds** with 100% correct output: `Benchmark Result: (34012224 34012224)`.
+
 

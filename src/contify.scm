@@ -38,11 +38,11 @@
 
               ((eq? tag 'Lambda)
                (let ((body (caddr ast)))
-                 (analyze-refs body #t #f acc)))
+                 (analyze-refs body #t (gensym) acc)))
 
               ((eq? tag 'LambdaRest)
                (let ((body (cadddr ast)))
-                 (analyze-refs body #t #f acc)))
+                 (analyze-refs body #t (gensym) acc)))
 
               ((eq? tag 'If)
                (let ((test (cadr ast))
@@ -86,7 +86,7 @@
                                           ((eq? (car val) 'LambdaRest)
                                            (loop (cdr bs) (analyze-refs (cadddr val) #t var a-acc)))
                                           (else
-                                           (loop (cdr bs) (analyze-refs val #f #f a-acc)))))))))
+                                           (loop (cdr bs) (analyze-refs val #f (gensym) a-acc)))))))))
                    (let ((b-acc (loop bindings acc)))
                      (analyze-refs body tail? caller b-acc)))))
 
@@ -116,8 +116,10 @@
               (else
                (append-map collect-letrec-bindings (cdr ast)))))))
 
+    (define global-refs-box (list #f))
+
     ;; AST transformer
-    (define (transform-ast ast tail? contified-vars)
+    (define (transform-ast ast tail? parent contified-vars)
       (cond
         ((not (pair? ast)) ast)
         (else
@@ -127,7 +129,7 @@
               (let* ((bindings (cadr ast))
                      (body (caddr ast))
                      ;; Analyze bindings to find which ones can be contified
-                     (refs (analyze-refs ast tail? 'top '()))
+                     (refs (car global-refs-box))
                      (candidates (collect-letrec-bindings ast))
                      (contified-syms
                       (letrec ((loop (lambda (cands)
@@ -142,6 +144,8 @@
                                                                (every (lambda (ref)
                                                                         (let ((caller (car ref)))
                                                                           (or (eq? caller 'top)
+                                                                              (eq? caller parent)
+                                                                              (memq caller contified-vars)
                                                                               (memq caller cands))))
                                                                       ref-list))))))
                                                 cands))
@@ -159,22 +163,40 @@
                                 (let* ((b (car bs))
                                        (sym (car b))
                                        (val (cadr b)))
-                                  (if (memq sym contified-syms)
+                                  (if (or (memq sym contified-syms) (memq sym contified-vars))
                                       ;; Transform Lambda to JoinLabel
                                       (let ((lbl (gensym)))
                                         (cond
                                           ((eq? (car val) 'Lambda)
-                                           (cons (list sym (list 'JoinLabel lbl (cadr val) (transform-ast (caddr val) #t new-contified)))
+                                           (cons (list sym (list 'JoinLabel lbl (cadr val) (transform-ast (caddr val) #t parent new-contified)))
                                                  (trans-bindings (cdr bs))))
                                           ((eq? (car val) 'LambdaRest)
-                                           (cons (list sym (list 'JoinLabel lbl (append (cadr val) (list (caddr val))) (transform-ast (cadddr val) #t new-contified)))
+                                           (cons (list sym (list 'JoinLabel lbl (append (cadr val) (list (caddr val))) (transform-ast (cadddr val) #t parent new-contified)))
                                                  (trans-bindings (cdr bs))))))
                                       ;; Keep as normal binding
-                                      (cons (list sym (transform-ast val #t new-contified))
+                                      (cons (list sym
+                                                  (cond
+                                                    ((eq? (car val) 'Lambda)
+                                                     (list 'Lambda
+                                                           (cadr val)
+                                                           (transform-ast (caddr val) #t sym new-contified)
+                                                           (if (> (length val) 3) (cadddr val) '())
+                                                           (if (> (length val) 4) (list-ref val 4) 0)
+                                                           (if (> (length val) 5) (list-ref val 5) #f)))
+                                                    ((eq? (car val) 'LambdaRest)
+                                                     (list 'LambdaRest
+                                                           (cadr val)
+                                                           (caddr val)
+                                                           (transform-ast (cadddr val) #t sym new-contified)
+                                                           (if (> (length val) 4) (list-ref val 4) '())
+                                                           (if (> (length val) 5) (list-ref val 5) 0)
+                                                           (if (> (length val) 6) (list-ref val 6) #f)))
+                                                    (else
+                                                     (transform-ast val #t sym new-contified))))
                                             (trans-bindings (cdr bs)))))))))
                   (list 'Letrec
                         (trans-bindings bindings)
-                        (transform-ast body tail? new-contified)))))
+                        (transform-ast body tail? parent new-contified)))))
 
              ((eq? tag 'App)
               (let ((proc (cadr ast))
@@ -183,16 +205,16 @@
                     ;; Transform tail-call App to Jump!
                     (list 'Jump
                           (list 'Var (cadr proc))
-                          (map (lambda (a) (transform-ast a #f contified-vars)) args))
+                          (map (lambda (a) (transform-ast a #f parent contified-vars)) args))
                     ;; Normal App
                     (list 'App
-                          (transform-ast proc #f contified-vars)
-                          (map (lambda (a) (transform-ast a #f contified-vars)) args)))))
+                          (transform-ast proc #f parent contified-vars)
+                          (map (lambda (a) (transform-ast a #f parent contified-vars)) args)))))
 
              ((eq? tag 'Lambda)
               (list 'Lambda
                     (cadr ast)
-                    (transform-ast (caddr ast) #t contified-vars)
+                    (transform-ast (caddr ast) #t (gensym) '())
                     (if (> (length ast) 3) (cadddr ast) '())
                     (if (> (length ast) 4) (list-ref ast 4) 0)
                     (if (> (length ast) 5) (list-ref ast 5) #f)))
@@ -201,37 +223,38 @@
               (list 'LambdaRest
                     (cadr ast)
                     (caddr ast)
-                    (transform-ast (cadddr ast) #t contified-vars)
+                    (transform-ast (cadddr ast) #t (gensym) '())
                     (if (> (length ast) 4) (list-ref ast 4) '())
                     (if (> (length ast) 5) (list-ref ast 5) 0)
                     (if (> (length ast) 6) (list-ref ast 6) #f)))
 
              ((eq? tag 'If)
               (list 'If
-                    (transform-ast (cadr ast) #f contified-vars)
-                    (transform-ast (caddr ast) tail? contified-vars)
-                    (transform-ast (cadddr ast) tail? contified-vars)))
+                    (transform-ast (cadr ast) #f parent contified-vars)
+                    (transform-ast (caddr ast) tail? parent contified-vars)
+                    (transform-ast (cadddr ast) tail? parent contified-vars)))
 
              ((eq? tag 'Begin)
               (letrec ((loop (lambda (es)
                                (cond
                                  ((null? es) '())
                                  ((null? (cdr es))
-                                  (list (transform-ast (car es) tail? contified-vars)))
+                                  (list (transform-ast (car es) tail? parent contified-vars)))
                                  (else
-                                  (cons (transform-ast (car es) #f contified-vars)
+                                  (cons (transform-ast (car es) #f parent contified-vars)
                                         (loop (cdr es))))))))
                 (cons 'Begin (loop (cdr ast)))))
 
              ((eq? tag 'Let)
               (list 'Let
-                    (map (lambda (b) (list (car b) (transform-ast (cadr b) #f contified-vars))) (cadr ast))
-                    (transform-ast (caddr ast) tail? contified-vars)))
+                    (map (lambda (b) (list (car b) (transform-ast (cadr b) #f parent contified-vars))) (cadr ast))
+                    (transform-ast (caddr ast) tail? parent contified-vars)))
 
              (else
               ;; Default recursive map for other tags
               (cons tag
-                    (map (lambda (e) (transform-ast e #f contified-vars)) (cdr ast)))))))))
+                    (map (lambda (e) (transform-ast e #f parent contified-vars)) (cdr ast)))))))))
 
     (define (contify-ast ast)
-      (transform-ast ast #t '()))))
+      (set-car! global-refs-box (analyze-refs ast #t 'top '()))
+      (transform-ast ast #t 'top '()))))
