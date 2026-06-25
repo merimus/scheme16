@@ -1410,7 +1410,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
                 } else if ((f_ptr < old_gen_space1 || f_ptr >= old_gen_space1 + old_gen_size) &&
                            (f_ptr < old_gen_space2 || f_ptr >= old_gen_space2 + old_gen_size)) {
                     // Note: old_gen max size limit checking
-                    fprintf(stderr, "GC ERROR: Forwarding pointer 0x%lx points outside Old Gen spaces (%s)\n", (unsigned long)f_val, context_msg);
+                    fprintf(stderr, "GC ERROR: Forwarding pointer 0x%lx points outside Old Gen spaces in slot %p (%s)\n", (unsigned long)f_val, slot_addr, context_msg);
                     valid = 0;
                 }
             }
@@ -1984,6 +1984,64 @@ intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj) {
     return 111;
 }
 
+#define MAX_SCANNED_SLOTS 100000
+static void* scanned_slots[MAX_SCANNED_SLOTS];
+static int scanned_slots_count = 0;
+
+static void record_scanned_slot(void* slot) {
+    if (scanned_slots_count < MAX_SCANNED_SLOTS) {
+        scanned_slots[scanned_slots_count++] = slot;
+    } else {
+        static int warned = 0;
+        if (!warned) {
+            fprintf(stderr, "[GC STACKMAP WARNING] scanned_slots array overflowed! MAX_SCANNED_SLOTS=%d\n", MAX_SCANNED_SLOTS);
+            fflush(stderr);
+            warned = 1;
+        }
+    }
+}
+
+static int is_slot_scanned(void* slot) {
+    for (int i = 0; i < scanned_slots_count; i++) {
+        if (scanned_slots[i] == slot) return 1;
+    }
+    return 0;
+}
+
+static int is_slot_in_any_scheme_frame(void** curr_slot, thread_t* t, void* rbp_val) {
+    void* fake_frame[2];
+    void** callee_frame;
+    if (t->state == THREAD_BLOCKED && t->blocking_c_call_return_address) {
+        fake_frame[0] = t->last_scheme_rbp;
+        fake_frame[1] = t->blocking_c_call_return_address;
+        callee_frame = fake_frame;
+    } else {
+        callee_frame = (void**)rbp_val;
+    }
+    if (callee_frame == NULL) return 0;
+    void** curr = (void**)callee_frame[0];
+    
+    while (curr != NULL) {
+        void* ret_addr = callee_frame[1];
+        stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
+        if (sm != NULL) {
+            void** frame_start = (void**)curr - 1;
+            void** frame_end = (void**)curr - sm->frame_size_in_words - 1;
+            if (curr_slot <= frame_start && curr_slot > frame_end) {
+                int slot_idx = (void**)curr - curr_slot;
+                fprintf(stderr, "[GC STACKMAP WARNING] Missing root slot %p (offset -%d(%%rbp) in frame %p RBP=%p, local_count=%ld, frame_size=%ld, arg_count=%ld) containing val=0x%lx\n",
+                        curr_slot, slot_idx * 8, sm->label, curr, (long)sm->local_count, (long)sm->frame_size_in_words, (long)sm->arg_count, (long)*curr_slot);
+                fflush(stderr);
+                return 1;
+            }
+        }
+        if (curr[0] == t->stack_bottom) break;
+        callee_frame = curr;
+        curr = (void**)curr[0];
+    }
+    return 0;
+}
+
 void trace_stack_for_thread(thread_t* t, void* rbp_val) {
     void* fake_frame[2];
     void** callee_frame;
@@ -1996,6 +2054,8 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
     }
     if (callee_frame == NULL) return;
     void** curr = (void**)callee_frame[0]; // Scheme frame
+    
+    scanned_slots_count = 0;
     
     while (curr != NULL) {
         void* saved_rbp = NULL;
@@ -2023,6 +2083,12 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
                     validate_heap_pointer(val, "stack local slot during GC", slot_ptr);
                     *slot_ptr = forward(val);
                 }
+                record_scanned_slot(slot_ptr);
+            }
+            // Record remaining slots in the frame (which are skipped but covered by the frame!)
+            for (uint64_t j = sm->local_count; j < sm->frame_size_in_words; j++) {
+                intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
+                record_scanned_slot(slot_ptr);
             }
             // 2. Scan pushed argument slots
             for (uint64_t j = 0; j < sm->arg_count; j++) {
@@ -2032,6 +2098,7 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
                     validate_heap_pointer(val, "stack arg slot during GC", slot_ptr);
                     *slot_ptr = forward(val);
                 }
+                record_scanned_slot(slot_ptr);
             }
         }
         
@@ -2505,6 +2572,10 @@ void scheme_collect_garbage_major() {
     
     old_gen_inactive_start = temp_start;
     old_gen_inactive_end = temp_end;
+    
+    // Sync pointer validation boundaries before internal collection
+    old_gen_space1 = old_gen_active_start;
+    old_gen_space2 = old_gen_inactive_start;
     
     scheme_collect_garbage_internal();
 
