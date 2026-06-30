@@ -1,5 +1,5 @@
 (define-library (parse)
-  (export parse)
+  (export parse parse-primitive? primitive-procedure-arity)
   (import (scheme base) (scheme cxr) (scheme16 compat))
   (begin
     (define (parse-primitive? sym)
@@ -85,8 +85,7 @@
              (if (null? defs)
                  (if (null? (cdr non-defs))
                      (parse (car non-defs))
-                     `(Let ((_ ,(parse (car non-defs))))
-                           ,(parse-body (cdr non-defs))))
+                     (list 'Begin (map parse non-defs)))
                  (if (null? non-defs)
                      (error 'parse_body_no_expressions exprs)
                      `(Letrec
@@ -142,12 +141,7 @@
          (if (parse-primitive? datum)
              (let ((arity (primitive-procedure-arity datum)))
                (if arity
-                   (let* ((args-list (let loop ((i 0) (acc '()))
-                                       (if (< i arity)
-                                           (loop (+ i 1) (cons (gensym) acc))
-                                           acc)))
-                          (eta-expr (list 'lambda args-list (cons datum args-list))))
-                     (parse eta-expr))
+                   (list 'Var datum)
                    (error 'parse_keyword_used_as_variable datum)))
              (list 'Var datum)))
         ((list? datum)
