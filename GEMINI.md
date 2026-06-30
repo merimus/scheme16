@@ -49,6 +49,7 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
 - **Step 22**: Deep Nesting Contification and Stack Overflow Resolution (Gabriel Benchmark Success), achieving O(1) stack space and 100% correct output on the nestedloop benchmark.
 - **Step 23**: Unified Calling Convention Argument-Passing & Type Solver Parameter-Shifting Alignment, passing all 147 E2E integration tests and Chibi compliance tests under full 3-stage self-hosting bootstrap fixed-point validation.
 - **Step 24**: Dedicated Desugaring Pass, simplifying `src/parse.scm` to build a clean 1-to-1 AST, and introducing `src/desugar.scm` to recursively lower derived syntax nodes (`Add1`, `Sub1`, `Begin`) and perform lexical scope-aware primitive eta-expansion, passing all unit, E2E, and compliance test suites under 3-stage self-hosting bootstrap.
+- **Step 25**: Stable Contification & Scope-Safe Direct Call Optimization. Introduced deterministic stable lambda identifiers in contification pass to eliminate boot phase gensym mismatch, and safely disabled tail-call optimization (TCO) for local procedures (`local-proc`) to prevent parent frame static link pointer invalidation. Fixed character literal LIR compiler representation mismatch, achieving 100% test suite passage and full 3-stage self-hosting fixed-point binary equivalence.
 
 ---
 

@@ -38,11 +38,11 @@
 
               ((eq? tag 'Lambda)
                (let ((body (caddr ast)))
-                 (analyze-refs body #t (gensym) acc)))
+                 (analyze-refs body #t (next-lambda-id!) acc)))
 
               ((eq? tag 'LambdaRest)
                (let ((body (cadddr ast)))
-                 (analyze-refs body #t (gensym) acc)))
+                 (analyze-refs body #t (next-lambda-id!) acc)))
 
               ((eq? tag 'If)
                (let ((test (cadr ast))
@@ -117,6 +117,10 @@
                (append-map collect-letrec-bindings (cdr ast)))))))
 
     (define global-refs-box (list #f))
+    (define lambda-counter-box (list 0))
+    (define (next-lambda-id!)
+      (set-car! lambda-counter-box (+ (car lambda-counter-box) 1))
+      (string->symbol (string-append "lambda_" (number->string (car lambda-counter-box)))))
 
     ;; AST transformer
     (define (transform-ast ast tail? parent contified-vars)
@@ -147,7 +151,7 @@
                                                                               (eq? caller parent)
                                                                               (memq caller contified-vars)
                                                                               (memq caller cands))))
-                                                                      ref-list))))))
+                                                                     ref-list))))))
                                                 cands))
                                              (kept (car partitioned))
                                              (removed (cadr partitioned)))
@@ -214,7 +218,7 @@
              ((eq? tag 'Lambda)
               (list 'Lambda
                     (cadr ast)
-                    (transform-ast (caddr ast) #t (gensym) '())
+                    (transform-ast (caddr ast) #t (next-lambda-id!) '())
                     (if (> (length ast) 3) (cadddr ast) '())
                     (if (> (length ast) 4) (list-ref ast 4) 0)
                     (if (> (length ast) 5) (list-ref ast 5) #f)))
@@ -223,7 +227,7 @@
               (list 'LambdaRest
                     (cadr ast)
                     (caddr ast)
-                    (transform-ast (cadddr ast) #t (gensym) '())
+                    (transform-ast (cadddr ast) #t (next-lambda-id!) '())
                     (if (> (length ast) 4) (list-ref ast 4) '())
                     (if (> (length ast) 5) (list-ref ast 5) 0)
                     (if (> (length ast) 6) (list-ref ast 6) #f)))
@@ -256,5 +260,7 @@
                     (map (lambda (e) (transform-ast e #f parent contified-vars)) (cdr ast)))))))))
 
     (define (contify-ast ast)
+      (set-car! lambda-counter-box 0)
       (set-car! global-refs-box (analyze-refs ast #t 'top '()))
+      (set-car! lambda-counter-box 0)
       (transform-ast ast #t 'top '()))))
