@@ -302,7 +302,7 @@
                                        (has-sp? (has-safe-point? body))
                                        (available-regs '(%r8 %r9 %r10 %rsi %rdi))
                                        (param-bindings-and-si
-                                        (let loop-p ((ps params) (idx 0) (curr-si current-si) (regs available-regs) (cs-regs '(%r12 %r13)) (p-acc '()))
+                                        (let loop-p ((ps params) (idx 0) (curr-si current-si) (regs available-regs) (cs-regs '()) (p-acc '()))
                                           (cond
                                             ((null? ps)
                                              (list p-acc curr-si))
@@ -934,7 +934,7 @@
                                                                           (list 'movq (car regs) (list 'offset spill-offset '%rbp))))))
                                                 acc)))
                                         (let loop ((idx (+ reg-count 2)) (acc '()))
-                                          (if (not (> idx word-count))
+                                          (if (not (> idx (list-ref expr 4)))
                                               (loop (+ idx 1)
                                                     (append acc (list (list 'comment (string-append "initialize local slot " (number->string (- 0 (* idx 8))) " to void"))
                                                                       (list 'movq '(imm 19) (list 'offset (- 0 (* idx 8)) '%rbp)))))
@@ -1062,7 +1062,7 @@
                                                       (list 'movq '%r13 (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp))))
                                            '())
                                       (let loop ((idx 8) (acc '()))
-                                        (if (not (> idx word-count))
+                                        (if (not (> idx (list-ref expr 5)))
                                             (loop (+ idx 1)
                                                   (append acc (list (list 'comment (string-append "initialize local slot " (number->string (- 0 (* idx 8))) " to void"))
                                                                     (list 'movq '(imm 19) (list 'offset (- 0 (* idx 8)) '%rbp)))))

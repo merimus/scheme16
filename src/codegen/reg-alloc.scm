@@ -105,7 +105,7 @@
 
     ;; Linear Scan Register Allocator (with forced spilling of captured-vars)
     (define (linear-scan-allocate intervals captured-vars)
-      (let ((available-regs '(%rbx %r12 %r13))
+      (let ((available-regs '(%rbx))
             (active '()) ; list of (var reg start end) sorted by end ascending
             (spills '()) ; list of (var start end)
             (allocations '())) ; list of (cons var reg)
