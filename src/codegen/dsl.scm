@@ -9,6 +9,9 @@
           active-reg-manager-box)
   (import (scheme base) (scheme write) (scheme cxr))
   (begin
+    (define collision-checked-instructions
+      '(movq addq subq imulq sarq shlq xorq orq andq leaq movzbq))
+
     (define (display-tagged-int-positive val port)
       (let ((high (quotient val 100000000))
             (low (remainder val 100000000)))
@@ -144,7 +147,7 @@
                                                    (not (and (eq? reg '%r13) (string-contains? (cadr insn) "144(%r11)"))))
                                               (error "Register Collision Violation: raw instruction uses active register manager register" (list 'insn insn 'reg reg))
                                               #f))
-                                         ((memq (car insn) '(movq addq subq imulq sarq shlq xorq orq andq leaq movzbq))
+                                         ((memq (car insn) collision-checked-instructions)
                                           (if (and (not (null? (cddr insn)))
                                                    (reg-in-operand? (caddr insn) reg))
                                               (let ((entry (let loop ((lst active-bindings))

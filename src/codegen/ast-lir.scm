@@ -19,6 +19,25 @@
     (define global-var-types '())
     (define global-captured-vars '())
 
+    (define safe-point-free-prims
+      '(+ - * = < > <= >= car cdr set-car! set-cdr! 
+        vector-ref vector-set! bytevector-u8-ref bytevector-u8-set!
+        bitwise-and bitwise-ior bitwise-xor bitwise-not))
+
+    (define safe-point-free-tags
+      '(Plus Minus Times Divide Quotient Remainder Modulo
+        Eq Lt Gt Le Ge
+        IntegerP SymbolP BooleanP CharP NullP
+        Car Cdr SetCar SetCdr
+        VectorRef VectorSet
+        BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
+        ShiftLeft ShiftRight))
+
+    (define arithmetic-operators
+      '(Plus Minus Times Divide Quotient Remainder Modulo
+        BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
+        ShiftLeft ShiftRight))
+
     (define (collect-captured-vars ast)
       (let ((captured '()))
         (define (rec node)
@@ -99,9 +118,7 @@
              ((eq? tag 'Null) #t)
              ((eq? tag 'Void) #t)
              ((eq? tag 'Var) (memq (cadr expr) param-names))
-             ((memq tag '(Plus Minus Times Divide Quotient Remainder Modulo
-                          BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
-                          ShiftLeft ShiftRight))
+             ((memq tag arithmetic-operators)
               #t)
              ((eq? tag 'If)
               (and (fixnum-expr? (caddr expr) param-names)
@@ -181,19 +198,11 @@
              ((eq? tag 'App)
               (let ((op (cadr ast))
                     (args (caddr ast)))
-                (if (and (eq? (car op) 'Var)
-                         (memq (cadr op) '(+ - * = < > <= >= car cdr set-car! set-cdr! 
-                                           vector-ref vector-set! bytevector-u8-ref bytevector-u8-set!
-                                           bitwise-and bitwise-ior bitwise-xor bitwise-not)))
-                    (any-in-list? has-safe-point? args)
-                    #t)))
-             ((memq tag '(Plus Minus Times Divide Quotient Remainder Modulo
-                          Eq Lt Gt Le Ge
-                          IntegerP SymbolP BooleanP CharP NullP
-                          Car Cdr SetCar SetCdr
-                          VectorRef VectorSet
-                          BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
-                          ShiftLeft ShiftRight))
+                 (if (and (eq? (car op) 'Var)
+                          (memq (cadr op) safe-point-free-prims))
+                     (any-in-list? has-safe-point? args)
+                     #t)))
+             ((memq tag safe-point-free-tags)
               (any-in-list? has-safe-point? (cdr ast)))
              (else #t))))))
 
@@ -809,23 +818,6 @@
                 (set-car! globals-list (cons (cons sym new-lbl) (car globals-list)))
                 new-lbl)))))
 
-    (define (get-allocation-site-id type ctx)
-      (let ((proc-label (car (codegen-context-current-proc ctx)))
-            (sites-box (codegen-context-allocation-sites ctx)))
-        (let ((sites (car sites-box)))
-          (letrec ((loop (lambda (lst)
-                           (cond
-                             ((null? lst) #f)
-                             ((and (eq? (cadar lst) proc-label)
-                                   (eq? (cddar lst) type))
-                              (caar lst))
-                             (else (loop (cdr lst)))))))
-            (let ((existing-id (loop sites)))
-              (if existing-id
-                  existing-id
-                  (let ((new-id (+ (length sites) 1)))
-                    (set-car! sites-box (cons (cons new-id (cons proc-label type)) sites))
-                    new-id)))))))
 
     (define (count-var-bindings env)
       (let loop ((e env) (count 0))

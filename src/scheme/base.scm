@@ -612,16 +612,26 @@
          (begin result1 result2 ...)
          (cond clause1 clause2 ...)))))
 
+(define-syntax case-test
+  (syntax-rules ()
+    ((case-test key ())
+     #f)
+    ((case-test key (atom))
+     (eqv? key 'atom))
+    ((case-test key (atom atoms ...))
+     (or (eqv? key 'atom)
+         (case-test key (atoms ...))))))
+
 (define-syntax case
   (syntax-rules (else)
     ((case key (else result1 result2 ...))
      (begin result1 result2 ...))
     ((case key ((atoms ...) result1 result2 ...))
-     (if (member key '(atoms ...))
+     (if (case-test key (atoms ...))
          (begin result1 result2 ...)
          (void)))
     ((case key ((atoms ...) result1 result2 ...) clause1 clause2 ...)
-     (if (member key '(atoms ...))
+     (if (case-test key (atoms ...))
          (begin result1 result2 ...)
          (case key clause1 clause2 ...)))
     ((case key-expr clause1 clause2 ...)

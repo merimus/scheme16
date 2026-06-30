@@ -25,8 +25,10 @@
           codegen-context-allocation-sites
           codegen-context-allocation-sites-set!
           codegen-context-parent-cell
-          codegen-context-parent-cell-set!)
-  (import (scheme base))
+          codegen-context-parent-cell-set!
+          get-allocation-site-id)
+  (import (scheme base)
+          (scheme cxr))
   (begin
     (define-record-type CodegenContext
       (make-codegen-context lambdas stackmaps frame-size closure-metadata current-proc asid-generator strings-list flonums-list symbols-list globals-list static-closures-list allocation-sites parent-cell)
@@ -43,4 +45,23 @@
       (globals-list codegen-context-globals-list codegen-context-globals-list-set!)
       (static-closures-list codegen-context-static-closures-list codegen-context-static-closures-list-set!)
       (allocation-sites codegen-context-allocation-sites codegen-context-allocation-sites-set!)
-      (parent-cell codegen-context-parent-cell codegen-context-parent-cell-set!))))
+      (parent-cell codegen-context-parent-cell codegen-context-parent-cell-set!))
+
+    (define (get-allocation-site-id type ctx)
+      (let ((proc-label (car (codegen-context-current-proc ctx)))
+            (sites-box (codegen-context-allocation-sites ctx)))
+        (let ((sites (car sites-box)))
+          (letrec ((loop (lambda (lst)
+                           (cond
+                             ((null? lst) #f)
+                             ((and (eq? (cadar lst) proc-label)
+                                   (eq? (cddar lst) type))
+                              (caar lst))
+                             (else (loop (cdr lst)))))))
+            (let ((existing-id (loop sites)))
+              (if existing-id
+                  existing-id
+                  (let ((new-id (+ (length sites) 1)))
+                    (set-car! sites-box (cons (cons new-id (cons proc-label type)) sites))
+                    new-id)))))))
+  ))
