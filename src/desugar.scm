@@ -3,7 +3,8 @@
   (import (scheme base)
           (scheme cxr)
           (scheme16 compat)
-          (parse))
+          (parse)
+          (scheme16 primitives))
   (begin
     (define (desugar-ast ast)
       (desugar ast '()))

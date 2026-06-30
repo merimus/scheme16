@@ -6,7 +6,7 @@
           emit-app
           string-append-5
           string-append-6)
-  (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat) (codegen dsl) (codegen arithmetic) (codegen stackmap))
+  (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat) (codegen dsl) (codegen arithmetic) (codegen stackmap) (scheme16 ast-utils))
   (begin
     (define (string-append-3 a b c)
       (string-append a (string-append b c)))
@@ -76,11 +76,7 @@
                                  (list 'label label-safe))
                             port)))
 
-    (define (remove-duplicates lst)
-      (cond
-        ((null? lst) '())
-        ((memq (car lst) (cdr lst)) (remove-duplicates (cdr lst)))
-        (else (cons (car lst) (remove-duplicates (cdr lst))))))
+
 
 
 

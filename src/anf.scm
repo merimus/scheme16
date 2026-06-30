@@ -3,15 +3,12 @@
   (import (scheme base)
           (scheme cxr)
           (srfi 1)
-          (scheme16 compat))
+          (scheme16 compat)
+          (scheme16 ast-utils))
   (begin
-    (define (atom? expr)
-      (and (pair? expr)
-           (memq (car expr) '(Int Flonum Char Bool LitStr LitSym Var Null Void))))
-
     (define (normalize-name expr k)
       (cond
-        ((atom? expr) (k expr))
+        ((ast-atom? expr) (k expr))
         (else
          (let ((norm (normalize expr))
                (tmp (gensym)))

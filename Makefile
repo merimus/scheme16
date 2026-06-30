@@ -144,6 +144,8 @@ test: build/.verification_ok \
       build/srfi143_tests.passed \
       build/contify_tests.passed \
       build/desugar_tests.passed \
+      build/primitives_tests.passed \
+      build/ast_utils_tests.passed \
       build/test_dynamic_resizing.passed \
       build/gc_continuation_regs.passed \
       build/gc_blocked_regs.passed \
@@ -226,6 +228,17 @@ build/desugar_tests.passed: tests/test-desugar.scm src/desugar.scm | build-dir
 	@echo "--- Running Desugaring Unit Tests ---"
 	$(GOSH) -Isrc $<
 	@touch $@
+
+build/primitives_tests.passed: tests/test-primitives.scm src/scheme16/primitives.scm | build-dir
+	@echo "--- Running Primitives Unit Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
+build/ast_utils_tests.passed: tests/test-ast-utils.scm src/scheme16/ast-utils.scm | build-dir
+	@echo "--- Running AST Utils Unit Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
 
 
 build/lir_unboxing_tests.passed: tests/test-lir-unboxing.scm src/codegen/lir.scm | build-dir

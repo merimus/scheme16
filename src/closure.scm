@@ -5,13 +5,9 @@
           (srfi 1)
           (scheme list)
           (analysis)
-          (scheme16 compat))
+          (scheme16 compat)
+          (scheme16 ast-utils))
   (begin
-    (define (remove-duplicates lst)
-      (cond
-        ((null? lst) '())
-        ((memq (car lst) (cdr lst)) (remove-duplicates (cdr lst)))
-        (else (cons (car lst) (remove-duplicates (cdr lst))))))
 
     (define (collect-optimized-vars bindings)
       (let loop ((bs bindings) (acc '()))

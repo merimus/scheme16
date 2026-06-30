@@ -13,7 +13,8 @@
           (codegen dsl)
           (codegen reg-alloc)
           (analysis)
-          (srfi 1))
+          (srfi 1)
+          (scheme16 ast-utils))
   (begin
     (define (string-ref-int str k)
       (char->integer (string-ref str k)))
@@ -81,17 +82,8 @@
                    sites-box
                    parent-lowered-mappings-box)))
         
-        ;; Local helper to remove duplicates
-        (define (remove-duplicates lst)
-          (cond
-            ((null? lst) '())
-            ((member (car lst) (cdr lst)) (remove-duplicates (cdr lst)))
-            (else (cons (car lst) (remove-duplicates (cdr lst))))))
-
         (define (collect-captured-vars ast)
           (let ((captured '()))
-            (define (lambda-free-vars expr)
-              (if (eq? (car expr) 'Lambda) (cadddr expr) (car (cddddr expr))))
             (define (rec node)
               (cond
                 ((not (pair? node)) #f)

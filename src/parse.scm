@@ -1,9 +1,10 @@
 (define-library (parse)
   (export parse parse-primitive? primitive-procedure-arity)
-  (import (scheme base) (scheme cxr) (scheme16 compat))
+  (import (scheme base)
+          (scheme cxr)
+          (scheme16 compat)
+          (scheme16 primitives))
   (begin
-    (define (parse-primitive? sym)
-      (memq sym '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string string->symbol string-length string-ref-int string-set-int! char->integer void integer->char call/cc call-with-current-continuation call/dc call-with-downward-continuation %primitive-call/dc with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! %string-append code->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %primitive-call/cc set! allocate-raw-nursery-object %heap-ref %heap-set! %heap-ptr? %heap-tag %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy quasiquote unquote unquote-splicing %and %or %xor %not %ashift sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-condvar-make sys-condvar-wait! sys-condvar-signal! sys-condvar-broadcast! sys-get-active-winds sys-set-active-winds!)))
 
     
     (define (all-symbols? lst)
@@ -111,22 +112,7 @@
               (else (error 'parse-fixed-args-unsupported-arity expected-len))))
           (error (string->symbol (string-append "parse_" (symbol->string name) "_expects_" (number->string expected-len) "_args")) (cons name args))))
 
-    (define (primitive-procedure-arity sym)
-      (cond
-        ((memq sym '(gensym void collect-garbage %eof-object %current-second %current-jiffy sys-thread-yield!)) 0)
-        ((memq sym '(add1 sub1 car cdr integer? char? boolean? symbol? pair? null? string? procedure?
-                     symbol->string string->symbol string-length char->integer integer->char raise
-                     vector? bytevector? bytevector-length code->string file-exists? delete-file
-                     flonum? integer->flonum %heap-ptr? flonum->integer %sin %cos %tan %asin %acos
-                     %atan %log %exp %sqrt %nan? %infinite? %finite? %not list->vector sys-close
-                     sys-mutex-make sys-condvar-make sys-exit sys-thread-make sys-thread-start! sys-thread-join!
-                     command-line get-environment-variable call/cc call-with-current-continuation)) 1)
-        ((memq sym '(%bin+ %bin- %bin* %bin<= %bin>= %bin= %bin< %bin> cons eq? set-car! set-cdr!
-                     string-ref-int vector-length vector-ref bytevector-u8-ref %string-append
-                     %heap-ref %atan2 %and %or %xor %ashift sys-read sys-write sys-mutex-lock!
-                     sys-mutex-unlock! sys-open with-exception-handler call/dc call-with-downward-continuation)) 2)
-        ((memq sym '(vector-set! bytevector-u8-set! %heap-set! string-set-int!)) 3)
-        (else #f)))
+
 
     (define (parse datum)
       (cond

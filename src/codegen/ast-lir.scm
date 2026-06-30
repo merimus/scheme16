@@ -8,7 +8,8 @@
           (srfi 1)
           (codegen stackmap)
           (codegen context)
-          (type-inference))
+          (type-inference)
+          (scheme16 ast-utils))
   (begin
     (define app-error-counter 0)
     (define (next-app-error-id!)
@@ -78,11 +79,7 @@
                     (append acc (list '(movq (offset -8 %r11) %r11))))
               acc))))
 
-    (define (remove-duplicates lst)
-      (cond
-        ((null? lst) '())
-        ((memq (car lst) (cdr lst)) (remove-duplicates (cdr lst)))
-        (else (cons (car lst) (remove-duplicates (cdr lst))))))
+
 
     (define (any-in-list? pred lst)
       (cond

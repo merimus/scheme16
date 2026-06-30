@@ -9,14 +9,9 @@
   (import (scheme base)
           (scheme write)
           (scheme cxr)
-          (srfi 1))
+          (srfi 1)
+          (scheme16 ast-utils))
   (begin
-    ;; Local helper to remove duplicates
-    (define (remove-duplicates lst)
-      (cond
-        ((null? lst) '())
-        ((member (car lst) (cdr lst)) (remove-duplicates (cdr lst)))
-        (else (cons (car lst) (remove-duplicates (cdr lst))))))
 
     ;; Extract all symbolic variables from a single LIR instruction
     (define (collect-vars-from-insn insn)
