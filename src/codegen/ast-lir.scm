@@ -1964,13 +1964,7 @@
                     (list '(sarq (imm 3) %rax)
                           (list 'imulq (list 'offset si '%rbp) '%rax))))))
 
-        (('Add1 arg)
-         (append (expr->lir arg env si ctx #f)
-                 (list '(addq (imm 8) %rax))))
 
-        (('Sub1 arg)
-         (append (expr->lir arg env si ctx #f)
-                 (list '(subq (imm 8) %rax))))
 
         (('If test consequent alternate)
          (let ((label-else (gensym))

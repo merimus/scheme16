@@ -19,7 +19,7 @@
                (list '())        ;; symbols-list
                (list '())))     ;; allocation-sites
          (ast1 '(Plus (Int 5) (Int 10)))
-         (ast2 '(Let ((x (Int 42))) (Add1 (Var x))))
+         (ast2 '(Let ((x (Int 42))) (Plus (Var x) (Int 1))))
          (ast3 '(If (Less (Int 5) (Int 10)) (Int 1) (Int 2)))
          (ast4 '(Car (Cons (Int 1) (Int 2))))
          (ast5 '(Let ((f (Lambda (x) (Plus (Var x) (Int 1)) () 6 #t))) (App (Var f) ((Int 10))))))

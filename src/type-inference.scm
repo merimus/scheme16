@@ -316,7 +316,7 @@
              ((eq? tag 'LambdaRest)
               type-procedure)
              
-             ((memq tag '(Plus Minus Times Add1 Sub1 Quotient Remainder Modulo FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref))
+             ((memq tag '(Plus Minus Times Quotient Remainder Modulo FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref))
               type-fixnum)
              
              ((memq tag '(FlPlus FlMinus FlTimes FlDiv IntegerToFlonum))
