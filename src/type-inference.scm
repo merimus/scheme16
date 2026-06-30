@@ -11,7 +11,7 @@
           collect-ast-metadata
           infer-letrec-parameter-types-worklist
           infer-and-collect-var-types)
-  (import (scheme base) (scheme cxr) (scheme write))
+  (import (scheme base) (scheme cxr) (scheme write) (srfi 69))
   (begin
     (define (env-set env var val)
       (cond
@@ -235,13 +235,21 @@
         ;; 10. Eof
         (cons 'eof-object type-eof)))
 
+    (define primitive-lookup-cache (make-hash-table eq?))
+
     (define (lookup-primitive-signature sym)
-      (let loop ((lst primitive-signatures))
-        (cond
-          ((null? lst) #f)
-          ((symbol-suffix-eq? sym (caar lst))
-           (cdar lst))
-          (else (loop (cdr lst))))))
+      (hash-table-ref
+        primitive-lookup-cache
+        sym
+        (lambda ()
+          (let ((res (let loop ((lst primitive-signatures))
+                       (cond
+                         ((null? lst) #f)
+                         ((symbol-suffix-eq? sym (caar lst))
+                          (cdar lst))
+                         (else (loop (cdr lst)))))))
+            (hash-table-set! primitive-lookup-cache sym res)
+            res))))
 
     ;; 5. Local Type Inference Engine
     ;; Will map variables to their inferred types.
