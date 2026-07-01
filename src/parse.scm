@@ -68,6 +68,16 @@
       (if (null? lst)
           ''()
           (list 'cons (car lst) (make-cons-list (cdr lst)))))
+    (define (splice-body-begins exprs)
+      (letrec ((loop (lambda (lst acc)
+                       (if (null? lst)
+                           (reverse acc)
+                           (let ((e (car lst)))
+                             (if (and (pair? e) (eq? (car e) 'begin))
+                                 (loop (cdr lst) (append (reverse (splice-body-begins (cdr e))) acc))
+                                 (loop (cdr lst) (cons e acc))))))))
+        (loop exprs '())))
+
     (define (parse-body exprs)
       (cond
         ((null? exprs) (error 'parse_empty_body exprs))
@@ -80,7 +90,8 @@
                                      (collect-defs (cdr lst) (cons (car lst) defs)))
                                     (else
                                      (cons (reverse defs) lst))))))
-           (let* ((split (collect-defs exprs '()))
+           (let* ((spliced (splice-body-begins exprs))
+                  (split (collect-defs spliced '()))
                   (defs (car split))
                   (non-defs (cdr split)))
              (if (null? defs)

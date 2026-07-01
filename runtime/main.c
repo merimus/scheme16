@@ -1583,7 +1583,7 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
     stack_bytes = (stack_bytes + 7) & ~7; // Align to 8-byte boundary to prevent buffer overflow
     
     int stack_words = stack_bytes / 8;
-    int payload_words = 8 + stack_words; // 5 metadata + 3 saved registers + stack_words
+    int payload_words = 9 + stack_words; // 5 metadata + 3 saved registers + 1 exception_handler + stack_words
     int total_bytes = (payload_words + 1) * 8; // +1 for header word
     
     if (free_ptr + total_bytes > r14) {
@@ -1597,8 +1597,8 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
         }
     }
     
-    // Header: (payload_words * 8) << HEAP_TYPE_SHIFT | TYPE_CONTINUATION | (asid << 36)
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)payload_words * 8 << HEAP_TYPE_SHIFT) | TYPE_CONTINUATION | (asid << 36));
+    // Header: (payload_words * 8 + stack_bytes) << HEAP_TYPE_SHIFT | TYPE_CONTINUATION | (asid << 36)
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)(payload_words * 8 + stack_bytes) << HEAP_TYPE_SHIFT) | TYPE_CONTINUATION | (asid << 36));
     
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     payload[0] = (intptr_t)scheme_rbp;
@@ -1612,8 +1612,11 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
     payload[6] = self->saved_r12;
     payload[7] = self->saved_r13;
     
-    // Copy stack memory to payload[8]
-    memcpy(&payload[8], scheme_rsp, stack_bytes);
+    // Save exception handler stack
+    payload[8] = self->exception_handler;
+    
+    // Copy stack memory to payload[9]
+    memcpy(&payload[9], scheme_rsp, stack_bytes);
     
     r15 = free_ptr + total_bytes;
     return (intptr_t)payload | HEAP_PTR_TAG;
@@ -1621,8 +1624,9 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
 
 intptr_t scheme_capture_downward_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr, uint64_t asid) {
     uint8_t* free_ptr = r15;
-    int payload_words = 4;
-    int total_bytes = (payload_words + 1) * 8; // 40 bytes
+    thread_t* self = current_thread_descriptor;
+    int payload_words = 5;
+    int total_bytes = (payload_words + 1) * 8; // 48 bytes
     
     if (free_ptr + total_bytes > r14) {
         scheme_collect_garbage();
@@ -1640,6 +1644,7 @@ intptr_t scheme_capture_downward_continuation(intptr_t* scheme_rbp, intptr_t* sc
     payload[1] = (intptr_t)scheme_rsp;
     payload[2] = ret_addr;
     payload[3] = (intptr_t)scheme_stack_bottom;
+    payload[4] = self->exception_handler;
     
     r15 = free_ptr + total_bytes;
     return (intptr_t)payload | HEAP_PTR_TAG;
@@ -1651,7 +1656,7 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
     intptr_t* payload = (intptr_t*)(cont_obj - HEAP_PTR_TAG);
     intptr_t* scheme_rbp = (intptr_t*)payload[0];
     intptr_t* scheme_rsp = (intptr_t*)payload[1];
-
+    thread_t* self = current_thread_descriptor;
 
     if (type == TYPE_DOWNWARD_CONTINUATION) {
         intptr_t ret_addr = payload[2];
@@ -1671,6 +1676,10 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
             fprintf(stderr, "Fatal Error: Downward continuation escaped dynamic extent!\n");
             exit(1);
         }
+        
+        // Restore exception handler
+        self->exception_handler = payload[4];
+
         register intptr_t* r_rsp asm("r8") = scheme_rsp;
         register intptr_t* r_rbp asm("r9") = scheme_rbp;
         register intptr_t r_val asm("rax") = val;
@@ -1688,12 +1697,14 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
         intptr_t ret_addr = payload[3];
         
         // Restore captured Scheme registers back to thread descriptor
-        thread_t* self = current_thread_descriptor;
         self->saved_rbx = payload[5];
         self->saved_r12 = payload[6];
         self->saved_r13 = payload[7];
         
-        void* stack_src = &payload[8];
+        // Restore exception handler
+        self->exception_handler = payload[8];
+        
+        void* stack_src = &payload[9];
         register void* r_src asm("rsi") = stack_src;
         register void* r_dst asm("rdi") = scheme_rsp;
         register intptr_t r_bytes asm("rcx") = stack_bytes;
@@ -1808,6 +1819,12 @@ void* scheme_thread_entry(void* arg) {
     self->state = THREAD_RUNNING;
     self->initialized = 1;
     pthread_mutex_unlock(&thread_table_mutex);
+
+    pthread_mutex_lock(&resume_mutex);
+    while (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
+        pthread_cond_wait(&resume_cond, &resume_mutex);
+    }
+    pthread_mutex_unlock(&resume_mutex);
     
     self->result = call_scheme_procedure(self->thunk);
     
@@ -2134,6 +2151,15 @@ void scheme_collect_garbage_internal() {
     // Suspend other threads
     suspend_all_threads();
 
+    if (gc_verbose == 1) {
+        fprintf(stderr, "[GC Thread Table] active_thread_count=%d\n", active_thread_count);
+        for (int i = 0; i < active_thread_count; i++) {
+            thread_t* t = active_threads[i];
+            fprintf(stderr, "  Thread %p: sys_thread=%lx, state=%d, initialized=%d, saved_rbp=%p, last_scheme_rbp=%p\n",
+                    t, (unsigned long)t->sys_thread, t->state, t->initialized, t->saved_rbp, t->last_scheme_rbp);
+        }
+    }
+
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
         if (is_heap_ptr(t->exception_handler)) {
@@ -2278,10 +2304,10 @@ void scheme_collect_garbage_internal() {
                 }
             }
         } else if (type == TYPE_CONTINUATION) {
-            // Scan saved registers in continuation payload
-            for (int j = 5; j <= 7; j++) {
+            // Scan saved registers and exception handler in payload[5..8]
+            for (int j = 5; j < 9; j++) {
                 if (is_heap_ptr(payload[j])) {
-                    validate_heap_pointer(payload[j], "continuation saved register during GC", &payload[j]);
+                    validate_heap_pointer(payload[j], "continuation saved register/handler during GC", &payload[j]);
                     payload[j] = forward(payload[j]);
                 }
             }
@@ -2289,7 +2315,7 @@ void scheme_collect_garbage_internal() {
             intptr_t* scheme_rbp = (intptr_t*)payload[0];
             intptr_t* scheme_rsp = (intptr_t*)payload[1];
             
-            uint8_t* stack_buf = (uint8_t*)&payload[8];
+            uint8_t* stack_buf = (uint8_t*)&payload[9];
             intptr_t stack_offset = stack_buf - (uint8_t*)scheme_rsp;
             void* cont_stack_bottom = (void*)payload[4];
             
@@ -2512,12 +2538,30 @@ void scheme_collect_garbage() {
 void scheme_collect_garbage_major() {
     gc_in_major_cycle = 1;
     
+    // Check if worst-case live objects exceed target capacity, force resize
+    uint64_t occupied = old_gen_active_free - old_gen_active_start;
+    uint64_t total_nursery_size = 0;
+    pthread_mutex_lock(&thread_table_mutex);
+    for (int i = 0; i < active_thread_count; i++) {
+        if (active_threads[i] && active_threads[i]->initialized) {
+            total_nursery_size += (active_threads[i]->nursery_end - active_threads[i]->nursery_start);
+        }
+    }
+    pthread_mutex_unlock(&thread_table_mutex);
+
+    if (occupied + total_nursery_size > old_gen_size) {
+        old_gen_resize_pending = 1;
+    }
+
     int resized = 0;
     uint64_t old_size = old_gen_size;
     uint8_t* old_inactive_to_free = NULL;
     
     if (old_gen_resize_pending) {
         uint64_t new_size = old_gen_size * 2;
+        while (occupied + total_nursery_size > new_size) {
+            new_size *= 2;
+        }
         uint8_t* new_inactive = malloc(new_size);
         if (new_inactive) {
             old_inactive_to_free = old_gen_inactive_start;
