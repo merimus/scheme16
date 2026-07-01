@@ -187,21 +187,27 @@
                   (letrec ((loop (lambda (i pos buf-ref)
                                    (if (< i end)
                                        (let ((code (string-ref-int str i)))
-                                         (bytevector-u8-set! buf-ref pos code)
-                                         (let ((new-pos (+ pos 1)))
-                                           (if (= new-pos (bytevector-length buf-ref))
-                                               (if (< fd 0)
-                                                   ;; Grow memory port buffer
-                                                   (let* ((len (bytevector-length buf-ref))
-                                                          (new-buf (make-bytevector (* len 2) 0)))
-                                                     (bytevector-copy! new-buf 0 buf-ref 0 len)
-                                                     (set-port-write-buffer! port new-buf)
-                                                     (loop (+ i 1) new-pos new-buf))
-                                                   ;; Flush file port buffer
-                                                   (begin
-                                                     (sys-write fd buf-ref 0 (bytevector-length buf-ref))
-                                                     (loop (+ i 1) 0 buf-ref)))
-                                               (loop (+ i 1) new-pos buf-ref))))
+                                         (if (< fd 0)
+                                             ;; Memory port buffer write & growth
+                                             (begin
+                                               (bytevector-u8-set! buf-ref pos code)
+                                               (let ((new-pos (+ pos 1)))
+                                                 (if (= new-pos (bytevector-length buf-ref))
+                                                     (let* ((len (bytevector-length buf-ref))
+                                                            (new-buf (make-bytevector (* len 2) 0)))
+                                                       (bytevector-copy! new-buf 0 buf-ref 0 len)
+                                                       (set-port-write-buffer! port new-buf)
+                                                       (loop (+ i 1) new-pos new-buf))
+                                                     (loop (+ i 1) new-pos buf-ref))))
+                                             ;; File port buffer write & flush
+                                             (if (>= pos (bytevector-length buf-ref))
+                                                 (begin
+                                                   (sys-write fd buf-ref 0 (bytevector-length buf-ref))
+                                                   (bytevector-u8-set! buf-ref 0 code)
+                                                   (loop (+ i 1) 1 buf-ref))
+                                                 (begin
+                                                   (bytevector-u8-set! buf-ref pos code)
+                                                   (loop (+ i 1) (+ pos 1) buf-ref)))))
                                        (begin
                                          (set-port-write-pos! port pos)
                                          (void))))))

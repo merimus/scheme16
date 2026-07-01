@@ -656,7 +656,7 @@
       (let ((label (gensym))
             (current-frame-size-in-words-box (codegen-context-frame-size ctx)))
         (let ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
-              (arg-count (calculate-stackmap-arg-count (- si 8) 0 current-frame-size-in-words-box)))
+              (arg-count (calculate-stackmap-arg-count (- si 16) 0 current-frame-size-in-words-box)))
           (append (expr->lir arg1 env si ctx #f)
                   (list (list 'movq '%rax (list 'offset si '%rbp)))
                   (expr->lir arg2 env (- si 8) ctx #f)

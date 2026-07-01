@@ -499,7 +499,8 @@
              (list '(movq %rax %rdx)
                    (list 'movq (list 'offset (- si 8) '%rbp) '%rsi)
                    (list 'movq (list 'offset si '%rbp) '%rdi)
-                   '(c-call "scheme_string_set_int"))))
+                   '(c-call "scheme_string_set_int")
+                   '(movq (imm 79) %rax))))
 
     (('StringAppend left right)
      (let ((label-no-gc (gensym))
