@@ -11,7 +11,6 @@
       (map (lambda (x) (car x)) (filter (lambda (b) (eq? (cadr b) 'global)) bound)))
 
     ;; 1. Free Variable Analysis (Pre-Pass)
-    ;; 1. Free Variable Analysis (Pre-Pass)
     (define (free-vars expr bound)
       (cond
         ((not (pair? expr)) '())
@@ -19,6 +18,8 @@
          (let ((tag (car expr)))
            (letrec ((fv (lambda (e) (free-vars e bound))))
              (cond
+               ((memq tag '(Int Bool Char Null Void LitSym LitStr Flonum))
+                '())
                ((eq? tag 'Var)
                 (let ((sym (cadr expr)))
                   (if (memq sym bound) '() (list sym))))
@@ -73,20 +74,7 @@
     (define (max-stack-depth expr si)
       (cond
         ((not (pair? expr)) si)
-        ((or (eq? (car expr) 'Int)
-             (eq? (car expr) 'Bool)
-             (eq? (car expr) 'LitStr)
-             (eq? (car expr) 'Var)
-             (eq? (car expr) 'Null)
-             (eq? (car expr) 'Void)
-             (eq? (car expr) 'Gensym)
-             (eq? (car expr) 'CommandLine)
-             (eq? (car expr) 'EofObject)
-             (eq? (car expr) 'ReadDatum)
-             (eq? (car expr) 'CurrentSecond)
-             (eq? (car expr) 'CurrentJiffy)
-             (eq? (car expr) 'LitSym)
-             (eq? (car expr) 'TriggerStackmapDump))
+        ((memq (car expr) '(Int Bool LitStr Var Null Void Gensym CommandLine EofObject ReadDatum CurrentSecond CurrentJiffy LitSym TriggerStackmapDump Flonum Char))
          si)
         
         ((eq? (car expr) 'Program)

@@ -44,7 +44,7 @@
         (else
          (let ((tag (car ast)))
            (cond
-             ((or (eq? tag 'Lit) (eq? tag 'Quote) (eq? tag 'LitSym) (eq? tag 'LitStr)) ast)
+             ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void)) ast)
              ((eq? tag 'Var)
               (let* ((name (cadr ast))
                      (mapping (assq name rename-map)))
@@ -188,16 +188,11 @@
     (define global-local-procs '())
 
     (define (any-concrete-types? types)
-      (any-in-list? (lambda (t) (or (type-equal? t type-fixnum) (type-equal? t type-flonum))) types))
+      (any (lambda (t) (or (type-equal? t type-fixnum) (type-equal? t type-flonum))) types))
 
     (define (find-clone-by-signature sig clones)
       (find (lambda (c) (equal? (caddr c) sig)) clones))
 
-    (define (any-in-list? pred lst)
-      (cond
-        ((null? lst) #f)
-        ((pred (car lst)) #t)
-        (else (any-in-list? pred (cdr lst)))))
 
     (define (count-nodes ast)
       (cond
@@ -211,7 +206,7 @@
         ((eq? (car ast) 'Var)
          (eq? (cadr ast) name))
         (else
-         (any-in-list? (lambda (node) (contains-var? node name)) (cdr ast)))))
+         (any (lambda (node) (contains-var? node name)) (cdr ast)))))
 
     (define (copy-ast ast)
       (cond
@@ -453,6 +448,7 @@
         (else
          (let ((tag (car ast)))
            (cond
+             ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void Var)) ast)
              ((eq? tag 'Program)
               (let ((bindings (cadr ast))
                     (body (caddr ast)))
