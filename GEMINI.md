@@ -51,6 +51,7 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
 - **Step 24**: Dedicated Desugaring Pass, simplifying `src/parse.scm` to build a clean 1-to-1 AST, and introducing `src/desugar.scm` to recursively lower derived syntax nodes (`Add1`, `Sub1`, `Begin`) and perform lexical scope-aware primitive eta-expansion, passing all unit, E2E, and compliance test suites under 3-stage self-hosting bootstrap.
 - **Step 25**: Stable Contification & Scope-Safe Direct Call Optimization. Introduced deterministic stable lambda identifiers in contification pass to eliminate boot phase gensym mismatch, and safely disabled tail-call optimization (TCO) for local procedures (`local-proc`) to prevent parent frame static link pointer invalidation. Fixed character literal LIR compiler representation mismatch, achieving 100% test suite passage and full 3-stage self-hosting fixed-point binary equivalence.
 - **Step 26**: Codebase Simplification, Unification & Traversal Optimization. Replaced duplicated custom list traversal functions with standard SRFI 1 `any` in `simplify.scm` and `ast-lir.scm`. Optimized multi-pass AST traversals (`alpha-convert`, `simplify-rec`, `free-vars`) to directly short-circuit leaf literal nodes and bypass redundant list allocations. Corrected missing stack-depth leaf tags (`Flonum` and `Char`) in `analysis.scm` to avoid generic recursion overhead. Staged, compiled, and verified via full Gabriel/Parallel benchmark bootstrap validation suites.
+- **Step 27**: Fixed Multithreaded Exception Handling & Continuation Alignment. Corrected thread-local `exception_handler` saving and restoring during deep and downward continuation captures/restores. Included the stack copy buffer size in the continuation object's header payload size to prevent GC sweep misalignments. Blocked newly spawned threads from starting Scheme execution during active GC phases, passing all 147 E2E integration tests and 20 Gabriel/Parallel benchmarks under GC validation/poisoning modes.
 
 ---
 
@@ -427,6 +428,34 @@ We traced the root cause to a **parameter-shifting bug in the type solver** ([sr
 REPL Test Summary: 147 passed, 0 failed.
 OVERALL STATUS: SUCCESS (All test suites passed)
 ```
+
+---
+
+## 24. Multithreaded Exception Handling & Continuation Alignment Resolution
+
+To ensure reliability for complex control structures in multithreaded environments, the C runtime and compiler continuation models were aligned to correctly handle exception handlers and prevent GC heap sweep desynchronizations.
+
+### 1. The Challenges & Diagnostic Findings
+During stress testing of nested exception handlers inside concurrent thread loops (`test-dynamic-wind-threads.scm`), the execution crashed with a segmentation fault (`SIGSEGV`) inside exception dispatch:
+1. **Unsaved Thread-Local exception_handler**: Both deep continuations (`scheme_capture_continuation`) and downward continuations (`scheme_capture_downward_continuation`) failed to save and restore the active thread-local `exception_handler` field of the thread descriptor (`thread_t`). When a continuation was invoked, it left the handler stack in a stale state from another execution context.
+2. **GC Sweep Misalignment via Continuation Payload**: Deep continuations copy the active Scheme execution stack frames into a heap-allocated buffer appended directly after the continuation payload. Although the allocator correctly reserved space for the stack copy, the continuation object's header payload size did not include these stack bytes. Consequently, the GC swept the object up to the payload words only and treated the raw stack copy bytes as a subsequent heap object header, desynchronizing the GC sweep pointer and causing heap corruption.
+3. **Dynamic Thread Lifecycle GC Collision**: A newly spawned thread setting `initialized = 1` immediately before or during an active garbage collection cycle could start executing Scheme code (allocating objects in its private nursery) while the GC coordinator thread was in the middle of a collection phase, leading to race conditions and stackmap corruption.
+
+### 2. The Architectural Solutions
+1. **Thread-Local exception_handler Integration**:
+   - Expanded the deep continuation payload to include a 9th word (`payload[8]`) to save `self->exception_handler` at capture time, shifting the stack copy buffer to start at `payload[9]`.
+   - Expanded the downward continuation payload to include a 5th word (`payload[4]`) to save `self->exception_handler`.
+   - Updated `scheme_restore_continuation` to restore `self->exception_handler` from the respective payload slot for both deep and downward continuations.
+   - Updated the GC heap scanner in `scheme_collect_garbage_internal` to scan and forward the exception handler root inside `payload[8]` for deep continuations.
+2. **Synchronized Continuation Header Size**:
+   - Modified `scheme_capture_continuation` to write the complete payload size `(payload_words * 8 + stack_bytes)` to the object header. This ensures the GC sweep path correctly skips the stack bytes and remains perfectly aligned.
+3. **GC Coordinator / Lifecycle Synchronization**:
+   - Modified `scheme_thread_entry` to check `gc_in_progress` under `resume_mutex` immediately after setting `initialized = 1` under `thread_table_mutex`. The thread blocks on `resume_cond` until the active GC cycle finishes.
+
+### 3. Verification & Performance
+- **Unit and E2E Tests**: 100% of all 147 E2E integration tests pass.
+- **Gabriel & Parallel Benchmarks**: All 20 benchmarks pass flawlessly under both `SCHEME16_GC_VALIDATE=1` and `SCHEME16_GC_POISON=1` modes.
+
 
 
 
