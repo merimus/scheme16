@@ -31,7 +31,7 @@
                                           (list 'movq '%rax (list 'offset current-si '%rbp))))
                                    ((variable-unboxed-flonum? var)
                                     (list (list 'comment (string-append "store unboxed let flonum var '" (symbol->string var) "' to stack slot " (number->string current-si)))
-                                          (list 'movsd '(offset -1 %rax) '%xmm0)
+                                          (list 'movsd '(offset 7 %rax) '%xmm0)
                                           (list 'movsd '%xmm0 (list 'offset current-si '%rbp))))
                                    (else
                                     (list (list 'comment (string-append "store let var '" (symbol->string var) "' to stack slot " (number->string current-si)))
@@ -84,7 +84,7 @@
                                                            (list 'movq '%rax (list 'offset current-si '%rbp))))
                                                     ((variable-unboxed-flonum? var)
                                                      (list (list 'comment (string-append "store unboxed letrec flonum var '" (symbol->string var) "' to stack slot " (number->string current-si)))
-                                                           (list 'movsd '(offset -1 %rax) '%xmm0)
+                                                           (list 'movsd '(offset 7 %rax) '%xmm0)
                                                            (list 'movsd '%xmm0 (list 'offset current-si '%rbp))))
                                                     (else
                                                      (list (list 'comment (string-append "store letrec var '" (symbol->string var) "' to stack slot " (number->string current-si)))
@@ -125,33 +125,50 @@
                             (else (loop-env (cdr lst))))))
             (lbl (caddr jp-binding))
             (param-bindings (reverse (cadddr jp-binding))))
-       (if (= (length args) 1)
-           (let* ((arg (car args))
-                  (pb (car param-bindings))
-                  (p-type (cadr pb))
-                  (p-val (caddr pb))
-                  (eval-lir (expr->lir arg env si ctx #f))
-                  (store-lir (if (eq? p-type 'register)
-                                 (list (list 'movq '%rax p-val))
-                                 (list (list 'movq '%rax (list 'offset p-val '%rbp))))))
-             (append eval-lir
-                     store-lir
-                     (list (list 'jmp lbl))))
-           (let* ((eval-args-lir (emit-app-eval-args-lir args env si ctx))
-                  (copy-lir (let loop-copy ((idx 0) (pbs param-bindings) (c-acc '()))
-                              (if (null? pbs)
-                                  c-acc
-                                  (let* ((pb (car pbs))
-                                         (p-type (cadr pb))
-                                         (p-val (caddr pb))
-                                         (arg-si (- si (* idx 8))))
-                                    (loop-copy (+ idx 1)
-                                               (cdr pbs)
-                                               (append c-acc
-                                                       (if (eq? p-type 'register)
-                                                           (list (list 'movq (list 'offset arg-si '%rbp) p-val))
-                                                           (list (list 'movq (list 'offset arg-si '%rbp) '%rax)
-                                                                 (list 'movq '%rax (list 'offset p-val '%rbp)))))))))))
-             (append eval-args-lir
-                     copy-lir
-                     (list (list 'jmp lbl)))))))))
+       (let* ((min-p-val (let loop-min ((pbs param-bindings) (m si))
+                           (if (null? pbs)
+                               m
+                               (let ((pb (car pbs)))
+                                 (if (eq? (cadr pb) 'stack)
+                                     (loop-min (cdr pbs) (min m (caddr pb)))
+                                     (loop-min (cdr pbs) m))))))
+              (eval-si (if (= (length args) 1)
+                           (let ((pb (car param-bindings)))
+                             (if (eq? (cadr pb) 'stack) (min si (- (caddr pb) 8)) si))
+                           (- min-p-val 8))))
+         (let ((needed-words (quotient (+ (abs eval-si) (* (length args) 8) 7) 8))
+               (frame-size-box (codegen-context-frame-size ctx)))
+           (if (> needed-words (car frame-size-box))
+               (set-car! frame-size-box needed-words)))
+         (if (= (length args) 1)
+
+             (let* ((arg (car args))
+                    (pb (car param-bindings))
+                    (p-type (cadr pb))
+                    (p-val (caddr pb))
+                    (eval-lir (expr->lir arg env eval-si ctx #f))
+                    (store-lir (if (eq? p-type 'register)
+                                   (list (list 'movq '%rax p-val))
+                                   (list (list 'movq '%rax (list 'offset p-val '%rbp))))))
+               (append eval-lir
+                       store-lir
+                       (list (list 'jmp lbl))))
+             (let* ((eval-args-lir (emit-app-eval-args-lir args env eval-si ctx))
+                    (copy-lir (let loop-copy ((idx 0) (pbs param-bindings) (c-acc '()))
+                                (if (null? pbs)
+                                    c-acc
+                                    (let* ((pb (car pbs))
+                                           (p-type (cadr pb))
+                                           (p-val (caddr pb))
+                                           (arg-si (- eval-si (* idx 8))))
+                                      (loop-copy (+ idx 1)
+                                                 (cdr pbs)
+                                                 (append c-acc
+                                                         (if (eq? p-type 'register)
+                                                             (list (list 'movq (list 'offset arg-si '%rbp) p-val))
+                                                             (list (list 'movq (list 'offset arg-si '%rbp) '%rax)
+                                                                   (list 'movq '%rax (list 'offset p-val '%rbp)))))))))))
+               (append eval-args-lir
+                       copy-lir
+                       (list (list 'jmp lbl))))))
+))))

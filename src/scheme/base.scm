@@ -3,6 +3,9 @@
       (%heap-tag x)
       -1))
 
+
+
+
 (define (rational? x)
   (or (integer? x)
       (and (%heap-ptr? x) (%bin= (heap-object-type x) 8))))
@@ -281,7 +284,9 @@
 
 (define (number->string n)
   (cond
+    ((flonum? n) (flonum->string n))
     ((= n -1152921504606846976) "-1152921504606846976")
+
     ((= n 0) "0")
     ((< n 0) (string-append "-" (number->string (- 0 n))))
     (else

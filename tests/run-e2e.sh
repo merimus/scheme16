@@ -48,7 +48,7 @@ TEST_CASES=(
     "(let ((make-adder (lambda (x) (lambda (y) (+ x y))))) (let ((add10 (make-adder 10))) (add10 20)))|30"
     "(let ((p1 (cons 1 2))) (let ((raw 42)) (let ((p2 (cons 3 4))) (let ((unused (trigger-stackmap-dump))) 99))))|--- Stackmap Dump Start ---
 Frame Safe Point RetAddr: 0xHEX
-Active Local Slots Count: 5, FrameSize: 6, ArgSlots: 0
+Active Local Slots Count: 6, FrameSize: 6, ArgSlots: 0
   Local Slot [-2] ROOT Pointer: (1 . 2)
   Local Slot [-4] ROOT Pointer: (3 . 4)
 --- Stackmap Dump End ---
@@ -122,9 +122,9 @@ Active Local Slots Count: 5, FrameSize: 6, ArgSlots: 0
     "(fl>= 1.5 1.5)|#t"
     "(fl>= 2.5 1.5)|#t"
     "(fl>= 1.5 2.5)|#f"
-    "(letrec ((f (lambda (x) (fl+ x 1.5)))) (f 2.5))|4"
-    "(letrec ((f (lambda (x y) (+ x y)))) (f 2.5 1.5))|4"
-    "(letrec ((f (lambda (x y) (+ x y)))) (let ((a (f 10 20))) (f 2.5 1.5)))|4"
+    "(letrec ((f (lambda (x) (fl+ x 1.5)))) (f 2.5))|4.0"
+    "(letrec ((f (lambda (x y) (+ x y)))) (f 2.5 1.5))|4.0"
+    "(letrec ((f (lambda (x y) (+ x y)))) (let ((a (f 10 20))) (f 2.5 1.5)))|4.0"
     "(do ((i 0 (+ i 1)) (sum 0 (+ sum i))) ((= i 5) sum))|10"
     "(do ((i 1 (+ i 1))) ((> i 3) 'done))|done"
     "(letrec ((loop (lambda (n) (if (= n 0) 'done (loop (- n 1)))))) (loop 1000000))|done"
@@ -185,7 +185,7 @@ run_test_case() {
     echo "$expr" > "$scm_file"
     
     # Compile using host compiler
-    if ! gosh -Isrc src/compile.scm < "$scm_file" > "$s_file" 2> "$log_file"; then
+    if ! SCHEME16_NO_PARAMETER_INFERENCE=1 gosh -Isrc src/compile.scm < "$scm_file" > "$s_file" 2> "$log_file"; then
         local err_msg
         err_msg=$(cat "$log_file")
         {

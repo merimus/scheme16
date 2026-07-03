@@ -1,6 +1,7 @@
 (define-library (codegen ast-lir)
   (export ast->lir expr->lir variable-unboxed?)
   (import (scheme base)
+          (scheme process-context)
           (scheme write)
           (scheme match)
           (scheme cxr)
@@ -76,13 +77,19 @@
 
     (define (variable-unboxed-fixnum? var)
       (and (not (variable-escapes? var))
-           (let ((t-cell (assq var global-var-types)))
-             (and t-cell (type-equal? (cdr t-cell) type-fixnum)))))
+           (let ((env-val (get-environment-variable "SCHEME16_ENABLE_PARAMETER_UNBOXING")))
+             (and env-val (not (string=? env-val "0"))
+                  (let ((t-cell (assq var global-var-types)))
+                    (and t-cell (type-equal? (cdr t-cell) type-fixnum)))))))
 
     (define (variable-unboxed-flonum? var)
       (and (not (variable-escapes? var))
-           (let ((t-cell (assq var global-var-types)))
-             (and t-cell (type-equal? (cdr t-cell) type-flonum)))))
+           (let ((env-val (get-environment-variable "SCHEME16_ENABLE_PARAMETER_UNBOXING")))
+             (and env-val (not (string=? env-val "0"))
+                  (let ((t-cell (assq var global-var-types)))
+                    (and t-cell (type-equal? (cdr t-cell) type-flonum)))))))
+
+
 
     (define (variable-unboxed? var)
       (or (variable-unboxed-fixnum? var)
@@ -700,7 +707,8 @@
 
         (_
          (append (expr->lir expr env si ctx #f)
-                 (list (list 'movsd '(offset -1 %rax) dest-xmm))))))
+                 (list (list 'movsd '(offset 7 %rax) dest-xmm))))))
+
 
     (define (emit-fl-binop-unboxed-lir op-insn left right env si ctx dest-xmm)
       (append
