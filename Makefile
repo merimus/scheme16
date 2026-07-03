@@ -6,6 +6,8 @@ CFLAGS = -Wall -g -pthread
 
 COMPILER_SOURCES = src/compile.scm \
                    src/parse.scm \
+                   src/box-convert.scm \
+                   src/pass-manager.scm \
                    src/simplify.scm \
                    src/type-inference.scm \
                    src/anf.scm \
@@ -149,6 +151,7 @@ test: build/.verification_ok \
       build/test_dynamic_resizing.passed \
       build/gc_continuation_regs.passed \
       build/gc_blocked_regs.passed \
+      build/thread_benchmarks.passed \
       build/lir_unboxing_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
@@ -189,7 +192,7 @@ build/test-dynamic-wind-threads: build/test-dynamic-wind-threads.s build/runtime
 
 build/dynamic_wind_threads.passed: build/test-dynamic-wind-threads
 	@echo "--- Running Dynamic Wind & Exception Threading Tests ---"
-	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/dynamic_wind_threads_run.log 2>&1
+	SCHEME16_NURSERY_SIZE=67108864 SCHEME16_OLD_GEN_SIZE=536870912 $< > build/dynamic_wind_threads_run.log 2>&1
 	@echo "PASS: Dynamic wind and exception threading tests"
 	@touch $@
 
@@ -285,9 +288,17 @@ build/gc_blocked_regs.passed: build/test-gc-blocked-regs
 	@echo "PASS: Blocked Thread Register Scanning GC Test"
 	@touch $@
 
-# Benchmark Target
-benchmark: build/stage3
-	@./tests/run-benchmarks.sh
+build/thread_benchmarks.passed: build/stage3 build/runtime.o
+	@echo "--- Running Native Multi-threaded Gabriel Benchmarks ---"
+	@./tests/run-thread-benchmarks.sh > build/thread_benchmarks_run.log 2>&1
+	@echo "PASS: Native Multi-threaded Gabriel Benchmarks"
+	@touch $@
+
+# Benchmark Target (R7RS Suite + Delta Reporting)
+benchmark: build/stage3 build/runtime_standalone.o
+	@echo "--- Running Full R7RS Benchmark Suite ---"
+	@cd r7rs-benchmarks && rm -f results.Scheme16 && rm -rf /tmp/r7rs-benchmarks/Scheme16 && ./bench scheme16 all
+	@python3 tools/report_benchmark_deltas.py
 
 test-lir-unit:
 	$(GOSH) -Isrc tests/test-ast-lir-unit.scm
