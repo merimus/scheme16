@@ -1234,12 +1234,50 @@ typedef struct {
     uint64_t arg_count;
 } stackmap_entry_t;
 
+static stackmap_entry_t** sorted_stackmap_ptrs = NULL;
+static uint64_t sorted_stackmap_count = 0;
+
+static int compare_stackmap_ptrs(const void* a, const void* b) {
+    const stackmap_entry_t* sm_a = *(const stackmap_entry_t**)a;
+    const stackmap_entry_t* sm_b = *(const stackmap_entry_t**)b;
+    if ((uintptr_t)sm_a->label < (uintptr_t)sm_b->label) return -1;
+    if ((uintptr_t)sm_a->label > (uintptr_t)sm_b->label) return 1;
+    return 0;
+}
+
+static inline void init_stackmap_index_if_needed(void) {
+    if (__builtin_expect(!sorted_stackmap_ptrs, 0)) {
+        uint64_t map_count = scheme_stackmaps[0];
+        if (map_count > 0) {
+            stackmap_entry_t* entries = (stackmap_entry_t*)&scheme_stackmaps[1];
+            stackmap_entry_t** ptrs = (stackmap_entry_t**)malloc(map_count * sizeof(stackmap_entry_t*));
+            for (uint64_t i = 0; i < map_count; i++) {
+                ptrs[i] = &entries[i];
+            }
+            qsort(ptrs, map_count, sizeof(stackmap_entry_t*), compare_stackmap_ptrs);
+            sorted_stackmap_count = map_count;
+            sorted_stackmap_ptrs = ptrs;
+        }
+    }
+}
+
+static __thread stackmap_entry_t* last_sm_cache = NULL;
+
 stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
-    uint64_t map_count = scheme_stackmaps[0];
-    stackmap_entry_t* entries = (stackmap_entry_t*)&scheme_stackmaps[1];
-    for (uint64_t i = 0; i < map_count; i++) {
-        if (entries[i].label == ret_addr) {
-            return &entries[i];
+    if (last_sm_cache && last_sm_cache->label == ret_addr) {
+        return last_sm_cache;
+    }
+    
+    init_stackmap_index_if_needed();
+    
+    if (sorted_stackmap_count > 0) {
+        stackmap_entry_t dummy;
+        dummy.label = ret_addr;
+        stackmap_entry_t* dummy_ptr = &dummy;
+        stackmap_entry_t** res = (stackmap_entry_t**)bsearch(&dummy_ptr, sorted_stackmap_ptrs, sorted_stackmap_count, sizeof(stackmap_entry_t*), compare_stackmap_ptrs);
+        if (res) {
+            last_sm_cache = *res;
+            return *res;
         }
     }
     
@@ -1249,6 +1287,7 @@ stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
         stackmap_entry_t* d_entries = (stackmap_entry_t*)&maps[1];
         for (uint64_t i = 0; i < dynamic_count; i++) {
             if (d_entries[i].label == ret_addr) {
+                last_sm_cache = &d_entries[i];
                 return &d_entries[i];
             }
         }
