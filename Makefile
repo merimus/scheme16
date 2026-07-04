@@ -299,10 +299,34 @@ build/thread_benchmarks.passed: build/stage3 build/runtime.o
 	@echo "PASS: Native Multi-threaded Gabriel Benchmarks"
 	@touch $@
 
-# Benchmark Target (R7RS Suite + Delta Reporting)
-benchmark: build/stage3 build/runtime_standalone.o
-	@echo "--- Running Full R7RS Benchmark Suite ---"
-	@cd r7rs-benchmarks && rm -f results.Scheme16 && rm -rf /tmp/r7rs-benchmarks/Scheme16 && ./bench scheme16 all
+BENCHMARKS = browse deriv destruc diviter divrec puzzle triangl tak takl ntakl cpstak ctak \
+             fib fibc fibfp sum sumfp fft mbrot mbrotZ nucleic pi pnpoly ray simplex \
+             ack array1 string sum1 cat tail wc read1 \
+             compiler conform dynamic earley graphs lattice matrix maze mazefun nqueens paraffins parsing peval primes quicksort scheme slatex chudnovsky \
+             nboyer sboyer gcbench mperm \
+             equal bv2string
+
+BENCHMARK_TARGETS = $(patsubst %,build/bench_%.passed,$(BENCHMARKS))
+
+build/bench_prep: build/stage3 build/runtime_standalone.o | build-dir
+	@mkdir -p /tmp/r7rs-benchmarks/Scheme16
+	@rm -f r7rs-benchmarks/results.Scheme16
+	@touch $@
+
+build/bench_%.passed: build/stage3 build/runtime_standalone.o build/bench_prep
+	@echo "--- Running Benchmark $* ---"
+	@cd r7rs-benchmarks && ./bench scheme16 $* > ../build/bench_$*.log 2>&1
+	@touch $@
+
+# Parallel Benchmark Target (R7RS Suite + Delta Reporting)
+benchmark: $(BENCHMARK_TARGETS)
+	@echo "=========================================================="
+	@echo "--- Aggregating Parallel Benchmark Results ---"
+	@echo "=========================================================="
+	@rm -f r7rs-benchmarks/results.Scheme16
+	@for log in build/bench_*.log; do \
+		grep "\+!CSVLINE\!\+" "$$log" >> r7rs-benchmarks/results.Scheme16 2>/dev/null || true; \
+	done
 	@python3 tools/report_benchmark_deltas.py
 
 test-lir-unit:
