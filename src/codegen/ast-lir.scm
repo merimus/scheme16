@@ -712,10 +712,9 @@
 
     (define (emit-fl-binop-unboxed-lir op-insn left right env si ctx dest-xmm)
       (append
-        (expr->flonum-lir left env si ctx '%xmm0)
-        (list (list 'movsd '%xmm0 (list 'offset si '%rbp)))
-        (expr->flonum-lir right env (- si 8) ctx '%xmm1)
-        (list (list 'movsd (list 'offset si '%rbp) '%xmm0)
+        (expr->flonum-lir left env si ctx '%xmm2)
+        (expr->flonum-lir right env si ctx '%xmm1)
+        (list (list 'movsd '%xmm2 '%xmm0)
               (list op-insn '%xmm1 '%xmm0)
               (if (eq? dest-xmm '%xmm1)
                   '(movsd %xmm0 %xmm1)
@@ -735,10 +734,9 @@
                   (list 'movq (list 'offset si '%rbp) '%rdi))))))
 
     (define (emit-fl-cmpop-lir set-insn left right env si ctx)
-      (append (expr->flonum-lir left env si ctx '%xmm0)
-              (list (list 'movsd '%xmm0 (list 'offset si '%rbp)))
-              (expr->flonum-lir right env (- si 8) ctx '%xmm1)
-              (list (list 'movsd (list 'offset si '%rbp) '%xmm0)
+      (append (expr->flonum-lir left env si ctx '%xmm2)
+              (expr->flonum-lir right env si ctx '%xmm1)
+              (list (list 'movsd '%xmm2 '%xmm0)
                     '(ucomisd %xmm1 %xmm0)
                     (list set-insn '%al)
                     '(setnp %cl)
