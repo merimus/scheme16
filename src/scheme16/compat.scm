@@ -1,6 +1,7 @@
 (define-library (scheme16 compat)
   (export string-ref-int code->string read-file gensym flonum? flonum->string flonum->integer
-          %and %or %xor %not %ashift %bytevector-slice->string)
+          %and %or %xor %not %ashift %bytevector-slice->string
+          fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=)
   (import (scheme base)
           (scheme file)
           (scheme read))
@@ -15,6 +16,15 @@
        (define (%ashift a b) (ash a b))
        (define (flonum->integer x) (exact (truncate x))))))
   (begin
+    (define (fl+ a b) (+ a b))
+    (define (fl- a b) (- a b))
+    (define (fl* a b) (* a b))
+    (define (fl/ a b) (/ a b))
+    (define (fl= a b) (= a b))
+    (define (fl< a b) (< a b))
+    (define (fl> a b) (> a b))
+    (define (fl<= a b) (<= a b))
+    (define (fl>= a b) (>= a b))
     (define (flonum? x)
       (and (number? x) (not (exact? x))))
     (define (flonum->string x)
