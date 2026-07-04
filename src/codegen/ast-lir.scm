@@ -707,7 +707,7 @@
 
         (_
          (append (expr->lir expr env si ctx #f)
-                 (list (list 'movsd '(offset 7 %rax) dest-xmm))))))
+                 (list (list 'movsd '(offset -1 %rax) dest-xmm))))))
 
 
     (define (emit-fl-binop-unboxed-lir op-insn left right env si ctx dest-xmm)

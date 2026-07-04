@@ -31,7 +31,7 @@
                                           (list 'movq '%rax (list 'offset current-si '%rbp))))
                                    ((variable-unboxed-flonum? var)
                                     (list (list 'comment (string-append "store unboxed let flonum var '" (symbol->string var) "' to stack slot " (number->string current-si)))
-                                          (list 'movsd '(offset 7 %rax) '%xmm0)
+                                          (list 'movsd '(offset -1 %rax) '%xmm0)
                                           (list 'movsd '%xmm0 (list 'offset current-si '%rbp))))
                                    (else
                                     (list (list 'comment (string-append "store let var '" (symbol->string var) "' to stack slot " (number->string current-si)))
@@ -84,7 +84,7 @@
                                                            (list 'movq '%rax (list 'offset current-si '%rbp))))
                                                     ((variable-unboxed-flonum? var)
                                                      (list (list 'comment (string-append "store unboxed letrec flonum var '" (symbol->string var) "' to stack slot " (number->string current-si)))
-                                                           (list 'movsd '(offset 7 %rax) '%xmm0)
+                                                           (list 'movsd '(offset -1 %rax) '%xmm0)
                                                            (list 'movsd '%xmm0 (list 'offset current-si '%rbp))))
                                                     (else
                                                      (list (list 'comment (string-append "store letrec var '" (symbol->string var) "' to stack slot " (number->string current-si)))

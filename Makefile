@@ -1,6 +1,6 @@
 # Scheme16 Compiler Makefile with Full Dependency Tracking
 
-.PRECIOUS: build/stage1 build/stage2 build/stage3 build/stage1.s build/stage2.s build/stage3.s
+.PRECIOUS: build/stage1 build/stage2 build/stage3 build/stage1.s build/stage2.s build/stage3.s build/runtime_standalone.o
 .SECONDARY:
 
 GOSH = gosh
@@ -37,8 +37,8 @@ CHIBI_STAGE3_PASS = $(patsubst %,build/chibi_%_stage3.passed,$(CHIBI_SUITES))
 
 .PHONY: all bootstrap test clean benchmark chibi-tests stage3_compiler_bin
 
-stage3_compiler_bin: build/stage3.s build/runtime_standalone.o build/runtime.o
-	$(CC) $(CFLAGS) -no-pie -rdynamic build/runtime.o build/stage3.s -o build/stage3 -ldl -lm
+stage3_compiler_bin: build/stage3 build/runtime_standalone.o
+	@touch stage3_compiler_bin
 
 all: test
 
