@@ -1,5 +1,8 @@
 # Scheme16 Compiler Makefile with Full Dependency Tracking
 
+.PRECIOUS: build/stage1 build/stage2 build/stage3 build/stage1.s build/stage2.s build/stage3.s
+.SECONDARY:
+
 GOSH = gosh
 CC = gcc
 CFLAGS = -Wall -g -pthread
@@ -32,8 +35,9 @@ CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
 CHIBI_HOST_PASS = $(patsubst %,build/chibi_%_host.passed,$(CHIBI_SUITES))
 CHIBI_STAGE3_PASS = $(patsubst %,build/chibi_%_stage3.passed,$(CHIBI_SUITES))
 
-.PHONY: all bootstrap test clean benchmark chibi-tests
-.SECONDARY:
+.PHONY: all bootstrap test clean benchmark chibi-tests compiler
+
+compiler: build/stage3 build/runtime_standalone.o
 
 all: test
 
@@ -50,19 +54,19 @@ build/runtime_standalone.o: runtime/main.c | build-dir
 
 # 2. Bootstrap Stages
 build/stage1.s: $(COMPILER_SOURCES) | build-dir
-	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage1: build/runtime.o build/stage1.s
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 build/stage2.s: build/stage1 $(COMPILER_SOURCES)
-	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage1 src/compile.scm > $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage1 src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage2: build/runtime.o build/stage2.s
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 build/stage3.s: build/stage2 $(COMPILER_SOURCES)
-	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage2 src/compile.scm > $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage2 src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage3: build/runtime.o build/stage3.s
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm

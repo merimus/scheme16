@@ -2,7 +2,7 @@
   (export
     ;; Core Primitives
     + - * / = < > <= >= eq? integer? boolean? symbol? pair? null? string? procedure?
-    error call/cc call/dc call-with-downward-continuation raise collect-garbage vector? vector-length vector-ref
+    error call/cc call/dc call-with-downward-continuation sys-rewind-winds raise collect-garbage vector? vector-length vector-ref
     vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref
     bytevector-u8-set! make-bytevector string-append code->string
     cons car cdr set-car! set-cdr! display

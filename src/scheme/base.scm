@@ -1072,51 +1072,44 @@
       res)))
 
 
+(define (sys-rewind-winds current target)
+  (cond
+    ((eq? current target) #f)
+    ((null? current)
+     (sys-rewind-winds '() (cdr target))
+     ((car (car target))))
+    ((memq (car current) target)
+     (sys-rewind-winds current (cdr target))
+     ((car (car target))))
+    (else
+     ((cdr (car current)))
+     (sys-rewind-winds (cdr current) target))))
+
 (define (call/cc receiver)
   (let ((captured-winds (sys-get-active-winds)))
-    (%primitive-call/cc
-      (lambda (k)
-        (receiver
-          (lambda (val)
-            (letrec ((rewind (lambda (current target)
-                               (cond
-                                 ((eq? current target) #f)
-                                 ((null? current)
-                                  (rewind '() (cdr target))
-                                  ((car (car target))))
-                                 ((memq (car current) target)
-                                  (rewind current (cdr target))
-                                  ((car (car target))))
-                                 (else
-                                  ((cdr (car current)))
-                                  (rewind (cdr current) target))))))
-              (rewind (sys-get-active-winds) captured-winds)
-              (sys-set-active-winds! captured-winds)
-              (k val))))))))
+    (if (null? captured-winds)
+        (%primitive-call/cc receiver)
+        (%primitive-call/cc
+          (lambda (k)
+            (receiver
+              (lambda (val)
+                (sys-rewind-winds (sys-get-active-winds) captured-winds)
+                (sys-set-active-winds! captured-winds)
+                (k val))))))))
 
 (define call-with-current-continuation call/cc)
 
 (define (call/dc receiver)
   (let ((captured-winds (sys-get-active-winds)))
-    (%primitive-call/dc
-      (lambda (k)
-        (receiver
-          (lambda (val)
-            (letrec ((rewind (lambda (current target)
-                               (cond
-                                 ((eq? current target) #f)
-                                 ((null? current)
-                                  (rewind '() (cdr target))
-                                  ((car (car target))))
-                                 ((memq (car current) target)
-                                  (rewind current (cdr target))
-                                  ((car (car target))))
-                                 (else
-                                  ((cdr (car current)))
-                                  (rewind (cdr current) target))))))
-              (rewind (sys-get-active-winds) captured-winds)
-              (sys-set-active-winds! captured-winds)
-              (k val))))))))
+    (if (null? captured-winds)
+        (%primitive-call/dc receiver)
+        (%primitive-call/dc
+          (lambda (k)
+            (receiver
+              (lambda (val)
+                (sys-rewind-winds (sys-get-active-winds) captured-winds)
+                (sys-set-active-winds! captured-winds)
+                (k val))))))))
 
 (define call-with-downward-continuation call/dc)
 

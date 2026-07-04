@@ -1744,9 +1744,10 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
         self->exception_handler = payload[8];
         
         void* stack_src = &payload[9];
+        intptr_t stack_words = stack_bytes >> 3;
         register void* r_src asm("rsi") = stack_src;
         register void* r_dst asm("rdi") = scheme_rsp;
-        register intptr_t r_bytes asm("rcx") = stack_bytes;
+        register intptr_t r_words asm("rcx") = stack_words;
         register intptr_t* r_rsp asm("r8") = scheme_rsp;
         register intptr_t* r_rbp asm("r9") = scheme_rbp;
         register intptr_t r_val asm("rax") = val;
@@ -1754,12 +1755,12 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
         asm volatile (
             "movq %3, %%rsp\n\t" // Temporarily switch %rsp to scheme_rsp
             "cld\n\t"
-            "rep movsb\n\t"     // Copy saved stack in place
+            "rep movsq\n\t"     // Copy saved stack in quadwords
             "movq %3, %%rsp\n\t" // Restore actual stack pointer
             "movq %4, %%rbp\n\t" // Restore actual frame pointer
             "jmp *%6\n\t"        // Jump to captured return address!
             :
-            : "r"(r_src), "r"(r_dst), "r"(r_bytes), "r"(r_rsp), "r"(r_rbp), "r"(r_val), "r"(r_ret)
+            : "r"(r_src), "r"(r_dst), "r"(r_words), "r"(r_rsp), "r"(r_rbp), "r"(r_val), "r"(r_ret)
             : "memory"
         );
     }
