@@ -2,7 +2,9 @@
 ;; Refactored using integer char codes to prevent compiler parser issues with character literals.
 
 (define (make-peekable-port port)
-  (cons 'peekable-port (cons port (cons #f '()))))
+  (if (and (pair? port) (eq? (car port) 'peekable-port))
+      port
+      (cons 'peekable-port (cons port (cons #f '())))))
 
 (define (peekable-port-read p-port)
   (let ((cell (cddr p-port)))
