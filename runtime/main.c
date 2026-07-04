@@ -516,6 +516,39 @@ intptr_t scheme_code_to_string(intptr_t code_val) {
     return allocate_string(buf);
 }
 
+intptr_t scheme_bytevector_slice_to_string(intptr_t bv_val, intptr_t start_val, intptr_t end_val) {
+    if ((bv_val & 7) != HEAP_PTR_TAG) {
+        fprintf(stderr, "Fatal: scheme_bytevector_slice_to_string expects heap pointer\n");
+        exit(1);
+    }
+    uint8_t* free_ptr = r15;
+    uint8_t* bv = (uint8_t*)(bv_val - 1);
+    intptr_t start = start_val >> 3;
+    intptr_t end = end_val >> 3;
+    int len = end - start;
+    if (len < 0) len = 0;
+    
+    int aligned_len = ((len + 1) + 7) & ~7;
+    int total_bytes = 8 + aligned_len;
+    
+    if (free_ptr + total_bytes > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        bv = (uint8_t*)(bv_val - 1);
+        if (free_ptr + total_bytes > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow in bytevector-slice->string!\n");
+            exit(1);
+        }
+    }
+    
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)aligned_len << HEAP_TYPE_SHIFT) | TYPE_STRING);
+    memset(free_ptr + 8, 0, aligned_len);
+    memcpy(free_ptr + 8, bv + start, len);
+    
+    r15 = free_ptr + total_bytes;
+    return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
+}
+
 
 
 intptr_t scheme_make_vector(intptr_t size, intptr_t init_val, uint64_t asid) {

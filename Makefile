@@ -35,9 +35,10 @@ CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
 CHIBI_HOST_PASS = $(patsubst %,build/chibi_%_host.passed,$(CHIBI_SUITES))
 CHIBI_STAGE3_PASS = $(patsubst %,build/chibi_%_stage3.passed,$(CHIBI_SUITES))
 
-.PHONY: all bootstrap test clean benchmark chibi-tests compiler
+.PHONY: all bootstrap test clean benchmark chibi-tests stage3_compiler_bin
 
-compiler: build/stage3 build/runtime_standalone.o
+stage3_compiler_bin: build/stage3.s build/runtime_standalone.o build/runtime.o
+	$(CC) $(CFLAGS) -no-pie -rdynamic build/runtime.o build/stage3.s -o build/stage3 -ldl -lm
 
 all: test
 

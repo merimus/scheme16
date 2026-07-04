@@ -193,6 +193,8 @@
              (parse-fixed-args '%current-jiffy 0 (cdr datum) (lambda () (list 'CurrentJiffy))))
             ((eq? (car datum) '%string-append)
              (parse-fixed-args '%string-append 2 (cdr datum) (lambda (x y) (list 'StringAppend x y))))
+            ((eq? (car datum) '%bytevector-slice->string)
+             (parse-fixed-args '%bytevector-slice->string 3 (cdr datum) (lambda (x y z) (list 'BytevectorSliceToString x y z))))
             ((eq? (car datum) 'string-append)
              (if (= (length datum) 3)
                  (list 'StringAppend (parse (cadr datum)) (parse (caddr datum)))

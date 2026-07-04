@@ -45,13 +45,13 @@
   (let ((fd (sys-open filename 0 0))) ;; O_RDONLY = 0
     (if (< fd 0)
         #f
-        (make-port fd #t #f filename (make-bytevector 1024 0) 0 0 #f 0))))
+        (make-port fd #t #f filename (make-bytevector 65536 0) 0 0 #f 0))))
 
 (define (open-output-file filename)
   (let ((fd (sys-open filename 577 438))) ;; O_WRONLY | O_CREAT | O_TRUNC = 577, 0666 = 438
     (if (< fd 0)
         #f
-        (make-port fd #f #f filename #f 0 0 (make-bytevector 1024 0) 0))))
+        (make-port fd #f #f filename #f 0 0 (make-bytevector 65536 0) 0))))
 
 (define (close-port p)
   (if (port? p)
@@ -102,14 +102,80 @@
           (let ((buf (port-read-buffer p)))
             (if (< (port-fd p) 0)
                 (%eof-object)
-                (let ((n (sys-read (port-fd p) buf 0 1024)))
-                  (if (<= n 0)
-                      (%eof-object)
-                      (begin
-                        (set-port-read-limit! p n)
-                        (set-port-read-pos! p 1)
-                        (integer->char (bytevector-u8-ref buf 0))))))))
+                (let ((buf-len (if buf (bytevector-length buf) 65536)))
+                  (let ((n (sys-read (port-fd p) buf 0 buf-len)))
+                    (if (<= n 0)
+                        (%eof-object)
+                        (begin
+                          (set-port-read-limit! p n)
+                          (set-port-read-pos! p 1)
+                          (integer->char (bytevector-u8-ref buf 0)))))))))
       (error 'read-char_expects_input_port p)))
+
+;; Fast Buffered Read Line
+(define (read-line . opt-port)
+  (let ((p (if (null? opt-port) (current-input-port) (car opt-port))))
+    (if (and (port? p) (port-is-input? p))
+        (read-line-from-port p)
+        (error 'read-line_expects_input_port p))))
+
+(define (read-line-from-port p)
+  (if (port-is-closed? p)
+      (%eof-object)
+      (let loop ((acc-str #f))
+        (let ((pos (port-read-pos p))
+              (limit (port-read-limit p))
+              (buf (port-read-buffer p)))
+          (if (< pos limit)
+              (if (string? buf)
+                  ;; String buffer scanning
+                  (let scan ((i pos))
+                    (if (< i limit)
+                        (let ((c (string-ref-int buf i)))
+                          (if (= c 10) ;; \n
+                              (let* ((end (if (and (> i pos) (= (string-ref-int buf (- i 1)) 13)) (- i 1) i))
+                                     (chunk (substring buf pos end)))
+                                (set-port-read-pos! p (+ i 1))
+                                (if acc-str (%string-append acc-str chunk) chunk))
+                              (scan (+ i 1))))
+                        (let ((chunk (substring buf pos limit)))
+                          (set-port-read-pos! p limit)
+                          (let ((next-acc (if acc-str (%string-append acc-str chunk) chunk)))
+                            (if (read-line-refill p)
+                                (loop next-acc)
+                                next-acc)))))
+                  ;; Bytevector buffer scanning
+                  (let scan ((i pos))
+                    (if (< i limit)
+                        (let ((code (bytevector-u8-ref buf i)))
+                          (if (= code 10) ;; \n
+                              (let* ((end (if (and (> i pos) (= (bytevector-u8-ref buf (- i 1)) 13)) (- i 1) i))
+                                     (chunk (%bytevector-slice->string buf pos end)))
+                                (set-port-read-pos! p (+ i 1))
+                                (if acc-str (%string-append acc-str chunk) chunk))
+                              (scan (+ i 1))))
+                        (let ((chunk (%bytevector-slice->string buf pos limit)))
+                          (set-port-read-pos! p limit)
+                          (let ((next-acc (if acc-str (%string-append acc-str chunk) chunk)))
+                            (if (read-line-refill p)
+                                (loop next-acc)
+                                next-acc))))))
+              (if (read-line-refill p)
+                  (loop acc-str)
+                  (if acc-str acc-str (%eof-object))))))))
+
+(define (read-line-refill p)
+  (if (< (port-fd p) 0)
+      #f
+      (let ((buf (port-read-buffer p)))
+        (let ((buf-len (if buf (bytevector-length buf) 65536)))
+          (let ((n (sys-read (port-fd p) buf 0 buf-len)))
+            (if (<= n 0)
+                #f
+                (begin
+                  (set-port-read-limit! p n)
+                  (set-port-read-pos! p 0)
+                  #t)))))))
 
 ;; Buffered Flush Output
 (define (flush-output-port . opt-port)
@@ -252,15 +318,7 @@
     (loop start)))
 
 (define (bytevector-slice->string bv start end)
-  (letrec ((loop (lambda (s e)
-                   (let ((len (- e s)))
-                     (cond
-                       ((<= len 0) "")
-                       ((= len 1) (code->string (bytevector-u8-ref bv s)))
-                       (else
-                        (let ((mid (+ s (quotient len 2))))
-                          (%string-append (loop s mid) (loop mid e)))))))))
-    (loop start end)))
+  (%bytevector-slice->string bv start end))
 
 (define (open-input-string str)
   (make-port -1 #t #f "<string-input-port>" str 0 (string-length str) #f 0))

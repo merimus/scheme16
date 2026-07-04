@@ -1,6 +1,6 @@
 (define-library (scheme16 compat)
   (export string-ref-int code->string read-file gensym flonum? flonum->string flonum->integer
-          %and %or %xor %not %ashift)
+          %and %or %xor %not %ashift %bytevector-slice->string)
   (import (scheme base)
           (scheme file)
           (scheme read))
@@ -37,4 +37,15 @@
     (define (gensym)
       (let ((c (car gensym-counter)))
         (set-car! gensym-counter (+ c 1))
-        (string->symbol (string-append "g16_" (number->string c)))))))
+        (string->symbol (string-append "g16_" (number->string c)))))
+
+    (define (%bytevector-slice->string bv start end)
+      (letrec ((loop (lambda (s e)
+                       (let ((len (- e s)))
+                         (cond
+                           ((<= len 0) "")
+                           ((= len 1) (code->string (bytevector-u8-ref bv s)))
+                           (else
+                            (let ((mid (+ s (quotient len 2))))
+                              (string-append (loop s mid) (loop mid e)))))))))
+        (loop start end)))))
