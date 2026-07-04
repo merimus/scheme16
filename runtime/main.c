@@ -1294,11 +1294,13 @@ static inline void init_stackmap_index_if_needed(void) {
     }
 }
 
-static __thread stackmap_entry_t* last_sm_cache = NULL;
+#define SM_CACHE_SIZE 64
+static __thread stackmap_entry_t* sm_cache[SM_CACHE_SIZE];
 
 stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
-    if (last_sm_cache && last_sm_cache->label == ret_addr) {
-        return last_sm_cache;
+    uintptr_t hash = (((uintptr_t)ret_addr) >> 3) & (SM_CACHE_SIZE - 1);
+    if (sm_cache[hash] && sm_cache[hash]->label == ret_addr) {
+        return sm_cache[hash];
     }
     
     init_stackmap_index_if_needed();
@@ -1309,7 +1311,7 @@ stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
         stackmap_entry_t* dummy_ptr = &dummy;
         stackmap_entry_t** res = (stackmap_entry_t**)bsearch(&dummy_ptr, sorted_stackmap_ptrs, sorted_stackmap_count, sizeof(stackmap_entry_t*), compare_stackmap_ptrs);
         if (res) {
-            last_sm_cache = *res;
+            sm_cache[hash] = *res;
             return *res;
         }
     }
@@ -1320,7 +1322,7 @@ stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
         stackmap_entry_t* d_entries = (stackmap_entry_t*)&maps[1];
         for (uint64_t i = 0; i < dynamic_count; i++) {
             if (d_entries[i].label == ret_addr) {
-                last_sm_cache = &d_entries[i];
+                sm_cache[hash] = &d_entries[i];
                 return &d_entries[i];
             }
         }
