@@ -15,7 +15,7 @@ Comparative evaluation of the **Scheme16** compiler against standard R7RS implem
 | `compiler` | **109.550s** | 90.287s | 21.580s | 3.027s | 3.107s |
 | `conform` | **21.410s** | 123.982s | 38.153s | 4.521s | 4.292s |
 | `cpstak` | **26.720s** | 152.560s | ULIMITKILLED | 13.221s | 3.727s |
-| `ctak` | **112.580s** | ULIMITKILLED | 26.786s | 83.031s | 2.247s |
+| `ctak` | **3.890s** | ULIMITKILLED | 26.786s | 83.031s | 2.247s |
 | `deriv` | **10.540s** | 81.092s | 29.901s | 5.878s | 1.680s |
 | `destruc` | **15.290s** | 69.594s | 19.185s | 3.029s | 2.995s |
 | `diviter` | **9.090s** | 44.549s | 16.156s | 3.897s | 2.793s |
@@ -25,7 +25,7 @@ Comparative evaluation of the **Scheme16** compiler against standard R7RS implem
 | `equal` | **TIMEOUT** | 39.793s | 10.639s | ULIMITKILLED | 2.593s |
 | `fft` | **6.570s** | 41.142s | 8.229s | 4.045s | 2.627s |
 | `fib` | **21.620s** | 95.146s | 72.562s | COMPILEERROR | COMPILEERROR |
-| `fibc` | **154.190s** | 295.808s | 18.886s | 37.865s | 1.441s |
+| `fibc` | **4.495s** | 295.808s | 18.886s | 37.865s | 1.441s |
 | `fibfp` | **21.580s** | 34.441s | 8.662s | 12.696s | 2.638s |
 | `gcbench` | **19.590s** | ULIMITKILLED | 15.752s | 1.513s | CRASHED |
 | `graphs` | **20.110s** | ULIMITKILLED | 69.161s | 6.812s | 2.857s |

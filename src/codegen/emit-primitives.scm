@@ -771,7 +771,7 @@
                      '(popq %r10)
                      '(movq (offset 0 %rsp) %rdi))
                (let ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
-                     (arg-count (calculate-stackmap-arg-count (- si 8) 1 current-frame-size-in-words-box)))
+                     (arg-count (calculate-stackmap-arg-count (- si 8) 0 current-frame-size-in-words-box)))
                  (list (list 'safepoint label-handler-ret local-count (car current-frame-size-in-words-box) arg-count)
                        '(movq (imm 8) %rax)
                        '(raw "    call *-1(%r10)\n")

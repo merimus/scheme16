@@ -1182,6 +1182,18 @@
                 (sys-set-active-winds! captured-winds)
                 (k val))))))))
 
+(define (call/dc receiver)
+  (let ((captured-winds (sys-get-active-winds)))
+    (if (null? captured-winds)
+        (%primitive-call/dc receiver)
+        (%primitive-call/dc
+          (lambda (k)
+            (receiver
+              (lambda (val)
+                (sys-rewind-winds (sys-get-active-winds) captured-winds)
+                (sys-set-active-winds! captured-winds)
+                (k val))))))))
+
 (define call-with-downward-continuation call/dc)
 
 (define (make-parameter init . opt)

@@ -1737,16 +1737,7 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
         void* current_rbp;
         asm volatile("movq %%rbp, %0" : "=r"(current_rbp));
         
-        void* walk = current_rbp;
-        int found = 0;
-        while (walk != NULL && walk != (void*)payload[3]) {
-            if (walk == (void*)scheme_rbp) {
-                found = 1;
-                break;
-            }
-            walk = *(void**)walk;
-        }
-        if (scheme_rsp == NULL || !found) {
+        if (scheme_rsp == NULL || (uintptr_t)current_rbp > (uintptr_t)scheme_rbp) {
             fprintf(stderr, "Fatal Error: Downward continuation escaped dynamic extent!\n");
             exit(1);
         }
@@ -2710,7 +2701,7 @@ void scheme_collect_garbage_major() {
     gc_in_major_cycle = 0;
 }
 
-void scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
+intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
     int is_major = (type != get_symbol("minor") && type != 47); // default to major (if not 'minor and not #f)
     int is_debug = (debug_val == 111); // #t is 111
     
@@ -2783,6 +2774,7 @@ void scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
         fprintf(stderr, "[GC-DEBUG] After GC: Nursery Used: %lu/%lu B, Old Gen Used: %lu/%lu B\n", 
                 (unsigned long)nursery_used, (unsigned long)nursery_size, (unsigned long)old_gen_used, (unsigned long)old_gen_total);
     }
+    return 19; // Return tagged #<void> (0x13) so %rax contains a non-pointer immediate object
 }
 
 intptr_t scheme_execute_repl_so(const char* so_path) {
@@ -2965,7 +2957,7 @@ int main(int argc, char** argv) {
     setbuf(stdout, NULL);
     global_argc = argc;
     global_argv = argv;
-    uint64_t nursery_size = 1024 * 1024; // Default 1MB for general running
+    uint64_t nursery_size = 16 * 1024 * 1024; // Default 16MB
     char* env_size = getenv("SCHEME16_NURSERY_SIZE");
     if (env_size) {
         nursery_size = strtoull(env_size, NULL, 10);
@@ -2979,7 +2971,7 @@ int main(int argc, char** argv) {
     }
     nursery_end_effective = nursery_end - safety_margin;
     
-    old_gen_size = 8 * 1024 * 1024; // Default 8MB
+    old_gen_size = 256 * 1024 * 1024; // Default 256MB
     char* env_old_gen = getenv("SCHEME16_OLD_GEN_SIZE");
     if (env_old_gen) {
         old_gen_size = strtoull(env_old_gen, NULL, 10);
