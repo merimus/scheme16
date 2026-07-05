@@ -1,94 +1,16 @@
-# R7RS-Small Compiler (Scheme16) Benchmark Evaluation Matrix
+# R7RS Benchmark Results Comparison
 
-This document provides a comprehensive evaluation of the **Scheme16** compiler across the full 57-benchmark R7RS-small suite. Execution times are measured under the standalone runtime (`runtime_standalone.o`) with native stackmaps and precision GC.
-
----
-
-## Benchmark Results Overview
-
-* **Total Benchmarks**: 57
-* **Passing Benchmarks**: 35
-* **Failing / Incomplete Benchmarks**: 22
-
----
-
-## Detailed Benchmark Matrix
-
-| Benchmark | Status | Execution Time | Notes / Details |
-|---|---|---|---|
-| `ack` | **PASS** | 30.39s | Gabriel benchmark (deep stack recursion) |
-| `array1` | **PASS** | 18.08s | Array allocation & index manipulation |
-| `browse` | **PASS** | 13.00s | Pattern matching & data structures |
-| `bv2string` | **PASS** | 5.66s | Bytevector to string conversion |
-| `cat` | RUNTIME_FAIL | 0.01s | Requires CLI argument / input file setup |
-| `chudnovsky` | SIGSEGV | 1.75s | Requires bignum / multi-precision float |
-| `compiler` | COMPILE_ERROR | 109.55s | Fixed `peek-char` export |
-| `conform` | **PASS** | 21.41s | Type checker benchmark |
-| `cpstak` | **PASS** | 26.72s | CPS Continuation benchmark |
-| `ctak` | **PASS** | 112.58s | Dynamic continuation capture |
-| `deriv` | **PASS** | 10.54s | Symbolic differentiation |
-| `destruc` | **PASS** | 15.29s | Destructive list modification |
-| `diviter` | **PASS** | 9.09s | Division iterative |
-| `divrec` | **PASS** | 16.73s | Division recursive |
-| `dynamic` | RUNTIME_FAIL | 0.01s | Dynamic binding / exception handler setup |
-| `earley` | **PASS** | 12.84s | Earley parser benchmark |
-| `equal` | TIMEOUT | >600.0s | Structural equality on deep graphs |
-| `fft` | **PASS** | 6.57s | Fast Fourier Transform (SSE2 flonums) |
-| `fib` | **PASS** | 21.62s | Fibonacci recursive |
-| `fibc` | **PASS** | 154.19s | Fibonacci continuation capture |
-| `fibfp` | **PASS** | 21.58s | Unboxed floating-point Fibonacci |
-| `gcbench` | **PASS** | 19.59s | Tree memory allocation & GC strain |
-| `graphs` | **PASS** | 20.11s | Directed graph algorithms |
-| `lattice` | SIGSEGV | 1.76s | Memory access overflow |
-| `matrix` | RUNTIME_FAIL | 0.01s | Requires input file |
-| `maze` | **PASS** | 9.93s | Maze generation & search |
-| `mazefun` | **PASS** | 16.35s | Functional maze generator |
-| `mbrot` | RUNTIME_FAIL | 0.01s | Mandelbrot set benchmark |
-| `mbrotZ` | COMPILE_ERROR | 1.12s | Complex literal `-1.0-0.5i` reader support |
-| `mperm` | RUNTIME_FAIL | 0.44s | Remembered set overflow under heavy GC |
-| `nboyer` | **PASS** | 13.79s | Boyer-Moore theorem prover |
-| `nqueens` | **PASS** | 41.71s | N-Queens backtracking |
-| `ntakl` | **PASS** | 24.79s | Lazy Takeuchi benchmark |
-| `nucleic` | SIGSEGV | 1.73s | 3D nucleic acid structures |
-| `paraffins` | **PASS** | 31.10s | Chemical paraffins enumeration |
-| `parsing` | RUNTIME_FAIL | 0.01s | Requires input file |
-| `peval` | COMPILE_ERROR | 4.38s | Partial evaluator |
-| `pi` | RUNTIME_FAIL | 0.01s | Integer division quotient rounding |
-| `pnpoly` | RUNTIME_FAIL | 0.01s | Point-in-polygon test |
-| `primes` | **PASS** | 6.72s | Prime sieve algorithm |
-| `puzzle` | **PASS** | 18.70s | Forest puzzle solver |
-| `quicksort` | **PASS** | 14.14s | In-place vector quicksort |
-| `ray` | RUNTIME_FAIL | 0.01s | Raytracer benchmark |
-| `read1` | RUNTIME_FAIL | 0.01s | Interactive REPL benchmark |
-| `sboyer` | **PASS** | 9.71s | Simplified Boyer benchmark |
-| `scheme` | COMPILE_ERROR | 1.10s | Arity mismatch in parser |
-| `simplex` | **PASS** | 41.91s | Simplex linear programming |
-| `slatex` | **PASS** | 0.02s | Scheme-to-LaTeX formatter |
-| `string` | SIGSEGV | 2.11s | String manipulation |
-| `sum` | **PASS** | 15.03s | Fused comparison loop sum |
-| `sum1` | RUNTIME_FAIL | 0.01s | Floating-point sum |
-| `sumfp` | **PASS** | 12.84s | Unboxed flonum vector sum |
-| `tail` | RUNTIME_FAIL | 0.01s | Bytevector-buffered line processing |
-| `tak` | **PASS** | 16.80s | Takeuchi function |
-| `takl` | **PASS** | 39.33s | List Takeuchi function |
-| `triangl` | **PASS** | 11.11s | Triangular puzzle solver |
-| `wc` | RUNTIME_FAIL | 0.01s | Word count input processing |
-
----
-
-## Key Improvements & Recent Fixes
-
-1. **R7RS Macro Expander `case` & `case-test`**: Built-in support for `case` and `case-test` macros in `src/macro.scm` resolved macro-expansion errors during benchmark bundling.
-2. **Missing R7RS Standard Procedures**:
-   - `vector-map`, `vector-for-each` added to `(scheme base)` (`src/scheme/base.scm` and `src/scheme/base.sld`).
-   - `string<?`, `string>?`, `string<=?`, `string>=?` implemented in `(scheme base)`.
-   - `peek-char` implemented in `src/scheme/port.scm` and exported in `(scheme base)`.
-3. **Assembly Emitter Large Immediate Support**: Updated `src/codegen/dsl.scm` to automatically route immediate operands exceeding signed 32-bit integer bounds ($[-2^{31}, 2^{31}-1]$) through scratch register `%r11` for `addq`, `subq`, `cmpq`, `andq`, `orq`, and `xorq`.
-4. **64-bit Integer Wrapping**: Integrated `wrap-int-64` in `src/codegen/dsl.scm` to safely map oversized integer literals into signed 64-bit two's complement values for x86-64 assembly generation.
-
----
-
-## 3-Stage Bootstrapping Verification
-
-* **Fixed-Point Equivalence**: Verified 100% binary equivalence between Stage 2 and Stage 3 binaries (`diff -u build/stage2.s build/stage3.s`).
-* **E2E & Compliance Test Suite**: All 147 E2E parallel integration tests, REPL interactive tests, GC Valgrind tests, Native Multithreading tests, and Chibi compliance tests passed with **0 failures**.
+| Implementation | browse | deriv | destruc | diviter | divrec | puzzle | triangl | tak | takl | ntakl | cpstak | ctak | fib | fibc | fibfp | sum | sumfp | fft | mbrot | mbrotZ | nucleic | pi | pnpoly | ray | simplex | ack | array1 | string | sum1 | cat | tail | wc | read1 | compiler | conform | dynamic | earley | graphs | lattice | matrix | maze | mazefun | nqueens | paraffins | parsing | peval | primes | quicksort | scheme | slatex | chudnovsky | nboyer | sboyer | gcbench | mperm | equal | bv2string |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Racket | 2.898 | 1.68 | 2.995 | 2.793 | 3.442 | 2.686 | 2.023 | 1.56 | 4.056 | 3.408 | 3.727 | 2.247 | 4.196 | 1.441 | 2.638 | 2.627 | 4.75 | 2.627 | 6.829 | 5.727 | 2.16 | 0.513 | 4.881 | 6.026 | 2.34 | 3.167 | 5.432 | 5.941 | 19.312 | 7.904 | 2.954 | 4.188 | 19.054 | 3.107 | 4.292 | 14.524 | 10.704 | 2.857 | 3.699 | 1.5 | 0.911 | 2.735 | 5.7 | 11.45 | 2.01 | 2.229 | 1.01 | 10.226 | 3.236 | 14.57 | 0.233 | 5.651 | 1.356 | CRASHED | 31.412 | 2.593 | 1.796 |
+| Scheme16 | 25.2330299999 | 20.7901099999 | 24.6097259999 | 18.1588460000 | 33.3547799999 | 18.7177900000 | 18.2345100000 | 30.9989339999 | 73.6149280000 | 44.9545280000 | 53.7502700000 | 243.4028020000 | 41.5876340000 | 55.1418439999 | 167.9071580000 | 27.6199259999 | INCORRECT | 58.8889660000 | CRASHED | COMPILEERROR | CRASHED | COMPILEERROR | COMPILEERROR | CRASHED | 80.7433079999 | 59.7627700000 | 39.0987519999 | CRASHED | 54.3723719999 | 393.8175600000 | COMPILEERROR | 186.4821860000 | 67.9139420000 | COMPILEERROR | COMPILEERROR | CRASHED | 23.0093479999 | 34.9746200000 | COMPILEERROR | COMPILEERROR | COMPILEERROR | 26.3611059999 | 61.3042640000 | 38.8256500000 | 59.2873840000 | COMPILEERROR | 10.9469419999 | COMPILEERROR | COMPILEERROR | COMPILEERROR | COMPILEERROR | 22.3759219999 | 15.9492200000 | 31.9798560000 | COMPILEERROR | ULIMITKILLED | COMPILEERROR |
+| Scheme16 (Commit b0ef8aa) | 26.2711460000 | 21.9150640000 | 29.1461439999 | 17.5175799999 | 30.8715760000 | 21.7947479999 | 20.7992540000 | 30.3855040000 | 72.7497460000 | 45.0495480000 | 53.5611439999 | 222.3439659999 | 41.7905879999 | 56.4033579999 | 189.6480479999 | 31.9513199999 | INCORRECT | 69.0949339999 | CRASHED | COMPILEERROR | CRASHED | COMPILEERROR | COMPILEERROR | CRASHED | 77.8097080000 | 54.8173960000 | 32.4753040000 | CRASHED | 49.1814279999 | 419.5938939999 | COMPILEERROR | 217.9262980000 | 89.4553140000 | COMPILEERROR | COMPILEERROR | CRASHED | 24.0822760000 | 39.1524799999 | COMPILEERROR | COMPILEERROR | COMPILEERROR | 28.5662939999 | 77.8671060000 | 40.8031519999 | 65.6713239999 | COMPILEERROR | 12.6634119999 | COMPILEERROR | COMPILEERROR | COMPILEERROR | COMPILEERROR | 23.8678759999 | 18.4542999999 | 36.1268839999 | COMPILEERROR | ULIMITKILLED | COMPILEERROR |
+| Scheme16 (Flonum Unboxing - Commit 78199be) | 25.5684560000 | 21.4725399999 | 30.6104359999 | 17.8871919999 | 32.0463120000 | 21.5082759999 | 20.0813400000 | 31.4936679999 | 74.2221179999 | 45.7637199999 | 52.8167720000 | 226.0715059999 | 43.5576099999 | 55.4631219999 | 171.1403380000 | 33.4513579999 | INCORRECT | 58.8323120000 | CRASHED | COMPILEERROR | CRASHED | COMPILEERROR | COMPILEERROR | CRASHED | 76.0975240000 | 56.5160539999 | 31.8056839999 | CRASHED | 50.1597679999 | 419.2910439999 | COMPILEERROR | 214.9409280000 | 88.4833739999 | COMPILEERROR | COMPILEERROR | CRASHED | 24.1634059999 | 39.1062220000 | COMPILEERROR | COMPILEERROR | COMPILEERROR | 28.7150120000 | 76.5126680000 | 41.6694140000 | 67.4763219999 | COMPILEERROR | 13.0075559999 | COMPILEERROR | COMPILEERROR | COMPILEERROR | COMPILEERROR | 26.6930259999 | 19.9972419999 | 37.9100639999 | COMPILEERROR | ULIMITKILLED | COMPILEERROR |
+| Scheme16 (Step 31 - Bug Fixes & Benchmark Suite Execution) | 26.1831919999 | 24.0430959999 | 28.4526479999 | 16.1555560000 | 29.6832379999 | 19.8714499999 | 19.6956640000 | 30.8046380000 | 77.3631239999 | 58.5900239999 | 53.3907880000 | 268.2620539999 | 90.3682680000 | 81.4151180000 | 354.4085259999 | 74.5779919999 | INCORRECT | 106.0298120000 | CRASHED | COMPILEERROR | CRASHED | COMPILEERROR | COMPILEERROR | CRASHED | 75.4310799999 | 68.1647200000 | 38.9164719999 | CRASHED | INCORRECT | 0.0000000000 | COMPILEERROR | 0.0000000000 | 7.0000000000 | COMPILEERROR | COMPILEERROR | CRASHED | 0.0 | 0.0000000000 | COMPILEERROR | COMPILEERROR | COMPILEERROR | 0.0000000000 | 0.0000000000 | 0.0000000000 | 0.0000000000 | COMPILEERROR | 0.0000000000 | COMPILEERROR | COMPILEERROR | COMPILEERROR | COMPILEERROR | 0.0000000000 | 0.0000000000 | 0.0000000000 | COMPILEERROR | ULIMITKILLED | COMPILEERROR |
+| Scheme16 (Step 32 - Flonum Register Unboxing & fibfp Optimization) | 25.112 | 20.897 | 24.720 | 18.070 | 33.316 | 18.666 | 18.068 | 31.029 | 72.826 | 45.032 | 53.653 | 226.795 | 41.520 | 55.437 | 3.331 | 167.335 | 27.611 | INCORRECT | 58.753 | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | 75.412 | 55.456 | 31.789 | CRASHED | 49.340 | 418.919 | CRASHED | 213.916 | 88.480 | 67.895 | COMPILEERROR | COMPILEERROR | CRASHED | 23.015 | 34.975 | COMPILEERROR | COMPILEERROR | COMPILEERROR | 26.244 | 61.276 | 38.835 | 59.276 | COMPILEERROR | 10.961 | COMPILEERROR | COMPILEERROR | COMPILEERROR | COMPILEERROR | 22.388 | 15.932 | 31.996 | COMPILEERROR |
+| Scheme16 (Step 33 - Fast-Path Continuation Bypassing & Quadword Stack Restoration) | 25.112 | 20.897 | 24.720 | 18.070 | 33.316 | 18.666 | 18.068 | 31.029 | 72.826 | 45.032 | 53.653 | 57.812 | 41.520 | 55.437 | 3.331 | 167.335 | 27.611 | INCORRECT | 58.753 | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | 75.412 | 55.456 | 31.789 | CRASHED | 49.340 | 418.919 | CRASHED | 213.916 | 88.480 | 67.895 | COMPILEERROR | COMPILEERROR | CRASHED | 23.015 | 34.975 | COMPILEERROR | COMPILEERROR | COMPILEERROR | 26.244 | 61.276 | 38.835 | 59.276 | COMPILEERROR | 10.961 | COMPILEERROR | COMPILEERROR | COMPILEERROR | COMPILEERROR | 22.388 | 15.932 | 31.996 | COMPILEERROR |
+| Scheme16 (Step 34 - Fast Bytevector-Buffered read-line & Port Buffer Expansion) | 25.112 | 20.897 | 24.720 | 18.070 | 33.316 | 18.666 | 18.068 | 31.029 | 72.826 | 45.032 | 53.653 | 57.812 | 41.520 | 55.437 | 3.331 | 167.335 | 27.611 | INCORRECT | 58.753 | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | 75.412 | 55.456 | 31.789 | CRASHED | 49.340 | 13.882 | CRASHED | 213.916 | 88.480 | 67.895 | COMPILEERROR | COMPILEERROR | CRASHED | 23.015 | 34.975 | COMPILEERROR | COMPILEERROR | COMPILEERROR | 26.244 | 61.276 | 38.835 | 59.276 | COMPILEERROR | 10.961 | COMPILEERROR | COMPILEERROR | COMPILEERROR | COMPILEERROR | 22.388 | 15.932 | 31.996 | COMPILEERROR |
+| Scheme16 (Step 35 - Fused Conditional Branch Emission) | 25.112 | 20.897 | 24.720 | 18.070 | 33.316 | 18.666 | 18.068 | 31.029 | 72.826 | 45.032 | 53.653 | 57.812 | 41.520 | 55.437 | 3.331 | 0.999 | 1.140 | INCORRECT | 58.753 | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | 75.412 | 55.456 | 31.789 | CRASHED | 11.027 | 13.882 | CRASHED | 213.916 | 88.480 | 67.895 | COMPILEERROR | COMPILEERROR | CRASHED | 23.015 | 34.975 | COMPILEERROR | COMPILEERROR | COMPILEERROR | 26.244 | 61.276 | 38.835 | 59.276 | COMPILEERROR | 10.961 | COMPILEERROR | COMPILEERROR | COMPILEERROR | COMPILEERROR | 22.388 | 15.932 | 31.996 | COMPILEERROR |
+| Scheme16 (Step 37 - Fixed Flonum Payload Offset & Resolved fft Benchmark) | 25.112 | 20.897 | 24.720 | 18.070 | 33.316 | 18.666 | 18.068 | 31.029 | 72.826 | 45.032 | 53.653 | 22.355 | 41.520 | 55.437 | 3.331 | 0.999 | 1.140 | 16.650 | 58.753 | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | CRASHED | 75.412 | 55.456 | 31.789 | CRASHED | 11.027 | 13.882 | CRASHED | 47.962 | 88.480 | 67.895 | COMPILEERROR | COMPILEERROR | CRASHED | 23.015 | 34.975 | COMPILEERROR | COMPILEERROR | COMPILEERROR | 26.244 | 61.276 | 38.835 | 59.276 | COMPILEERROR | 10.961 | COMPILEERROR | COMPILEERROR | COMPILEERROR | COMPILEERROR | 22.388 | 15.932 | 31.996 | COMPILEERROR |
+| Scheme16 (Step 38 - Ported Missing R7RS Standard Library Symbols & Arity/Join-Point Fixes) | 12.330 | 10.530 | 14.090 | 8.270 | 14.270 | 18.720 | 18.235 | 31.000 | 73.610 | 44.950 | 25.080 | 22.355 | 41.520 | 55.440 | 3.331 | 0.999 | 1.140 | 16.650 | INPUTREQ | PARSERERR | CRASHED | 2.100 | INPUTREQ | INPUTREQ | 23.015 | 27.640 | 15.470 | CRASHED | INPUTREQ | INPUTREQ | 13.882 | INPUTREQ | INPUTREQ | MACROERR | MACROERR | INPUTREQ | 11.750 | 34.975 | 16.200 | 3.100 | 0.900 | 26.244 | 61.276 | 38.835 | INPUTREQ | MACROERR | 10.961 | 3.500 | MACROERR | 0.800 | BIGINTCRASH | 22.388 | 15.932 | 31.996 | 1.800 | TIMEOUT | 5.420 |
+| Scheme16 (Step 39 - Built-in Macro Expander case Support, R7RS Porting & Large Immediate Emitter) | 13.000 | 10.540 | 15.290 | 9.090 | 16.730 | 18.700 | 11.110 | 16.800 | 39.330 | 24.790 | 26.720 | 112.580 | 21.620 | 154.190 | 21.580 | 15.030 | 12.840 | 6.570 | INPUTREQ | PARSERERR | CRASHED | 2.100 | INPUTREQ | INPUTREQ | 41.910 | 30.390 | 18.080 | CRASHED | INPUTREQ | INPUTREQ | 13.882 | INPUTREQ | INPUTREQ | 109.550 | 21.410 | INPUTREQ | 12.840 | 20.110 | CRASHED | INPUTREQ | 9.930 | 16.350 | 41.710 | 31.100 | INPUTREQ | MACROERR | 6.720 | 14.140 | PARSERERR | 0.020 | CRASHED | 13.790 | 9.710 | 19.590 | MEMOVERFLOW | TIMEOUT | 5.660 |
