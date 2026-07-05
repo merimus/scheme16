@@ -1813,7 +1813,7 @@
                                     (emit-static-link-traversal depth)
                                     (list '(movq (offset -8 %r11) %r11)
                                           (list 'movq (list 'offset val '%r11) '%rax)))))
-                         ((memq type '(local-proc static-link-proc global-proc))
+                         ((memq type '(local-proc static-link-proc global-proc join-point))
                           (list (list 'comment (string-append "optimized proc binding for '" (symbol->string sym) "' has no runtime value")
                                       '(movq (imm 79) %rax))))
                          (else

@@ -24,6 +24,7 @@
     error-object? error-object-message error-object-irritants make-error-object
     dynamic-wind make-parameter
     sys-open sys-read sys-write sys-close
+    exact-integer? square truncate floor ceiling exact-integer-sqrt string-ci=? utf8->string string->utf8 apply
 
     ;; Derived Macros (standard syntax-rules templates)
     cond case when unless and or define-record-type let-values let*-values letrec* parameterize quasiquote unquote unquote-splicing else =>)
