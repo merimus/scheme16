@@ -33,14 +33,8 @@
                   (display final-low port)))))))
 
     (define (display-tagged-int val port)
-      (cond
-        ((= val -1152921504606846976)
-         (display "-9223372036854775808" port))
-        ((< val 0)
-         (begin
-           (display "-" port)
-           (display-tagged-int-positive (- 0 val) port)))
-        (else (display-tagged-int-positive val port))))
+      (let ((v (if (number? val) (* val 16) val)))
+        (display v port)))
 
     (define (emit-operand op port)
       (cond
@@ -54,7 +48,8 @@
          (cond
            ((eq? (car op) 'imm)
             (display "$" port)
-            (display (cadr op) port))
+            (let ((v (cadr op)))
+              (display v port)))
            ((eq? (car op) 'imm-tagged)
             (display "$" port)
             (display-tagged-int (cadr op) port))
@@ -78,6 +73,38 @@
         (else
          (error "Invalid operand type" op))))
 
+    (define (get-imm-val op)
+      (cond
+        ((number? op) op)
+        ((string? op) (string->number op))
+        ((and (list? op) (not (null? op)))
+         (cond
+           ((eq? (car op) 'imm)
+            (let ((v (cadr op)))
+              (cond
+                ((number? v) v)
+                ((string? v) (string->number v))
+                (else #f))))
+           ((eq? (car op) 'imm-tagged)
+            (let ((v (cadr op)))
+              (cond
+                ((number? v) (* v 16))
+                ((string? v) (let ((n (string->number v))) (if n (* n 16) #f)))
+                (else #f))))
+           (else #f)))
+        (else #f)))
+
+    (define (large-imm-insn? insn)
+      (let ((op-name (car insn))
+            (ops (cdr insn)))
+        (if (and (memq op-name '(addq subq cmpq andq orq xorq))
+                 (not (null? ops)))
+            (let ((val (get-imm-val (car ops))))
+              (and (number? val)
+                   (or (>= val 2147483648)
+                       (< val -2147483648))))
+            #f)))
+
     (define (emit-insn insn port)
       (cond
         ((eq? (car insn) 'label)
@@ -95,6 +122,21 @@
                    (if (char=? ch #\newline)
                        (begin (display "\n    # " port) (loop (+ i 1)))
                        (begin (write-char ch port) (loop (+ i 1))))))))
+         (display "\n" port))
+        ((large-imm-insn? insn)
+         (display "    movq " port)
+         (emit-operand (cadr insn) port)
+         (display ", %r11\n" port)
+         (display "    " port)
+         (display (car insn) port)
+         (display " %r11" port)
+         (let loop ((rem (cddr insn)))
+           (if (not (null? rem))
+               (begin
+                 (display ", " port)
+                 (emit-operand (car rem) port)
+                 (loop (cdr rem)))
+               #f))
          (display "\n" port))
         (else
          (display "    " port)

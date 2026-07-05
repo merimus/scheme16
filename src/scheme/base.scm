@@ -397,6 +397,25 @@
           (loop 0))
         #f)))
 
+(define (string-compare s1 s2)
+  (let ((len1 (string-length s1))
+        (len2 (string-length s2)))
+    (let ((min-len (min len1 len2)))
+      (letrec ((loop (lambda (i)
+                       (if (= i min-len)
+                           (- len1 len2)
+                           (let ((c1 (char->integer (string-ref s1 i)))
+                                 (c2 (char->integer (string-ref s2 i))))
+                             (if (= c1 c2)
+                                 (loop (+ i 1))
+                                 (- c1 c2)))))))
+        (loop 0)))))
+
+(define (string<? s1 s2) (< (string-compare s1 s2) 0))
+(define (string>? s1 s2) (> (string-compare s1 s2) 0))
+(define (string<=? s1 s2) (<= (string-compare s1 s2) 0))
+(define (string>=? s1 s2) (>= (string-compare s1 s2) 0))
+
 (define (equal? x y)
   (if (eqv? x y)
       #t
@@ -600,6 +619,8 @@
 
 (define-syntax cond
   (syntax-rules (else =>)
+    ((cond (else))
+     (void))
     ((cond (else result1 result2 ...))
      (begin result1 result2 ...))
     ((cond (test => recipient))
@@ -609,6 +630,14 @@
      (let ((temp test))
        (if temp
            (recipient temp)
+           (cond clause1 clause2 ...))))
+    ((cond (test))
+     (let ((temp test))
+       (if temp temp (void))))
+    ((cond (test) clause1 clause2 ...)
+     (let ((temp test))
+       (if temp
+           temp
            (cond clause1 clause2 ...))))
     ((cond (test result1 result2 ...))
      (if test (begin result1 result2 ...) (void)))
@@ -854,6 +883,48 @@
                            (vector-set! new-vec i (vector-ref vec i))
                            (loop (+ i 1)))))))
       (loop 0))))
+
+(define (vector-map proc vec . vecs)
+  (if (null? vecs)
+      (let* ((len (vector-length vec))
+             (new-vec (make-vector len #f)))
+        (letrec ((loop (lambda (i)
+                         (if (= i len)
+                             new-vec
+                             (begin
+                               (vector-set! new-vec i (proc (vector-ref vec i)))
+                               (loop (+ i 1)))))))
+          (loop 0)))
+      (let* ((all-vecs (cons vec vecs))
+             (len (vector-length vec))
+             (new-vec (make-vector len #f)))
+        (letrec ((loop (lambda (i)
+                         (if (= i len)
+                             new-vec
+                             (begin
+                               (vector-set! new-vec i (apply proc (map (lambda (v) (vector-ref v i)) all-vecs)))
+                               (loop (+ i 1)))))))
+          (loop 0)))))
+
+(define (vector-for-each proc vec . vecs)
+  (if (null? vecs)
+      (let ((len (vector-length vec)))
+        (letrec ((loop (lambda (i)
+                         (if (= i len)
+                             (void)
+                             (begin
+                               (proc (vector-ref vec i))
+                               (loop (+ i 1)))))))
+          (loop 0)))
+      (let ((all-vecs (cons vec vecs))
+            (len (vector-length vec)))
+        (letrec ((loop (lambda (i)
+                         (if (= i len)
+                             (void)
+                             (begin
+                               (apply proc (map (lambda (v) (vector-ref v i)) all-vecs))
+                               (loop (+ i 1)))))))
+          (loop 0)))))
 
 ;; List-String utilities
 (define (string->list str)

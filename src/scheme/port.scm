@@ -83,6 +83,15 @@
       (read-char-from-port (current-input-port))
       (read-char-from-port (car opt-port))))
 
+(define (peek-char . opt-port)
+  (let ((p (if (null? opt-port) (current-input-port) (car opt-port))))
+    (let ((c (read-char-from-port p)))
+      (if (eof-object? c)
+          c
+          (begin
+            (set-port-read-pos! p (- (port-read-pos p) 1))
+            c)))))
+
 (define (read-char-from-port p)
   (let ((pos (port-read-pos p))
         (limit (port-read-limit p))

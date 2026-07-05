@@ -132,7 +132,7 @@ build/gc_type_stage3: build/gc_type_stage3.s build/runtime_standalone.o
 
 build/gc_type_valgrind.passed: build/gc_type_stage3
 	@echo "--- Running GC Type Valgrind Tests ---"
-	valgrind --error-exitcode=1 --leak-check=full $< > build/gc_type_valgrind.log 2>&1
+	valgrind --error-exitcode=1 --leak-check=full $< < /dev/null > build/gc_type_valgrind.log 2>&1
 	@echo "PASS: GC Type Valgrind Test"
 	@touch $@
 
@@ -171,7 +171,7 @@ build/test-threads: build/test-threads.s build/runtime_standalone.o
 
 build/thread_tests.passed: build/test-threads
 	@echo "--- Running Native Threading Tests ---"
-	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/thread_tests_run.log 2>&1
+	SCHEME16_OLD_GEN_SIZE=268435456 $< < /dev/null > build/thread_tests_run.log 2>&1
 	@echo "PASS: Thread tests"
 	@touch $@
 
@@ -184,7 +184,7 @@ build/test-condvars: build/test-condvars.s build/runtime_standalone.o
 
 build/condvar_tests.passed: build/test-condvars
 	@echo "--- Running Native Condition Variable Tests ---"
-	SCHEME16_OLD_GEN_SIZE=268435456 build/test-condvars > build/condvar_tests_run.log 2>&1
+	SCHEME16_OLD_GEN_SIZE=268435456 build/test-condvars < /dev/null > build/condvar_tests_run.log 2>&1
 	@echo "PASS: Condition Variable tests"
 	@touch $@
 
@@ -197,7 +197,7 @@ build/test-dynamic-wind-threads: build/test-dynamic-wind-threads.s build/runtime
 
 build/dynamic_wind_threads.passed: build/test-dynamic-wind-threads
 	@echo "--- Running Dynamic Wind & Exception Threading Tests ---"
-	SCHEME16_NURSERY_SIZE=67108864 SCHEME16_OLD_GEN_SIZE=536870912 $< > build/dynamic_wind_threads_run.log 2>&1
+	SCHEME16_NURSERY_SIZE=67108864 SCHEME16_OLD_GEN_SIZE=536870912 $< < /dev/null > build/dynamic_wind_threads_run.log 2>&1
 	@echo "PASS: Dynamic wind and exception threading tests"
 	@touch $@
 
@@ -210,7 +210,7 @@ build/test-match: build/test-match.s build/runtime_standalone.o
 
 build/match_tests.passed: build/test-match
 	@echo "--- Running Match Pattern Tests ---"
-	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/match_tests_run.log 2>&1
+	SCHEME16_OLD_GEN_SIZE=268435456 $< < /dev/null > build/match_tests_run.log 2>&1
 	@echo "PASS: Match tests"
 	@touch $@
 
@@ -223,7 +223,7 @@ build/test-srfi-143: build/test-srfi-143.s build/runtime_standalone.o
 
 build/srfi143_tests.passed: build/test-srfi-143
 	@echo "--- Running SRFI-143 Fixnum Tests ---"
-	SCHEME16_OLD_GEN_SIZE=268435456 $< > build/srfi143_tests_run.log 2>&1
+	SCHEME16_OLD_GEN_SIZE=268435456 $< < /dev/null > build/srfi143_tests_run.log 2>&1
 	@echo "PASS: SRFI-143 tests"
 	@touch $@
 
@@ -263,7 +263,7 @@ build/test-dynamic-resizing: build/test-dynamic-resizing.s build/runtime_standal
 
 build/test_dynamic_resizing.passed: build/test-dynamic-resizing
 	@echo "--- Running Dynamic GC Resizing E2E Test ---"
-	@SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 SCHEME16_GC_VERBOSE=1 $< > build/test_dynamic_resizing_run.log 2>&1
+	@SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 SCHEME16_GC_VERBOSE=1 $< < /dev/null > build/test_dynamic_resizing_run.log 2>&1
 	@echo "PASS: Dynamic GC Resizing E2E Test"
 	@touch $@
 
@@ -276,7 +276,7 @@ build/test-gc-continuation-regs: build/test-gc-continuation-regs.s build/runtime
 
 build/gc_continuation_regs.passed: build/test-gc-continuation-regs
 	@echo "--- Running Continuation Register Preservation GC Test ---"
-	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 build/test-gc-continuation-regs > build/gc_continuation_regs_run.log 2>&1
+	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 build/test-gc-continuation-regs < /dev/null > build/gc_continuation_regs_run.log 2>&1
 	@echo "PASS: Continuation Register Preservation GC Test"
 	@touch $@
 
@@ -289,7 +289,7 @@ build/test-gc-blocked-regs: build/test-gc-blocked-regs.s build/runtime_standalon
 
 build/gc_blocked_regs.passed: build/test-gc-blocked-regs
 	@echo "--- Running Blocked Thread Register Scanning GC Test ---"
-	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 build/test-gc-blocked-regs > build/gc_blocked_regs_run.log 2>&1
+	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 build/test-gc-blocked-regs < /dev/null > build/gc_blocked_regs_run.log 2>&1
 	@echo "PASS: Blocked Thread Register Scanning GC Test"
 	@touch $@
 
