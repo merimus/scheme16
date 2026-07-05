@@ -54,7 +54,7 @@ Comparative evaluation of the **Scheme16** compiler against standard R7RS implem
 | `scheme` | **PARSER_ERR** | 89.770s | 25.351s | 6.565s | 3.236s |
 | `simplex` | **41.910s** | 137.806s | 31.227s | 5.447s | 2.340s |
 | `slatex` | **0.020s** | 96.881s | 12.793s | 7.509s | 14.570s |
-| `string` | **CRASHED** | 10.826s | 1.568s | 0.205s | 5.941s |
+| `string` | **40.654s** | 10.826s | 1.568s | 0.205s | 5.941s |
 | `sum` | **15.030s** | 72.722s | 29.172s | 4.829s | 2.627s |
 | `sum1` | **INPUT_REQ** | 93.960s | 1.315s | 5.443s | 19.312s |
 | `sumfp` | **12.840s** | 70.141s | 10.173s | 22.158s | 4.750s |
