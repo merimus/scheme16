@@ -55,7 +55,7 @@ typedef struct {
     intptr_t result;
     intptr_t*** remembered_set_ptr;
     intptr_t* remembered_set_count_ptr;
-    intptr_t** active_syscall_buffer_ptr;
+    intptr_t* volatile* active_syscall_buffer_ptr;
     void* last_scheme_rbp;
     volatile int initialized;
     intptr_t** remembered_set_base;
@@ -986,14 +986,18 @@ intptr_t scheme_gensym() {
 const char* get_symbol_name(intptr_t sym) {
     int id = sym >> 8;
     extern const char* symbol_names[];
-    int static_count = 0;
-    for (int i = 0; symbol_names[i] != NULL; i++) {
-        static_count++;
+    static int cached_static_count = -1;
+    if (cached_static_count < 0) {
+        int count = 0;
+        while (symbol_names[count] != NULL) {
+            count++;
+        }
+        cached_static_count = count;
     }
-    if (id < static_count) {
+    if (id < cached_static_count) {
         return symbol_names[id];
     } else {
-        return dynamic_symbols[id - static_count];
+        return dynamic_symbols[id - cached_static_count];
     }
 }
 
@@ -2069,7 +2073,7 @@ intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj) {
 
 
 
-static int is_slot_in_any_scheme_frame(void** curr_slot, thread_t* t, void* rbp_val) {
+static int __attribute__((unused)) is_slot_in_any_scheme_frame(void** curr_slot, thread_t* t, void* rbp_val) {
     void* fake_frame[2];
     void** callee_frame;
     if (t->state == THREAD_BLOCKED && t->blocking_c_call_return_address) {
@@ -2387,7 +2391,7 @@ void scheme_collect_garbage_internal() {
             
             void** w_curr = (void**)scheme_rbp;
             void* curr_ret_addr = (void*)payload[3];
-            void** callee_copied = NULL;
+            void** callee_copied __attribute__((unused)) = NULL;
             
             while (w_curr != NULL) {
                 void** curr_copied = (void**)((uint8_t*)w_curr + stack_offset);
@@ -3094,9 +3098,9 @@ int main(int argc, char** argv) {
             
             static int repl_counter = 0;
             repl_counter++;
-            char scm_path[1024];
-            char s_path[1024];
-            char so_path[1024];
+            char scm_path[512];
+            char s_path[512];
+            char so_path[512];
             snprintf(scm_path, sizeof(scm_path), "build/repl_input_%d.scm", repl_counter);
             snprintf(s_path, sizeof(s_path), "build/repl_tmp_%d.s", repl_counter);
             snprintf(so_path, sizeof(so_path), "build/repl_tmp_%d.so", repl_counter);
@@ -3111,7 +3115,7 @@ int main(int argc, char** argv) {
             fclose(f);
             
             // Compile via current running executable
-            char compile_cmd[2048];
+            char compile_cmd[4096];
             snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 %s < %s > %s 2>build/repl_err.log", self_path, scm_path, s_path);
             int status = system(compile_cmd);
             if (status != 0) {
@@ -3129,7 +3133,7 @@ int main(int argc, char** argv) {
             }
             
             // Link to shared library
-            char gcc_cmd[2048];
+            char gcc_cmd[4096];
             snprintf(gcc_cmd, sizeof(gcc_cmd), "gcc -shared -fPIC -o %s %s 2>/dev/null", so_path, s_path);
             status = system(gcc_cmd);
             if (status != 0) {

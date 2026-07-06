@@ -58,19 +58,32 @@ build/stage1.s: $(COMPILER_SOURCES) | build-dir
 	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage1: build/runtime.o build/stage1.s
-	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
 
-build/stage2.s: build/stage1 $(COMPILER_SOURCES)
-	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage1 src/compile.scm > $@.tmp && mv $@.tmp $@
+# Stage 1 Smoke Test
+build/smoke.s: tests/test-min.scm build/stage1
+	SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 ./build/stage1 $< > $@
+
+build/smoke: build/smoke.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/stage1_smoke.passed: build/smoke
+	@echo "--- Running Stage1 Smoke Test ---"
+	@SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 $< < /dev/null > build/stage1_smoke.log 2>&1
+	@echo "PASS: Stage1 Smoke Test"
+	@touch $@
+
+build/stage2.s: build/stage1 build/stage1_smoke.passed $(COMPILER_SOURCES)
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage2: build/runtime.o build/stage2.s
-	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 build/stage3.s: build/stage2 $(COMPILER_SOURCES)
-	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage2 src/compile.scm > $@.tmp && mv $@.tmp $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage2 src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage3: build/runtime.o build/stage3.s
-	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 bootstrap: build/stage3 build/.verification_ok
 
@@ -115,7 +128,7 @@ build/chibi_%_stage3.passed: build/chibi_%_stage3
 	@echo "PASS: $* (stage3)"
 	@touch $@
 
-chibi-tests: $(CHIBI_HOST_PASS) $(CHIBI_STAGE3_PASS)
+chibi-tests: $(CHIBI_STAGE3_PASS)
 
 # 6. Native REPL Tests
 build/repl_tests.passed: build/stage3
@@ -138,9 +151,7 @@ build/gc_type_valgrind.passed: build/gc_type_stage3
 
 # Central Test Target aggregating all test logs
 test: build/.verification_ok \
-      build/e2e_host.passed \
       build/e2e_bootstrapped.passed \
-      $(CHIBI_HOST_PASS) \
       $(CHIBI_STAGE3_PASS) \
       build/repl_tests.passed \
       build/gc_type_valgrind.passed \

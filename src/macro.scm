@@ -320,16 +320,16 @@
                     (cons '%do-helper do-helper-macro))
                   core))))
     (define (extend-env env sym val) (cons (cons sym val) env))
-    (define (lookup-env env sym) (let ((cell (assoc sym env)))
+    (define (lookup-env env sym) (let ((cell (assq sym env)))
           (if cell
               (cdr cell)
-              (let ((cell2 (assoc (un-rename sym) env)))
+              (let ((cell2 (assq (un-rename sym) env)))
                 (if cell2 (cdr cell2) #f)))))
     (define (lookup-env-cell env sym)
-      (let ((cell (assoc sym env)))
+      (let ((cell (assq sym env)))
         (if cell
             cell
-            (let ((cell2 (assoc (un-rename sym) env)))
+            (let ((cell2 (assq (un-rename sym) env)))
               (if cell2
                   cell2
                   #f)))))
