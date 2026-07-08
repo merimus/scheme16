@@ -163,6 +163,8 @@ test: build/.verification_ok \
       build/ast_utils_tests.passed \
       build/negated_types_tests.passed \
       build/constant_folding_tests.passed \
+      build/register_pressure_tests.passed \
+      build/register_pressure_edges.passed \
       build/test_dynamic_resizing.passed \
       build/gc_continuation_regs.passed \
       build/gc_blocked_regs.passed \
@@ -235,6 +237,32 @@ build/srfi143_tests.passed: build/test-srfi-143
 	@echo "--- Running SRFI-143 Fixnum Tests ---"
 	SCHEME16_OLD_GEN_SIZE=268435456 $< < /dev/null > build/srfi143_tests_run.log 2>&1
 	@echo "PASS: SRFI-143 tests"
+	@touch $@
+
+# 12b. Register Pressure Stress Tests
+build/test-register-pressure.s: tests/test-register-pressure.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+
+build/test-register-pressure: build/test-register-pressure.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/register_pressure_tests.passed: build/test-register-pressure
+	@echo "--- Running Register Pressure Stress Test ---"
+	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 $< < /dev/null
+	@echo "PASS: Register pressure tests"
+	@touch $@
+
+# 12c. Register Pressure Edge Cases Stress Tests
+build/test-register-pressure-edges.s: tests/test-register-pressure-edges.scm build/stage3
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+
+build/test-register-pressure-edges: build/test-register-pressure-edges.s build/runtime_standalone.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
+
+build/register_pressure_edges.passed: build/test-register-pressure-edges
+	@echo "--- Running Register Pressure Edge Cases Stress Test ---"
+	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 $< < /dev/null
+	@echo "PASS: Register pressure edge cases tests"
 	@touch $@
 
 build/contify_tests.passed: tests/test-contify.scm src/contify.scm | build-dir

@@ -1,0 +1,87 @@
+(import (scheme base) (scheme write) (scheme process-context))
+
+(define (assert-true name val)
+  (if val
+      (begin
+        (display "PASS: ")
+        (display name)
+        (newline))
+      (begin
+        (display "FAIL: ")
+        (display name)
+        (newline)
+        (exit 1))))
+
+;; 1. Mixed Boxed & Unboxed Spilling
+(define (test-mixed-spilling)
+  (let ((p1 (cons 1 2)) (p2 (cons 3 4)) (p3 (cons 5 6)) (p4 (cons 7 8))
+        (p5 (cons 9 10)) (p6 (cons 11 12)) (p7 (cons 13 14)) (p8 (cons 15 16))
+        ;; Unboxed flonums
+        (f1 1.1) (f2 2.2) (f3 3.3) (f4 4.4)
+        (f5 5.5) (f6 6.6) (f7 7.7) (f8 8.8))
+    (display "mixed-spilling: Triggering GC...\n")
+    (collect-garbage 'major #t)
+    (display "mixed-spilling: Verifying values after GC...\n")
+    (let ((f-sum (fl+ f1 (fl+ f2 (fl+ f3 (fl+ f4 (fl+ f5 (fl+ f6 (fl+ f7 f8)))))))))
+      (and (fl< f-sum 39.7) (fl> f-sum 39.5)
+           (equal? p1 '(1 . 2))
+           (equal? p2 '(3 . 4))
+           (equal? p3 '(5 . 6))
+           (equal? p4 '(7 . 8))
+           (equal? p5 '(9 . 10))
+           (equal? p6 '(11 . 12))
+           (equal? p7 '(13 . 14))
+           (equal? p8 '(15 . 16))))))
+
+;; 2. Tail-Recursive Loop Spilling Test
+(define (test-loop-spilling)
+  (letrec ((loop (lambda (n v1 v2 v3 v4 v5 v6 v7 v8 v9 v10)
+                   (if (= n 0)
+                       (and (equal? v1 '(100 . 1))
+                            (equal? v2 '(100 . 2))
+                            (equal? v3 '(100 . 3))
+                            (equal? v4 '(100 . 4))
+                            (equal? v5 '(100 . 5))
+                            (equal? v6 '(100 . 6))
+                            (equal? v7 '(100 . 7))
+                            (equal? v8 '(100 . 8))
+                            (equal? v9 '(100 . 9))
+                            (equal? v10 '(100 . 10)))
+                       (begin
+                         (if (= n 5)
+                             (begin
+                               (display "loop-spilling: n=5, triggering minor GC...\n")
+                               (collect-garbage 'minor #t)))
+                         (if (= n 2)
+                             (begin
+                               (display "loop-spilling: n=2, triggering major GC...\n")
+                               (collect-garbage 'major #t)))
+                         (loop (- n 1) v1 v2 v3 v4 v5 v6 v7 v8 v9 v10))))))
+    (loop 10 '(100 . 1) '(100 . 2) '(100 . 3) '(100 . 4) '(100 . 5)
+          '(100 . 6) '(100 . 7) '(100 . 8) '(100 . 9) '(100 . 10))))
+
+;; 3. Closure-Captured Spilling Test
+(define (test-closure-spilling)
+  (let ((captured-var (cons 'initial 'val))
+        (s1 (cons 1 2)) (s2 (cons 3 4)) (s3 (cons 5 6)) (s4 (cons 7 8))
+        (s5 (cons 9 10)) (s6 (cons 11 12)) (s7 (cons 13 14)) (s8 (cons 15 16)))
+    (let ((closure (lambda (new-val)
+                     (set-car! captured-var new-val))))
+      (closure 'updated)
+      (display "closure-spilling: Triggering GC...\n")
+      (collect-garbage 'major #t)
+      (and (eq? (car captured-var) 'updated)
+           (equal? s1 '(1 . 2))
+           (equal? s2 '(3 . 4))
+           (equal? s3 '(5 . 6))
+           (equal? s4 '(7 . 8))
+           (equal? s5 '(9 . 10))
+           (equal? s6 '(11 . 12))
+           (equal? s7 '(13 . 14))
+           (equal? s8 '(15 . 16))))))
+
+(assert-true "test-mixed-spilling" (test-mixed-spilling))
+(assert-true "test-loop-spilling" (test-loop-spilling))
+(assert-true "test-closure-spilling" (test-closure-spilling))
+
+(display "All register pressure edge case tests passed successfully!\n")
