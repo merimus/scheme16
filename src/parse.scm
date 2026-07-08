@@ -247,6 +247,8 @@
              (parse-fixed-args '%heap-ptr? 1 (cdr datum) (lambda (x) (list 'HeapPtrP x))))
             ((eq? (car datum) '%heap-tag)
              (parse-fixed-args '%heap-tag 1 (cdr datum) (lambda (x) (list 'HeapTag x))))
+            ((eq? (car datum) '%object-address)
+             (parse-fixed-args '%object-address 1 (cdr datum) (lambda (x) (list 'ObjectAddress x))))
             ((eq? (car datum) '%eof-object)
              (parse-fixed-args '%eof-object 0 (cdr datum) (lambda () (list 'EofObject))))
             ((eq? (car datum) '%and)

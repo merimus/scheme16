@@ -595,6 +595,10 @@
                (andq (imm 15) %rax)
                (shlq (imm 3) %rax))))
 
+    (('ObjectAddress arg)
+     (append (expr->lir arg env si ctx #f)
+             '((andq (imm -8) %rax))))
+
     (('IntegerP arg)
      (append (expr->lir arg env si ctx #f)
              '((andq (imm 7) %rax)
