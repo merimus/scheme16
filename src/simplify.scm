@@ -324,123 +324,7 @@
           (rec ast)
           inline-table)))
 
-    (define (box-convert ast boxed-vars globals)
-      (letrec ((rec (lambda (ast boxed-vars)
-                      (cond
-                        ((not (pair? ast)) ast)
-                        (else
-                         (let ((tag (car ast)))
-                           (cond
-                             ((eq? tag 'Var)
-                              (let ((sym (cadr ast)))
-                                (if (memq sym boxed-vars)
-                                    (list 'Car (list 'Var sym))
-                                    ast)))
-                             
-                             ((eq? tag 'SetVar)
-                              (let ((sym (cadr ast))
-                                    (val (rec (caddr ast) boxed-vars)))
-                                (cond
-                                  ((memq sym boxed-vars)
-                                   (list 'SetCar (list 'Var sym) val))
-                                  ((memq sym globals)
-                                   (list 'SetVar sym val))
-                                  (else
-                                   (error 'box-convert_unboxed_set! sym)))))
-                             
-                             ((eq? tag 'Program)
-                              (let ((bindings (cadr ast))
-                                    (body (caddr ast)))
-                                (list 'Program
-                                      (map (lambda (b)
-                                             (let ((var (car b))
-                                                   (val (rec (cadr b) boxed-vars)))
-                                               (if (memq var boxed-vars)
-                                                   (list var (list 'Cons val (list 'Null)))
-                                                   (list var val))))
-                                           bindings)
-                                      (rec body boxed-vars))))
-                             
-                             ((eq? tag 'Let)
-                              (let ((bindings (cadr ast))
-                                    (body (caddr ast)))
-                                (let* ((vars (map (lambda (x) (car x)) bindings))
-                                       (mutated (collect-mutated-vars ast))
-                                       (new-boxed (filter (lambda (x) (memq x mutated)) vars))
-                                       (remaining-boxed (remove (lambda (x) (memq x vars)) boxed-vars))
-                                       (all-boxed (append new-boxed remaining-boxed)))
-                                  (list 'Let
-                                        (map (lambda (b)
-                                               (let ((var (car b))
-                                                     (val (rec (cadr b) boxed-vars)))
-                                                 (if (memq var new-boxed)
-                                                     (list var (list 'Cons val (list 'Null)))
-                                                     (list var val))))
-                                             bindings)
-                                        (rec body all-boxed)))))
-                             
-                             ((eq? tag 'Letrec)
-                              (let ((bindings (cadr ast))
-                                    (body (caddr ast)))
-                                (let* ((vars (map (lambda (x) (car x)) bindings))
-                                       (mutated (collect-mutated-vars ast))
-                                       (new-boxed (filter (lambda (x) (memq x mutated)) vars))
-                                       (remaining-boxed (remove (lambda (x) (memq x vars)) boxed-vars))
-                                       (all-boxed (append new-boxed remaining-boxed)))
-                                  (list 'Letrec
-                                        (map (lambda (b)
-                                               (let ((var (car b))
-                                                     (val (rec (cadr b) all-boxed)))
-                                                 (if (memq var new-boxed)
-                                                     (list var (list 'Cons val (list 'Null)))
-                                                     (list var val))))
-                                             bindings)
-                                        (rec body all-boxed)))))
-                             
-                             ((eq? tag 'Lambda)
-                              (let ((args (cadr ast))
-                                    (body (caddr ast)))
-                                (let* ((mutated (collect-mutated-vars body))
-                                       (new-boxed (filter (lambda (x) (memq x mutated)) args))
-                                       (remaining-boxed (remove (lambda (x) (memq x args)) boxed-vars))
-                                       (all-boxed (append new-boxed remaining-boxed)))
-                                  (if (null? new-boxed)
-                                      (list 'Lambda args (rec body remaining-boxed))
-                                      (let ((box-bindings (append-map (lambda (arg)
-                                                                        (if (memq arg new-boxed)
-                                                                            (list (list arg (list 'Cons (list 'Var arg) (list 'Null))))
-                                                                            '()))
-                                                                      args)))
-                                        (list 'Lambda args
-                                              (list 'Let box-bindings (rec body all-boxed))))))))
-                             
-                             ((eq? tag 'LambdaRest)
-                              (let ((fixed-args (cadr ast))
-                                    (rest-arg (caddr ast))
-                                    (body (cadddr ast)))
-                                (let* ((all-args (append fixed-args (list rest-arg)))
-                                       (mutated (collect-mutated-vars body))
-                                       (new-boxed (filter (lambda (x) (memq x mutated)) all-args))
-                                       (remaining-boxed (remove (lambda (x) (memq x all-args)) boxed-vars))
-                                       (all-boxed (append new-boxed remaining-boxed)))
-                                  (if (null? new-boxed)
-                                      (list 'LambdaRest fixed-args rest-arg (rec body remaining-boxed))
-                                      (let ((box-bindings (append-map (lambda (arg)
-                                                                        (if (memq arg new-boxed)
-                                                                            (list (list arg (list 'Cons (list 'Var arg) (list 'Null))))
-                                                                            '()))
-                                                                      all-args)))
-                                        (list 'LambdaRest fixed-args rest-arg
-                                              (list 'Let box-bindings (rec body all-boxed))))))))
-                             
-                             ((eq? tag 'App)
-                              (list 'App
-                                    (rec (cadr ast) boxed-vars)
-                                    (map (lambda (x) (rec x boxed-vars)) (caddr ast))))
-                             
-                             (else
-                              (cons tag (map (lambda (x) (rec x boxed-vars)) (cdr ast)))))))))))
-        (rec ast boxed-vars)))
+
 
     (define (simplify-rec ast type-env)
       (cond
@@ -449,6 +333,76 @@
          (let ((tag (car ast)))
            (cond
              ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void Var)) ast)
+
+             ((eq? tag 'Plus)
+               (let ((left (simplify-rec (cadr ast) type-env))
+                     (right (simplify-rec (caddr ast) type-env)))
+                 (if (and (pair? left) (eq? (car left) 'Int)
+                          (pair? right) (eq? (car right) 'Int))
+                     (list 'Int (+ (cadr left) (cadr right)))
+                     (list 'Plus left right))))
+
+             ((eq? tag 'Minus)
+               (let ((left (simplify-rec (cadr ast) type-env))
+                     (right (simplify-rec (caddr ast) type-env)))
+                 (if (and (pair? left) (eq? (car left) 'Int)
+                          (pair? right) (eq? (car right) 'Int))
+                     (list 'Int (- (cadr left) (cadr right)))
+                     (list 'Minus left right))))
+
+             ((eq? tag 'Times)
+               (let ((left (simplify-rec (cadr ast) type-env))
+                     (right (simplify-rec (caddr ast) type-env)))
+                 (if (and (pair? left) (eq? (car left) 'Int)
+                          (pair? right) (eq? (car right) 'Int))
+                     (list 'Int (* (cadr left) (cadr right)))
+                     (list 'Times left right))))
+
+             ((memq tag '(Equal Less Greater LessEqual GreaterEqual))
+               (let ((left (simplify-rec (cadr ast) type-env))
+                     (right (simplify-rec (caddr ast) type-env)))
+                 (if (and (pair? left) (eq? (car left) 'Int)
+                          (pair? right) (eq? (car right) 'Int))
+                     (let ((l-val (cadr left))
+                           (r-val (cadr right)))
+                       (list 'Bool
+                             (cond
+                               ((eq? tag 'Equal) (= l-val r-val))
+                               ((eq? tag 'Less) (< l-val r-val))
+                               ((eq? tag 'Greater) (> l-val r-val))
+                               ((eq? tag 'LessEqual) (<= l-val r-val))
+                               ((eq? tag 'GreaterEqual) (>= l-val r-val)))))
+                     (list tag left right))))
+
+             ((eq? tag 'Eq)
+               (let ((left (simplify-rec (cadr ast) type-env))
+                     (right (simplify-rec (caddr ast) type-env)))
+                 (cond
+                   ((and (pair? left) (pair? right)
+                         (eq? (car left) (car right))
+                         (memq (car left) '(Int Bool Char Null Void LitSym)))
+                    (list 'Bool (equal? left right)))
+                   (else
+                    (list 'Eq left right)))))
+
+             ((eq? tag 'NullP)
+               (let ((arg (simplify-rec (cadr ast) type-env)))
+                 (cond
+                   ((and (pair? arg) (eq? (car arg) 'Null))
+                    (list 'Bool #t))
+                   ((and (pair? arg) (memq (car arg) '(Int Bool Char Void Flonum LitStr LitSym Cons)))
+                    (list 'Bool #f))
+                   (else (list 'NullP arg)))))
+
+             ((eq? tag 'PairP)
+               (let ((arg (simplify-rec (cadr ast) type-env)))
+                 (cond
+                   ((and (pair? arg) (eq? (car arg) 'Cons))
+                    (list 'Bool #t))
+                   ((and (pair? arg) (memq (car arg) '(Int Bool Char Void Flonum LitStr LitSym Null)))
+                    (list 'Bool #f))
+                   (else (list 'PairP arg)))))
+
              ((eq? tag 'Program)
               (let ((bindings (cadr ast))
                     (body (caddr ast)))
@@ -545,26 +499,42 @@
                           simplified-body)))))
              
               ((eq? tag 'If)
-               (let ((test (cadr ast))
+               (let ((simplified-test (simplify-rec (cadr ast) type-env))
                      (consequent (caddr ast))
                      (alternate (cadddr ast)))
-                 (let ((pred (extract-type-predicate test)))
-                   (if pred
-                       (let* ((var-name (car pred))
-                              (target-type (cdr pred))
-                              (old-type (cdr (or (assq var-name type-env) (cons var-name type-top))))
-                              (consequent-type (type-intersection old-type target-type))
-                              (alternate-type (type-difference old-type target-type))
-                              (consequent-env (env-set type-env var-name consequent-type))
-                              (alternate-env (env-set type-env var-name alternate-type)))
-                         (list 'If
-                               (simplify-rec test type-env)
-                               (simplify-rec consequent consequent-env)
-                               (simplify-rec alternate alternate-env)))
-                       (list 'If
-                             (simplify-rec test type-env)
-                             (simplify-rec consequent type-env)
-                             (simplify-rec alternate type-env))))))
+                 (cond
+                   ((and (pair? simplified-test) (memq (car simplified-test) '(Bool Int Char Null Flonum LitStr LitSym Void)))
+                    (if (and (eq? (car simplified-test) 'Bool) (not (cadr simplified-test)))
+                        (simplify-rec alternate type-env)
+                        (simplify-rec consequent type-env)))
+                   ((and (pair? simplified-test)
+                         (eq? (car simplified-test) 'If)
+                         (pair? (caddr simplified-test)) (eq? (car (caddr simplified-test)) 'Bool) (not (cadr (caddr simplified-test)))
+                         (pair? (cadddr simplified-test)) (eq? (car (cadddr simplified-test)) 'Bool) (cadr (cadddr simplified-test)))
+                    (simplify-rec (list 'If (cadr simplified-test) alternate consequent) type-env))
+                   ((and (pair? simplified-test)
+                         (eq? (car simplified-test) 'If)
+                         (pair? (caddr simplified-test)) (eq? (car (caddr simplified-test)) 'Bool) (cadr (caddr simplified-test))
+                         (pair? (cadddr simplified-test)) (eq? (car (cadddr simplified-test)) 'Bool) (not (cadr (cadddr simplified-test))))
+                    (simplify-rec (list 'If (cadr simplified-test) consequent alternate) type-env))
+                   (else
+                    (let ((pred (extract-type-predicate simplified-test)))
+                      (if pred
+                          (let* ((var-name (car pred))
+                                 (target-type (cdr pred))
+                                 (old-type (cdr (or (assq var-name type-env) (cons var-name type-top))))
+                                 (consequent-type (type-intersection old-type target-type))
+                                 (alternate-type (type-difference old-type target-type))
+                                 (consequent-env (env-set type-env var-name consequent-type))
+                                 (alternate-env (env-set type-env var-name alternate-type)))
+                            (list 'If
+                                  simplified-test
+                                  (simplify-rec consequent consequent-env)
+                                  (simplify-rec alternate alternate-env)))
+                          (list 'If
+                                simplified-test
+                                (simplify-rec consequent type-env)
+                                (simplify-rec alternate type-env))))))))
              
              ((eq? tag 'App)
               (let* ((no-opt global-no-optimization)
@@ -1126,5 +1096,5 @@
         (set! inline-env (collect-inlinable-procs ast (collect-mutated-vars ast globals)))
         (set! active-inlines '())
         (set! global-local-procs '())
-        (simplify-rec (box-convert ast '() globals) init-type-env)))
+        (simplify-rec ast init-type-env)))
 ))

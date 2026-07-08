@@ -3116,7 +3116,7 @@ int main(int argc, char** argv) {
             
             // Compile via current running executable
             char compile_cmd[4096];
-            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 %s < %s > %s 2>build/repl_err.log", self_path, scm_path, s_path);
+            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 %s < %s > %s 2>build/repl_err.log", self_path, scm_path, s_path);
             int status = system(compile_cmd);
             if (status != 0) {
                 fprintf(stderr, "Error: Compilation failed:\n");

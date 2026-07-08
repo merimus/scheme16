@@ -20,12 +20,9 @@ COMPILER_SOURCES = src/compile.scm \
                    src/scheme16/library.scm \
                    src/codegen/dsl.scm \
                    src/codegen/stackmap.scm \
-                   src/codegen/memory.scm \
-                   src/codegen/arithmetic.scm \
-                   src/codegen/closure.scm \
-                   src/codegen/lir.scm \
-                   src/closure.scm \
-                   src/contify.scm \
+                    src/codegen/lir.scm \
+                    src/closure.scm \
+                    src/contify.scm \
                    src/codegen/ast-lir.scm
 
 CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
@@ -164,6 +161,8 @@ test: build/.verification_ok \
       build/desugar_tests.passed \
       build/primitives_tests.passed \
       build/ast_utils_tests.passed \
+      build/negated_types_tests.passed \
+      build/constant_folding_tests.passed \
       build/test_dynamic_resizing.passed \
       build/gc_continuation_regs.passed \
       build/gc_blocked_regs.passed \
@@ -255,6 +254,16 @@ build/primitives_tests.passed: tests/test-primitives.scm src/scheme16/primitives
 
 build/ast_utils_tests.passed: tests/test-ast-utils.scm src/scheme16/ast-utils.scm | build-dir
 	@echo "--- Running AST Utils Unit Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
+build/negated_types_tests.passed: tests/test-negated-types.scm src/simplify.scm | build-dir
+	@echo "--- Running Negated Type Predicate Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
+build/constant_folding_tests.passed: tests/test-constant-folding.scm src/simplify.scm | build-dir
+	@echo "--- Running Constant Folding Unit Tests ---"
 	$(GOSH) -Isrc $<
 	@touch $@
 
