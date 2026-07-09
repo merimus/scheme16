@@ -349,13 +349,22 @@
                     (let ((op-name (cadr op)))
                       (or (lookup-primitive-signature op-name)
                           (cond
-                            ((memq op-name '(+ - * quotient remainder modulo))
+                            ((memq op-name '(+ - *))
                              (let ((types (map (lambda (arg) (infer-types-expr arg env)) operands)))
-                               (let loop ((types types))
+                               (let loop ((lst types) (all-fixnum? #t) (any-flonum? #f))
                                  (cond
-                                   ((null? types) type-fixnum)
-                                   ((type-subtype? (car types) type-flonum) type-flonum)
-                                   (else (loop (cdr types)))))))
+                                   ((null? lst)
+                                    (cond
+                                      (any-flonum? type-flonum)
+                                      (all-fixnum? type-fixnum)
+                                      (else type-top)))
+                                   (else
+                                    (let ((t (car lst)))
+                                      (loop (cdr lst)
+                                            (and all-fixnum? (type-equal? t type-fixnum))
+                                            (or any-flonum? (type-subtype? t type-flonum)))))))))
+                            ((memq op-name '(quotient remainder modulo))
+                             type-fixnum)
                             ((memq op-name '(= < > <= >=))
                              type-boolean)
                             (else type-top))))
