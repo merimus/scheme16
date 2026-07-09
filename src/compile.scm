@@ -173,7 +173,7 @@
                                                     (loop 0)))))
                                  (make-bytevector (lambda (size . opt-fill)
                                                     (let ((fill (if (null? opt-fill) 0 (car opt-fill)))
-                                                          (bv (allocate-raw-nursery-object 5 (quotient (+ size 7) 8))))
+                                                          (bv (allocate-raw-nursery-object 5 size)))
                                                       (letrec ((loop (lambda (i)
                                                                        (if (= i size)
                                                                            bv

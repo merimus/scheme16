@@ -4,7 +4,7 @@
   (begin
     (define prims-arity-0 '(gensym void collect-garbage %eof-object %current-second %current-jiffy sys-thread-yield!))
     (define prims-arity-1 '(add1 sub1 car cdr integer? char? boolean? symbol? pair? null? string? procedure?
-                            symbol->string string->symbol string-length char->integer integer->char raise
+                            symbol->string string->symbol string-length vector-length char->integer integer->char raise
                             vector? bytevector? bytevector-length code->string file-exists? delete-file
                             flonum? integer->flonum %heap-ptr? flonum->integer %sin %cos %tan %asin %acos
                             %atan %log %exp %sqrt %nan? %infinite? %finite? %not list->vector sys-close
@@ -12,7 +12,7 @@
                             sys-mutex-make sys-condvar-make sys-exit sys-thread-make sys-thread-start! sys-thread-join!
                             command-line get-environment-variable call/cc call-with-current-continuation))
     (define prims-arity-2 '(%bin+ %bin- %bin* %bin<= %bin>= %bin= %bin< %bin> cons eq? set-car! set-cdr!
-                            string-ref-int vector-length vector-ref bytevector-u8-ref %string-append
+                            string-ref-int vector-ref bytevector-u8-ref %string-append
                             %heap-ref %atan2 %and %or %xor %ashift sys-read sys-write sys-mutex-lock!
                             sys-mutex-unlock! sys-open with-exception-handler call/dc call-with-downward-continuation))
     (define prims-arity-3 '(vector-set! bytevector-u8-set! %heap-set! string-set-int! %bytevector-slice->string))

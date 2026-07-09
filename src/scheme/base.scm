@@ -507,25 +507,73 @@
                 (eq-rec? x y)))))))
 
 ;; List Utilities
-(define (map proc lst)
-  (if (null? lst)
-      '()
-      (cons (proc (car lst)) (map proc (cdr lst)))))
+(define (map proc lst . lsts)
+  (if (null? lsts)
+      (letrec ((loop (lambda (l)
+                       (if (null? l)
+                           '()
+                           (cons (proc (car l)) (loop (cdr l)))))))
+        (loop lst))
+      (if (null? (cdr lsts))
+          (letrec ((loop (lambda (l1 l2)
+                           (if (or (null? l1) (null? l2))
+                               '()
+                               (cons (proc (car l1) (car l2))
+                                     (loop (cdr l1) (cdr l2)))))))
+            (loop lst (car lsts)))
+          (letrec ((any-null? (lambda (ls)
+                                (if (null? ls)
+                                    #f
+                                    (if (null? (car ls))
+                                        #t
+                                        (any-null? (cdr ls))))))
+                   (cars (lambda (ls)
+                           (if (null? ls)
+                               '()
+                               (cons (caar ls) (cars (cdr ls))))))
+                   (cdrs (lambda (ls)
+                           (if (null? ls)
+                               '()
+                               (cons (cdar ls) (cdrs (cdr ls))))))
+                   (loop (lambda (ls)
+                           (if (any-null? ls)
+                               '()
+                               (cons (apply proc (cars ls))
+                                     (loop (cdrs ls)))))))
+            (loop (cons lst lsts))))))
 
 (define (for-each proc lst . lsts)
   (if (null? lsts)
       (letrec ((loop (lambda (l)
                        (if (null? l)
                            #t
-                           (let ((_ (proc (car l))))
-                             (loop (cdr l)))))))
+                           (begin (proc (car l)) (loop (cdr l)))))))
         (loop lst))
-      (letrec ((loop (lambda (l ls)
-                       (if (null? l)
-                           #t
-                           (let ((_ (proc (car l) (car ls))))
-                             (loop (cdr l) (cdr ls)))))))
-        (loop lst (car lsts)))))
+      (if (null? (cdr lsts))
+          (letrec ((loop (lambda (l1 l2)
+                           (if (or (null? l1) (null? l2))
+                               #t
+                               (begin (proc (car l1) (car l2)) (loop (cdr l1) (cdr l2)))))))
+            (loop lst (car lsts)))
+          (letrec ((any-null? (lambda (ls)
+                                (if (null? ls)
+                                    #f
+                                    (if (null? (car ls))
+                                        #t
+                                        (any-null? (cdr ls))))))
+                   (cars (lambda (ls)
+                           (if (null? ls)
+                               '()
+                               (cons (caar ls) (cars (cdr ls))))))
+                   (cdrs (lambda (ls)
+                           (if (null? ls)
+                               '()
+                               (cons (cdar ls) (cdrs (cdr ls))))))
+                   (loop (lambda (ls)
+                           (if (any-null? ls)
+                               #t
+                               (begin (apply proc (cars ls)) (loop (cdrs ls)))))))
+            (loop (cons lst lsts))))))
 
 (define (length lst)
   (letrec ((len (lambda (l acc)
@@ -567,12 +615,15 @@
         (append-list lists))))
 
 
-(define (member x lst)
-  (if (null? lst)
-      #f
-      (if (equal? x (car lst))
-          lst
-          (member x (cdr lst)))))
+(define (member x lst . opt-compare)
+  (let ((compare (if (null? opt-compare) equal? (car opt-compare))))
+    (letrec ((loop (lambda (l)
+                     (if (null? l)
+                         #f
+                         (if (compare x (car l))
+                             l
+                             (loop (cdr l)))))))
+      (loop lst))))
 
 (define (memq x lst)
   (if (null? lst)
@@ -588,13 +639,16 @@
           lst
           (memv x (cdr lst)))))
 
-(define (assoc x alist)
-  (if (null? alist)
-      #f
-      (let ((entry (car alist)))
-        (if (equal? x (car entry))
-            entry
-            (assoc x (cdr alist))))))
+(define (assoc x alist . opt-compare)
+  (let ((compare (if (null? opt-compare) equal? (car opt-compare))))
+    (letrec ((loop (lambda (al)
+                     (if (null? al)
+                         #f
+                         (let ((entry (car al)))
+                           (if (compare x (car entry))
+                               entry
+                               (loop (cdr al))))))))
+      (loop alist))))
 
 (define (assq x alist)
   (if (null? alist)
@@ -643,11 +697,23 @@
 
 (define (odd? n) (not (even? n)))
 
-(define (max x y)
-  (if (> x y) x y))
+(define (max x . rest)
+  (if (null? rest)
+      x
+      (letrec ((loop (lambda (acc l)
+                       (if (null? l)
+                           acc
+                           (loop (if (> acc (car l)) acc (car l)) (cdr l))))))
+        (loop x rest))))
 
-(define (min x y)
-  (if (< x y) x y))
+(define (min x . rest)
+  (if (null? rest)
+      x
+      (letrec ((loop (lambda (acc l)
+                       (if (null? l)
+                           acc
+                           (loop (if (< acc (car l)) acc (car l)) (cdr l))))))
+        (loop x rest))))
 
 ;; Standard Macros (standard templates)
 
@@ -893,7 +959,7 @@
 
 (define (make-bytevector size . opt-fill)
   (let ((fill (if (null? opt-fill) 0 (car opt-fill)))
-        (bv (allocate-raw-nursery-object 5 (quotient (+ size 7) 8))))
+        (bv (allocate-raw-nursery-object 5 size)))
     (letrec ((loop (lambda (i)
                      (if (= i size)
                          bv
@@ -924,24 +990,29 @@
 (define (vector . args)
   (list->vector args))
 
-(define (vector-fill! vec fill)
-  (let ((len (vector-length vec)))
+(define (vector-fill! vec fill . args)
+  (let* ((len (vector-length vec))
+         (start (if (null? args) 0 (car args)))
+         (end (if (or (null? args) (null? (cdr args))) len (cadr args))))
     (letrec ((loop (lambda (i)
-                     (if (= i len)
+                     (if (= i end)
                          vec
                          (begin
                            (vector-set! vec i fill)
                            (loop (+ i 1)))))))
-      (loop 0))))
+      (loop start))))
 
-(define (vector-copy vec)
+(define (vector-copy vec . args)
   (let* ((len (vector-length vec))
-         (new-vec (make-vector len #f)))
+         (start (if (null? args) 0 (car args)))
+         (end (if (or (null? args) (null? (cdr args))) len (cadr args)))
+         (new-len (- end start))
+         (new-vec (make-vector new-len #f)))
     (letrec ((loop (lambda (i)
-                     (if (= i len)
+                     (if (= i new-len)
                          new-vec
                          (begin
-                           (vector-set! new-vec i (vector-ref vec i))
+                           (vector-set! new-vec i (vector-ref vec (+ start i)))
                            (loop (+ i 1)))))))
       (loop 0))))
 
@@ -957,7 +1028,8 @@
                                (loop (+ i 1)))))))
           (loop 0)))
       (let* ((all-vecs (cons vec vecs))
-             (len (vector-length vec))
+             (lengths (map vector-length all-vecs))
+             (len (apply min lengths))
              (new-vec (make-vector len #f)))
         (letrec ((loop (lambda (i)
                          (if (= i len)
@@ -977,8 +1049,9 @@
                                (proc (vector-ref vec i))
                                (loop (+ i 1)))))))
           (loop 0)))
-      (let ((all-vecs (cons vec vecs))
-            (len (vector-length vec)))
+      (let* ((all-vecs (cons vec vecs))
+             (lengths (map vector-length all-vecs))
+             (len (apply min lengths)))
         (letrec ((loop (lambda (i)
                          (if (= i len)
                              (void)
@@ -1001,8 +1074,11 @@
       ""
       (string-append (code->string (char->integer (car lst))) (list->string (cdr lst)))))
 
-(define (string-copy str)
-  (string-append str ""))
+(define (string-copy str . args)
+  (let* ((len (string-length str))
+         (start (if (null? args) 0 (car args)))
+         (end (if (or (null? args) (null? (cdr args))) len (cadr args))))
+    (substring str start end)))
 
 (define (substring str start end)
   (%bytevector-slice->string str start end))

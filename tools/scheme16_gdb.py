@@ -77,7 +77,7 @@ def decode_value(val):
 
 def decode_value_inner(val, visited, depth):
     # Ensure it's treated as a signed 64-bit integer
-    val = int(val)
+    val = int(val) & 0xffffffffffffffff
     if val & (1 << 63):
         val -= (1 << 64)
         
