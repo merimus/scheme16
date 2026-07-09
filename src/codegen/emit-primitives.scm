@@ -517,7 +517,7 @@
                      '(movq (offset -9 %rsi) %r10)
                      '(shrq (imm 4) %r10)
                      '(addq %r10 %r11)
-                     '(addq (imm 8) %r11)
+                     '(addq (imm 24) %r11)
                      '(movq %r15 %rax)
                      '(addq %r11 %rax)
                      '(cmpq %r14 %rax)

@@ -434,8 +434,7 @@
                               (display "    .balign 8\n" port)
                               ;; String header
                               (let* ((len (string-length str))
-                                     (aligned-len (round-up-8 len))
-                                     (header (+ (* aligned-len 16) 2))) ;; TYPE_STRING = 2
+                                     (header (+ (* len 16) 2))) ;; TYPE_STRING = 2
                                 (display "    .quad " port)
                                 (display header port)
                                 (display "\n" port))

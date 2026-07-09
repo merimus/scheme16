@@ -476,7 +476,7 @@ intptr_t allocate_string(const char* str) {
         exit(1);
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((aligned_len << HEAP_TYPE_SHIFT) | TYPE_STRING);
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
     
     memset(free_ptr + 8, 0, aligned_len);
     strcpy((char*)(free_ptr + 8), str);
@@ -490,30 +490,50 @@ intptr_t allocate_string(const char* str) {
 
 
 intptr_t scheme_string_append(intptr_t str1_val, intptr_t str2_val) {
-    const char* str1 = (const char*)(str1_val - 1);
-    const char* str2 = (const char*)(str2_val - 1);
-    int len1 = strlen(str1);
-    int len2 = strlen(str2);
+    uint64_t header1 = *(uint64_t*)(str1_val - 9);
+    uint64_t header2 = *(uint64_t*)(str2_val - 9);
+    int len1 = GET_PAYLOAD_SIZE(header1);
+    int len2 = GET_PAYLOAD_SIZE(header2);
     
-    char* buf = malloc(len1 + len2 + 1);
-    if (!buf) {
-        fprintf(stderr, "Fatal: malloc failed in scheme_string_append\n");
+    int total_len = len1 + len2;
+    int aligned_len = ((total_len + 1) + 7) & ~7;
+    int total_bytes = 8 + aligned_len;
+    
+    uint8_t* free_ptr = r15;
+    if (free_ptr + total_bytes > nursery_end) {
+        fprintf(stderr, "Fatal: Nursery overflow in string-append!\n");
         exit(1);
     }
-    strcpy(buf, str1);
-    strcat(buf, str2);
     
-    intptr_t res = allocate_string(buf);
-    free(buf);
-    return res;
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)total_len << HEAP_TYPE_SHIFT) | TYPE_STRING);
+    uint8_t* dest = free_ptr + 8;
+    
+    memcpy(dest, (const void*)(str1_val - 1), len1);
+    memcpy(dest + len1, (const void*)(str2_val - 1), len2);
+    dest[total_len] = '\0';
+    
+    r15 = free_ptr + total_bytes;
+    return (intptr_t)dest | HEAP_PTR_TAG;
 }
 
 intptr_t scheme_code_to_string(intptr_t code_val) {
     long code = code_val >> 3;
-    char buf[2];
-    buf[0] = (char)code;
-    buf[1] = '\0';
-    return allocate_string(buf);
+    uint8_t* free_ptr = r15;
+    int len = 1;
+    int aligned_len = ((len + 1) + 7) & ~7;
+    int total_bytes = 8 + aligned_len;
+    
+    if (free_ptr + total_bytes > nursery_end) {
+        fprintf(stderr, "Fatal: Nursery overflow in scheme_code_to_string!\n");
+        exit(1);
+    }
+    
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
+    free_ptr[8] = (char)code;
+    free_ptr[9] = '\0';
+    
+    r15 = free_ptr + total_bytes;
+    return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
 }
 
 intptr_t scheme_bytevector_slice_to_string(intptr_t bv_val, intptr_t start_val, intptr_t end_val) {
@@ -541,7 +561,7 @@ intptr_t scheme_bytevector_slice_to_string(intptr_t bv_val, intptr_t start_val, 
         }
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)aligned_len << HEAP_TYPE_SHIFT) | TYPE_STRING);
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
     memset(free_ptr + 8, 0, aligned_len);
     memcpy(free_ptr + 8, bv + start, len);
     
@@ -1004,16 +1024,22 @@ const char* get_symbol_name(intptr_t sym) {
 intptr_t scheme_symbol_to_string(intptr_t sym) {
     const char* name = get_symbol_name(sym);
     int len = strlen(name);
-    int payload_words = (len + 8) / 8;
-    int total_bytes = (payload_words + 1) * 8;
+    int aligned_len = ((len + 1) + 7) & ~7;
+    int total_bytes = 8 + aligned_len;
+    
+    if (r15 + total_bytes > nursery_end) {
+        fprintf(stderr, "Fatal: Nursery overflow in scheme_symbol_to_string!\n");
+        exit(1);
+    }
     
     uint64_t* str_obj = (uint64_t*)r15;
-    uint64_t header = ((uint64_t)(payload_words * 8) << HEAP_TYPE_SHIFT) | TYPE_STRING;
+    uint64_t header = ((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING;
     str_obj[0] = header;
     char* dest = (char*)&str_obj[1];
+    memset(dest, 0, aligned_len);
     strcpy(dest, name);
     
-    intptr_t res = (intptr_t)&str_obj[1] | HEAP_PTR_TAG;
+    intptr_t res = (intptr_t)dest | HEAP_PTR_TAG;
     r15 += total_bytes;
     return res;
 }
@@ -1024,14 +1050,20 @@ intptr_t scheme_string_to_symbol(intptr_t str) {
 }
 
 intptr_t scheme_string_length(intptr_t str) {
-    const char* s = (const char*)(str - 1);
-    int len = strlen(s);
+    uint64_t header = *(uint64_t*)(str - 9);
+    uint64_t len = GET_PAYLOAD_SIZE(header);
     return (intptr_t)(len << 3);
 }
 
 intptr_t scheme_string_ref_int(intptr_t str, intptr_t k) {
     const char* s = (const char*)(str - 1);
     int index = k >> 3;
+    uint64_t header = *(uint64_t*)(str - 9);
+    uint64_t len = GET_PAYLOAD_SIZE(header);
+    if (index < 0 || index >= len) {
+        fprintf(stderr, "Fatal: string-ref index %d out of bounds (len %ld)\n", index, (long)len);
+        exit(1);
+    }
     return (intptr_t)((uint8_t)s[index] << 3);
 }
 
@@ -1039,6 +1071,12 @@ intptr_t scheme_string_set_int(intptr_t str, intptr_t k, intptr_t char_code) {
     char* s = (char*)(str - 1);
     int index = k >> 3;
     char val = (char)(char_code >> 3);
+    uint64_t header = *(uint64_t*)(str - 9);
+    uint64_t len = GET_PAYLOAD_SIZE(header);
+    if (index < 0 || index >= len) {
+        fprintf(stderr, "Fatal: string-set! index %d out of bounds (len %ld)\n", index, (long)len);
+        exit(1);
+    }
     s[index] = val;
     return 19; // void
 }
@@ -1555,8 +1593,11 @@ int is_char(intptr_t val) {
 }
 
 uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
-    if (type == TYPE_BYTEVECTOR || type == TYPE_STRING) { // Bytevector & String: align size to 8-byte boundary
+    if (type == TYPE_BYTEVECTOR) {
         return (payload_size + 7) & ~7;
+    }
+    if (type == TYPE_STRING) {
+        return ((payload_size + 1) + 7) & ~7;
     }
     return payload_size;
 }
