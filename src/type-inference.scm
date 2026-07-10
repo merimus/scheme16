@@ -10,7 +10,9 @@
           infer-types-expr
           collect-ast-metadata
           infer-letrec-parameter-types-worklist
-          infer-and-collect-var-types)
+          infer-and-collect-var-types
+          set-global-inferred-types!
+          get-global-inferred-types)
   (import (scheme base) (scheme cxr) (scheme write) (srfi 69))
   (begin
     (define (env-set env var val)
@@ -22,6 +24,10 @@
       (if (null? lst)
           init
           (fold proc (proc (car lst) init) (cdr lst))))
+
+    (define shared-inferred-types '())
+    (define (set-global-inferred-types! types) (set! shared-inferred-types types))
+    (define (get-global-inferred-types) shared-inferred-types)
 
     ;; 1. Type Lattice Representation
     ;; We represent a type as a subset (list) of all possible primitive types.

@@ -1145,12 +1145,15 @@
          (set! active-inlines '())
          (set! global-local-procs '())
          (let ((simplified (simplify-rec ast extended-init-env)))
-           (let ((out (open-output-file "build/simplified-types.scm")))
-             (if out
-                 (begin
-                   (write (append global-solved-parameter-types init-type-env) out)
-                   (newline out)
-                   (close-port out))
-                 #f))
+           (let ((inferred (append global-solved-parameter-types init-type-env)))
+             (set-global-inferred-types! inferred)
+             (let ((out (open-output-file "build/simplified-types.scm")))
+               (if out
+                   (begin
+                     (write inferred out)
+                     (newline out)
+                     (close-port out))
+                   #f)))
            simplified))))
-))
+  )
+)
