@@ -19,20 +19,22 @@
                  (let ((curr (assoc sym acc)))
                    (if curr
                        (begin
-                         (set-cdr! curr (cons (cons caller tail?) (cdr curr)))
+                         (set-cdr! curr (cons (cons caller #f) (cdr curr)))
                          acc)
-                       (cons (list sym (cons caller tail?)) acc)))))
+                       (cons (list sym (cons caller #f)) acc)))))
 
               ((eq? tag 'App)
                (let ((proc (cadr ast))
                      (args (caddr ast)))
                  (if (and tail? (pair? proc) (eq? (car proc) 'Var))
-                     (let* ((sym (cadr proc))
-                            (new-acc (analyze-refs proc #t caller acc)))
-                       (let ((curr (assoc sym new-acc)))
-                         (if curr
-                             (set-cdr! curr (cons (cons caller #t) (cdr curr))))
-                         (fold (lambda (x a) (analyze-refs x #f caller a)) new-acc args)))
+                     (let ((sym (cadr proc)))
+                       (let ((curr (assoc sym acc)))
+                         (let ((new-acc (if curr
+                                            (begin
+                                              (set-cdr! curr (cons (cons caller #t) (cdr curr)))
+                                              acc)
+                                            (cons (list sym (cons caller #t)) acc))))
+                           (fold (lambda (x a) (analyze-refs x #f caller a)) new-acc args))))
                      (let ((new-acc (analyze-refs proc #f caller acc)))
                        (fold (lambda (x a) (analyze-refs x #f caller a)) new-acc args)))))
 
