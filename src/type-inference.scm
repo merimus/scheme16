@@ -255,122 +255,131 @@
     ;; Will map variables to their inferred types.
     ;; type-env is a list of (var-name . type) pairs.
     
-    (define (infer-types-expr expr env)
-      (cond
-        ((not (pair? expr)) type-top)
-        (else
-         (let ((tag (car expr)))
-           (cond
-             ((memq tag '(Int Flonum Bool Char LitStr Null LitSym))
-              (type-of-literal expr))
-             
-             ((eq? tag 'Var)
-              (let ((name (cadr expr)))
-                (let ((binding (assq name env)))
-                  (if binding
-                      (cdr binding)
-                      type-top))))
-             
-             ((eq? tag 'Let)
-              (let ((bindings (cadr expr))
-                    (body (caddr expr)))
-                ;; Compute the types of bound values first
-                (let ((new-env (fold (lambda (b acc-env)
-                                       (let ((name (car b))
-                                             (val (cadr b)))
-                                         (let ((val-type (infer-types-expr val acc-env)))
-                                           (cons (cons name val-type) acc-env))))
-                                     env
-                                     bindings)))
-                  (infer-types-expr body new-env))))
-             
-             ((eq? tag 'Letrec)
-              (let ((bindings (cadr expr))
-                    (body (caddr expr)))
-                ;; For Letrec, values can be mutually recursive.
-                ;; We initially bind all vars to type-top, then infer their values.
-                (let* ((initial-env (fold (lambda (b acc-env)
-                                            (cons (cons (car b) type-top) acc-env))
-                                          env
-                                          bindings))
-                       (new-env (fold (lambda (b acc-env)
-                                        (let ((name (car b))
-                                              (val (cadr b)))
-                                          (let ((val-type (infer-types-expr val acc-env)))
-                                            (env-set acc-env name val-type))))
-                                      initial-env
-                                      bindings)))
-                  (infer-types-expr body new-env))))
-             
-             ((eq? tag 'If)
-              (let ((test (cadr expr))
-                    (consequent (caddr expr))
-                    (alternate (cadddr expr)))
-                (let ((pred (extract-type-predicate test)))
-                  (if pred
-                      (let* ((var-name (car pred))
-                             (target-type (cdr pred))
-                             (old-type (cdr (or (assq var-name env) (cons var-name type-top))))
-                             (consequent-env (env-set env var-name (type-intersection old-type target-type)))
-                             (alternate-env (env-set env var-name (type-difference old-type target-type))))
-                        (type-union (infer-types-expr consequent consequent-env)
-                                    (infer-types-expr alternate alternate-env)))
-                      (type-union (infer-types-expr consequent env)
-                                  (infer-types-expr alternate env))))))
-             
-             ((eq? tag 'Lambda)
-              type-procedure)
-             
-             ((eq? tag 'LambdaRest)
-              type-procedure)
-             
-             ((memq tag '(Plus Minus Times Quotient Remainder Modulo FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref))
-              type-fixnum)
-             
-             ((memq tag '(FlPlus FlMinus FlTimes FlDiv IntegerToFlonum))
-              type-flonum)
-             
-             ((memq tag '(IntegerToChar))
-              type-char)
+    (define (infer-types-expr expr env . opt-bindings)
+      (let ((bindings (if (null? opt-bindings) '() (car opt-bindings))))
+        (cond
+          ((not (pair? expr)) type-top)
+          (else
+           (let ((tag (car expr)))
+             (cond
+               ((memq tag '(Int Flonum Bool Char LitStr Null LitSym))
+                (type-of-literal expr))
+               
+               ((eq? tag 'Var)
+                (let ((name (cadr expr)))
+                  (let ((local-cell (assq name bindings)))
+                    (if local-cell
+                        (infer-types-expr (cdr local-cell) env bindings)
+                        (let ((binding (assq name env)))
+                          (if binding
+                              (cdr binding)
+                              type-top))))))
+               
+               ((eq? tag 'Let)
+                (let ((bindings-nodes (cadr expr))
+                      (body (caddr expr)))
+                  (let* ((new-bindings (fold (lambda (b acc-bindings)
+                                               (cons (cons (car b) (cadr b)) acc-bindings))
+                                             bindings
+                                             bindings-nodes))
+                         (new-env (fold (lambda (b acc-env)
+                                          (let ((name (car b))
+                                                (val (cadr b)))
+                                            (let ((val-type (infer-types-expr val acc-env bindings)))
+                                              (cons (cons name val-type) acc-env))))
+                                        env
+                                        bindings-nodes)))
+                    (infer-types-expr body new-env new-bindings))))
+               
+               ((eq? tag 'Letrec)
+                (let ((bindings-nodes (cadr expr))
+                      (body (caddr expr)))
+                  (let* ((new-bindings (fold (lambda (b acc-bindings)
+                                               (cons (cons (car b) (cadr b)) acc-bindings))
+                                             bindings
+                                             bindings-nodes))
+                         (initial-env (fold (lambda (b acc-env)
+                                              (cons (cons (car b) type-top) acc-env))
+                                            env
+                                            bindings-nodes))
+                         (new-env (fold (lambda (b acc-env)
+                                          (let ((name (car b))
+                                                (val (cadr b)))
+                                            (let ((val-type (infer-types-expr val acc-env bindings)))
+                                              (env-set acc-env name val-type))))
+                                        initial-env
+                                        bindings-nodes)))
+                    (infer-types-expr body new-env new-bindings))))
+               
+               ((eq? tag 'If)
+                (let ((test (cadr expr))
+                      (consequent (caddr expr))
+                      (alternate (cadddr expr)))
+                  (let ((pred (extract-type-predicate test)))
+                    (if pred
+                        (let* ((var-name (car pred))
+                               (target-type (cdr pred))
+                               (old-type (cdr (or (assq var-name env) (cons var-name type-top))))
+                               (consequent-env (env-set env var-name (type-intersection old-type target-type)))
+                               (alternate-env (env-set env var-name (type-difference old-type target-type))))
+                          (type-union (infer-types-expr consequent consequent-env bindings)
+                                      (infer-types-expr alternate alternate-env bindings)))
+                        (type-union (infer-types-expr consequent env bindings)
+                                    (infer-types-expr alternate env bindings))))))
+               
+               ((eq? tag 'Lambda)
+                type-procedure)
+               
+               ((eq? tag 'LambdaRest)
+                type-procedure)
+               
+               ((memq tag '(Plus Minus Times Quotient Remainder Modulo FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref))
+                type-fixnum)
+               
+               ((memq tag '(FlPlus FlMinus FlTimes FlDiv IntegerToFlonum))
+                type-flonum)
+               
+               ((memq tag '(IntegerToChar))
+                type-char)
 
-             ((memq tag '(StringToSymbol))
-              type-symbol)
+               ((memq tag '(StringToSymbol))
+                type-symbol)
 
-             ((memq tag '(SymbolToString))
-              type-string)
-             
-             ((memq tag '(Equal Less Greater LessEqual GreaterEqual FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq NullP PairP IntegerP FlonumP BooleanP SymbolP CharP VectorP BytevectorP ProcedureP PortP))
-              type-boolean)
+               ((memq tag '(SymbolToString))
+                type-string)
+               
+               ((memq tag '(Equal Less Greater LessEqual GreaterEqual FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq NullP PairP IntegerP FlonumP BooleanP SymbolP CharP VectorP BytevectorP ProcedureP PortP))
+                type-boolean)
 
-             ((eq? tag 'App)
-              (let ((op (cadr expr))
-                    (operands (caddr expr)))
-                (if (and (pair? op) (eq? (car op) 'Var))
-                    (let ((op-name (cadr op)))
-                      (or (lookup-primitive-signature op-name)
-                          (cond
-                            ((memq op-name '(+ - *))
-                             (let ((types (map (lambda (arg) (infer-types-expr arg env)) operands)))
-                               (let loop ((lst types) (all-fixnum? #t) (any-flonum? #f))
-                                 (cond
-                                   ((null? lst)
-                                    (cond
-                                      (any-flonum? type-flonum)
-                                      (all-fixnum? type-fixnum)
-                                      (else type-top)))
-                                   (else
-                                    (let ((t (car lst)))
-                                      (loop (cdr lst)
-                                            (and all-fixnum? (type-equal? t type-fixnum))
-                                            (or any-flonum? (type-subtype? t type-flonum)))))))))
-                            ((memq op-name '(quotient remainder modulo))
-                             type-fixnum)
-                            ((memq op-name '(= < > <= >=))
-                             type-boolean)
-                            (else type-top))))
-                    type-top)))
-             
-             (else type-top))))))
+               ((eq? tag 'App)
+                (let ((op (cadr expr))
+                      (operands (caddr expr)))
+                  (if (and (pair? op) (eq? (car op) 'Var))
+                      (let ((op-name (cadr op)))
+                        (or (lookup-primitive-signature op-name)
+                            (cond
+                              ((memq op-name '(+ - *))
+                               (let ((types (map (lambda (arg) (infer-types-expr arg env bindings)) operands)))
+                                 (let loop ((lst types) (all-fixnum? #t) (any-flonum? #f))
+                                   (cond
+                                     ((null? lst)
+                                      (cond
+                                        (any-flonum? type-flonum)
+                                        (all-fixnum? type-fixnum)
+                                        (else type-top)))
+                                     (else
+                                      (let ((t (car lst)))
+                                        (loop (cdr lst)
+                                              (and all-fixnum? (type-equal? t type-fixnum))
+                                              (or any-flonum? (type-subtype? t type-flonum)))))))))
+                              ((memq op-name '(quotient remainder modulo))
+                               type-fixnum)
+                              ((memq op-name '(= < > <= >=))
+                               type-boolean)
+                              (else type-top))))
+                      type-top)))
+               
+               (else type-top)))))))
 
     ;; 5. Single-Pass Metadata Gathering & Local Worklist Solver (Phase 3)
     
@@ -420,12 +429,13 @@
             (if cell
                 (set-cdr! cell (+ (cdr cell) 1))
                 (set! ref-counts (cons (cons var 1) ref-counts)))))
-        (define (add-call-site! proc-name args)
+        (define (add-call-site! proc-name args local-bindings)
           (let ((cell (assq proc-name call-sites)))
-            (if cell
-                (set-cdr! cell (cons args (cdr cell)))
-                (set! call-sites (cons (cons proc-name (list args)) call-sites)))))
-        (define (rec node)
+            (let ((entry (list args local-bindings)))
+              (if cell
+                  (set-cdr! cell (cons entry (cdr cell)))
+                  (set! call-sites (cons (cons proc-name (list entry)) call-sites))))))
+        (define (rec node local-bindings)
           (cond
             ((not (pair? node)) #f)
             (else
@@ -434,36 +444,40 @@
                  ((eq? tag 'Var)
                   (add-ref! (cadr node)))
                  ((eq? tag 'SetVar)
-                  (rec (caddr node)))
+                  (rec (caddr node) local-bindings))
                  ((eq? tag 'App)
                   (let ((op (cadr node))
                         (operands (caddr node)))
                     (if (and (pair? op) (eq? (car op) 'Var))
-                        (add-call-site! (cadr op) operands)
-                        (rec op))
-                    (for-each rec operands)))
+                        (add-call-site! (cadr op) operands local-bindings)
+                        (rec op local-bindings))
+                    (for-each (lambda (o) (rec o local-bindings)) operands)))
                  ((eq? tag 'Program)
-                  (for-each (lambda (b) (rec (cadr b))) (cadr node))
-                  (rec (caddr node)))
+                  (for-each (lambda (b) (rec (cadr b) local-bindings)) (cadr node))
+                  (rec (caddr node) local-bindings))
                  ((eq? tag 'Let)
-                  (for-each (lambda (b) (rec (cadr b))) (cadr node))
-                  (rec (caddr node)))
+                  (for-each (lambda (b) (rec (cadr b) local-bindings)) (cadr node))
+                  (let ((new-bindings (append (map (lambda (b) (cons (car b) (cadr b))) (cadr node))
+                                              local-bindings)))
+                    (rec (caddr node) new-bindings)))
                  ((eq? tag 'Letrec)
-                  (for-each (lambda (b) (rec (cadr b))) (cadr node))
-                  (rec (caddr node)))
+                  (for-each (lambda (b) (rec (cadr b) local-bindings)) (cadr node))
+                  (let ((new-bindings (append (map (lambda (b) (cons (car b) (cadr b))) (cadr node))
+                                              local-bindings)))
+                    (rec (caddr node) new-bindings)))
                  ((eq? tag 'Lambda)
-                  (rec (caddr node)))
+                  (rec (caddr node) local-bindings))
                  ((eq? tag 'LambdaRest)
-                  (rec (cadddr node)))
+                  (rec (cadddr node) local-bindings))
                  ((eq? tag 'If)
-                  (rec (cadr node))
-                  (rec (caddr node))
-                  (rec (cadddr node)))
+                  (rec (cadr node) local-bindings)
+                  (rec (caddr node) local-bindings)
+                  (rec (cadddr node) local-bindings))
                  ((eq? tag 'Begin)
-                  (for-each rec (cdr node)))
+                  (for-each (lambda (o) (rec o local-bindings)) (cdr node)))
                  (else
-                  (for-each rec (cdr node))))))))
-        (rec ast)
+                  (for-each (lambda (o) (rec o local-bindings)) (cdr node))))))))
+        (rec ast '())
         (cons ref-counts call-sites)))
 
     (define global-lifted-procedures '())
@@ -508,12 +522,16 @@
                                            (idx (list-index (lambda (x) (eq? x p)) params))
                                            (eval-env (append param-env outer-env))
                                            (old-type (cdr (assq p param-env)))
-                                           (new-type (fold (lambda (args acc-type)
-                                                             (if (< idx (length args))
-                                                                 (type-union acc-type (infer-types-expr (list-ref args idx) eval-env))
-                                                                 acc-type))
-                                                           type-bot
-                                                           call-sites-list)))
+                                           (new-type (if (null? call-sites-list)
+                                                         type-top
+                                                         (fold (lambda (entry acc-type)
+                                                                 (let ((args (car entry))
+                                                                       (bindings (cadr entry)))
+                                                                   (if (< idx (length args))
+                                                                       (type-union acc-type (infer-types-expr (list-ref args idx) eval-env bindings))
+                                                                       acc-type)))
+                                                               type-bot
+                                                               call-sites-list))))
                                       (if (not (type-equal? old-type new-type))
                                           (begin
                                             (let ((cell (assq p param-env)))
