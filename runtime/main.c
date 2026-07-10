@@ -367,7 +367,7 @@ void resume_all_threads() {
 #include <string.h>
 #include <errno.h>
 
-#define MAX_DYNAMIC_SYMBOLS 262144
+#define MAX_DYNAMIC_SYMBOLS 1048576
 char* dynamic_symbols[MAX_DYNAMIC_SYMBOLS];
 int dynamic_symbols_count = 0;
 

@@ -576,8 +576,12 @@
                                                     (let ((params (cadr node))
                                                           (body (caddr node)))
                                                       (let ((new-env (fold (lambda (p acc-env)
-                                                                             (add-type! p type-top)
-                                                                             (cons (cons p type-top) acc-env))
+                                                                             (let ((existing (assq p acc-env)))
+                                                                               (if existing
+                                                                                   acc-env
+                                                                                   (begin
+                                                                                     (add-type! p type-top)
+                                                                                     (cons (cons p type-top) acc-env)))))
                                                                            type-env
                                                                            params)))
                                                         (rec body new-env))))
@@ -586,13 +590,20 @@
                                                           (rest-param (caddr node))
                                                           (body (cadddr node)))
                                                       (let* ((new-env1 (fold (lambda (p acc-env)
-                                                                               (add-type! p type-top)
-                                                                               (cons (cons p type-top) acc-env))
+                                                                               (let ((existing (assq p acc-env)))
+                                                                                 (if existing
+                                                                                     acc-env
+                                                                                     (begin
+                                                                                       (add-type! p type-top)
+                                                                                       (cons (cons p type-top) acc-env)))))
                                                                              type-env
                                                                              params))
-                                                             (new-env (begin
-                                                                        (add-type! rest-param type-top)
-                                                                        (cons (cons rest-param type-top) new-env1))))
+                                                             (new-env (let ((existing (assq rest-param new-env1)))
+                                                                        (if existing
+                                                                            new-env1
+                                                                            (begin
+                                                                              (add-type! rest-param type-top)
+                                                                              (cons (cons rest-param type-top) new-env1))))))
                                                         (rec body new-env))))
                                                    ((eq? tag 'If)
                                                     (let ((test (cadr node))

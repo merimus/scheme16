@@ -2,6 +2,8 @@
   (export ast->lir expr->lir variable-unboxed?)
   (import (scheme base)
           (scheme process-context)
+          (scheme file)
+          (scheme read)
           (scheme write)
           (scheme match)
           (scheme cxr)
@@ -96,7 +98,12 @@
           (variable-unboxed-flonum? var)))
 
     (define (ast->lir expr env si ctx)
-      (set! global-var-types (infer-and-collect-var-types expr))
+      (let ((types-file "build/simplified-types.scm"))
+        (if (file-exists? types-file)
+            (let ((in (open-input-file types-file)))
+              (set! global-var-types (read in))
+              (close-port in))
+            (set! global-var-types (infer-and-collect-var-types expr))))
       (set! global-captured-vars (collect-captured-vars expr))
       (expr->lir expr env si ctx #f))
 
