@@ -113,14 +113,7 @@
                             ,(parse-body non-defs)))))))))
     (define (parse-fixed-args name expected-len args constructor)
       (if (= (length args) expected-len)
-          (let ((parsed (map parse args)))
-            (cond
-              ((= expected-len 0) (constructor))
-              ((= expected-len 1) (constructor (car parsed)))
-              ((= expected-len 2) (constructor (car parsed) (cadr parsed)))
-              ((= expected-len 3) (constructor (car parsed) (cadr parsed) (caddr parsed)))
-              ((= expected-len 4) (constructor (car parsed) (cadr parsed) (caddr parsed) (cadddr parsed)))
-              (else (error 'parse-fixed-args-unsupported-arity expected-len))))
+          (apply constructor (map parse args))
           (error (string->symbol (string-append "parse_" (symbol->string name) "_expects_" (number->string expected-len) "_args")) (cons name args))))
 
 

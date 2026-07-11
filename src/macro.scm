@@ -9,7 +9,7 @@
       (set-car! hygiene-table-box '()))
     (define (un-rename sym) (if (not (symbol? sym))
             sym
-            (let ((mapping (assoc sym (car hygiene-table-box))))
+            (let ((mapping (assq sym (car hygiene-table-box))))
               (if mapping
                   (un-rename (cdr mapping))
                   sym))))
@@ -26,7 +26,7 @@
     (define (transpose-matches elem-pat matches literals) (let ((vars (pattern-vars elem-pat literals)))
           (map (lambda (v)
                  (cons v (map (lambda (m)
-                                (let ((cell (assoc v m)))
+                                (let ((cell (assq v m)))
                                   (if cell (cdr cell) '())))
                               (reverse matches))))
                vars)))
@@ -82,7 +82,7 @@
                 (lambda (t binds in-quote)
                   (cond
                     ((symbol? t)
-                     (let ((binding (assoc t binds)))
+                     (let ((binding (assq t binds)))
                        (if binding
                            (cdr binding)
                            (if in-quote
@@ -100,12 +100,12 @@
                                                                    (if (null? vs)
                                                                        '()
                                                                        (let ((v (car vs)))
-                                                                         (if (assoc v binds)
+                                                                         (if (assq v binds)
                                                                              (cons v (filter-vars (cdr vs)))
                                                                              (filter-vars (cdr vs))))))))
                                              (filter-vars raw-vars)))
                                  (lists (map (lambda (v)
-                                               (let ((cell (assoc v binds)))
+                                               (let ((cell (assq v binds)))
                                                  (if cell (cdr cell) '())))
                                              sub-vars)))
                             (if (or (null? lists) (null? (car lists)))
@@ -564,7 +564,7 @@
                              (rename-proc (lambda (sym)
                                             (if (not (symbol? sym))
                                                 sym
-                                                (let ((already (assoc sym (car rename-table-box))))
+                                                (let ((already (assq sym (car rename-table-box))))
                                                   (if already
                                                       (cdr already)
                                                       (let ((renamed (gensym)))

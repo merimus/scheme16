@@ -42,24 +42,7 @@
                    (list pivot)
                    (sort-intervals (filter (lambda (x) (>= (cadr x) (cadr pivot))) (cdr lst))))))))
 
-    ;; Extract all unique symbolic variables from LIR instructions
-    (define (collect-vars instructions)
-      (let ((vars '()))
-        (letrec ((scan (lambda (x)
-                         (cond
-                           ((null? x) #f)
-                           ((pair? x)
-                            (cond
-                              ((and (eq? (car x) 'var)
-                                    (pair? (cdr x))
-                                    (or (symbol? (cadr x)) (pair? (cadr x)))
-                                    (pair? (cddr x)))
-                               (set! vars (cons (cadr x) vars)))
-                              (else
-                               (scan (car x))
-                               (scan (cdr x)))))))))
-          (scan instructions)
-          (remove-duplicates vars))))
+
 
     ;; Calculate the frame size from LIR instructions (max stack offset encountered)
     (define (calculate-frame-size-from-lir instructions init-si)
@@ -91,7 +74,7 @@
                      (all-vars (collect-vars-from-insn insn))
                      (vars (filter (lambda (v) (member v locals)) all-vars)))
                 (for-each (lambda (v)
-                            (let ((existing (assoc v intervals)))
+                            (let ((existing (assq v intervals)))
                               (if existing
                                   (set-car! (cddr existing) idx)
                                   (set! intervals (cons (list v idx idx) intervals)))))
@@ -211,10 +194,10 @@
                                          (pair? (cddr x)))
                                     (let* ((sym (cadadr x))
                                            (reg (caddr x))
-                                           (b-local-reg (assoc sym allocations))
-                                           (b-local-slot (assoc sym slots))
-                                           (b-parent (assoc sym parent-mappings))
-                                           (b-global (assoc sym global-mappings)))
+                                           (b-local-reg (assq sym allocations))
+                                           (b-local-slot (assq sym slots))
+                                           (b-parent (assq sym parent-mappings))
+                                           (b-global (assq sym global-mappings)))
                                       (cond
                                         (b-local-reg
                                          (cdr b-local-reg))
@@ -233,10 +216,10 @@
                                          (or (symbol? (cadr x)) (pair? (cadr x)))
                                          (pair? (cddr x)))
                                     (let* ((sym (cadr x))
-                                           (b-local-reg (assoc sym allocations))
-                                           (b-local-slot (assoc sym slots))
-                                           (b-parent (assoc sym parent-mappings))
-                                           (b-global (assoc sym global-mappings)))
+                                           (b-local-reg (assq sym allocations))
+                                           (b-local-slot (assq sym slots))
+                                           (b-parent (assq sym parent-mappings))
+                                           (b-global (assq sym global-mappings)))
                                       (cond
                                         (b-local-reg
                                          (cdr b-local-reg))
@@ -311,7 +294,7 @@
 
     ;; Lower symbolic LIR variables to physical registers or stack slots, patching instruction frame sizes
     (define (lower-symbolic-lir instructions init-si parent-lowered-mappings-box global-lowered-mappings-box captured-vars parameter-vars unboxed?)
-      (let* ((all-vars (remove-duplicates (collect-vars instructions)))
+      (let* ((all-vars (remove-duplicates (collect-vars-from-insn instructions)))
              (parameter-mappings (let loop ((as parameter-vars) (idx 0))
                                    (if (null? as)
                                        '()
@@ -325,7 +308,7 @@
                                         (if (and cell (car cell))
                                             (car cell)
                                             '()))))
-             (locals (filter (lambda (v) (not (assoc v parent-mappings))) all-vars))
+             (locals (filter (lambda (v) (not (assq v parent-mappings))) all-vars))
              
              ;; 1. Analyze liveness
              (intervals (analyze-liveness instructions locals))

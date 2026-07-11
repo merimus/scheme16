@@ -127,7 +127,18 @@
 
     (define (is-operator? sym name)
       (or (eq? sym name)
-          (eq? sym (string->symbol (string-append "lib_scheme_base_" (symbol->string name))))))
+          (case name
+            ((+) (eq? sym 'lib_scheme_base_+))
+            ((-) (eq? sym 'lib_scheme_base_-))
+            ((*) (eq? sym 'lib_scheme_base_*))
+            ((/) (eq? sym 'lib_scheme_base_/))
+            ((=) (eq? sym 'lib_scheme_base_=))
+            ((<) (eq? sym 'lib_scheme_base_<))
+            ((>) (eq? sym 'lib_scheme_base_>))
+            ((<=) (eq? sym 'lib_scheme_base_<=))
+            ((>=) (eq? sym 'lib_scheme_base_>=))
+            (else
+             (eq? sym (string->symbol (string-append "lib_scheme_base_" (symbol->string name))))))))
 
     (define (lib-prefixed? sym)
       (let* ((str (symbol->string sym))

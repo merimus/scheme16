@@ -16,7 +16,7 @@
             (cond
               ((eq? tag 'Var)
                (let ((sym (cadr ast)))
-                 (let ((curr (assoc sym acc)))
+                 (let ((curr (assq sym acc)))
                    (if curr
                        (begin
                          (set-cdr! curr (cons (cons caller #f) (cdr curr)))
@@ -28,7 +28,7 @@
                      (args (caddr ast)))
                  (if (and tail? (pair? proc) (eq? (car proc) 'Var))
                      (let ((sym (cadr proc)))
-                       (let ((curr (assoc sym acc)))
+                       (let ((curr (assq sym acc)))
                          (let ((new-acc (if curr
                                             (begin
                                               (set-cdr! curr (cons (cons caller #t) (cdr curr)))
@@ -142,7 +142,7 @@
                                        (let* ((partitioned
                                                (partition-list
                                                 (lambda (v)
-                                                  (let ((ref-info (assoc v refs)))
+                                                  (let ((ref-info (assq v refs)))
                                                     (if (not ref-info)
                                                         #f
                                                         (let ((ref-list (cdr ref-info)))

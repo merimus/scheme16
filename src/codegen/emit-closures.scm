@@ -10,7 +10,7 @@
                   (captured-bindings (filter (lambda (b)
                                                 (not (memq (cadr b) '(local-proc static-link-proc global-proc))))
                                               (map (lambda (fv-sym)
-                                                     (let ((b (assoc fv-sym env)))
+                                                     (let ((b (assq fv-sym env)))
                                                        (if b
                                                            b
                                                            (error 'codegen_unbound_variable fv-sym))))
@@ -67,7 +67,7 @@
                   (captured-bindings (filter (lambda (b)
                                                 (not (memq (cadr b) '(local-proc static-link-proc global-proc))))
                                               (map (lambda (fv-sym)
-                                                     (let ((b (assoc fv-sym env)))
+                                                     (let ((b (assq fv-sym env)))
                                                        (if b
                                                            b
                                                            (error 'codegen_unbound_variable fv-sym))))
@@ -119,7 +119,7 @@
     (('MakeClosure label fvs)
      (if (null? fvs)
          (let* ((static-closures-box (codegen-context-static-closures-list ctx))
-                (existing (assoc label (car static-closures-box))))
+                (existing (assq label (car static-closures-box))))
            (if existing
                (let ((static-lbl (cadr existing)))
                  (list (list 'leaq (list 'offset static-lbl '%rip) '%rax)
@@ -233,7 +233,7 @@
             (current-frame-size-in-words-box (codegen-context-frame-size ctx))
             (stackmaps-box (codegen-context-stackmaps ctx))
             (tail? (if (and tail? (eq? (car proc) 'Var))
-                       (let ((b (assoc (cadr proc) env)))
+                       (let ((b (assq (cadr proc) env)))
                          (if (and b (eq? (cadr b) 'local-proc))
                              #f
                              tail?))
@@ -309,7 +309,7 @@
               (list (list 'movq (list 'offset si '%rbp) '%rdi)
                     (list 'movq (list 'offset (- si 8) '%rbp) '%rsi))
               (let ((proc-si (- si 16))
-                    (b (assoc (cadr proc) env)))
+                    (b (assq (cadr proc) env)))
                 (if (and b (memq (cadr b) '(local-proc static-link-proc global-proc)))
                     (let* ((type (cadr b))
                            (lbl (caddr b))
@@ -375,7 +375,7 @@
                     (list 'c-call "report_call_error")
                     (list 'label label-done)))))
          (else
-          (let ((optimized-binding (and (eq? (car proc) 'Var) (assoc (cadr proc) env))))
+          (let ((optimized-binding (and (eq? (car proc) 'Var) (assq (cadr proc) env))))
             (if (and optimized-binding (memq (cadr optimized-binding) '(local-proc static-link-proc global-proc)))
                 (let* ((type (cadr optimized-binding))
                        (lbl (caddr optimized-binding)))
