@@ -1927,7 +1927,7 @@ void* scheme_thread_entry(void* arg) {
     self->stack_bottom = rbp_val;
     
     pthread_mutex_lock(&thread_table_mutex);
-    self->state = THREAD_RUNNING;
+    self->state = THREAD_BLOCKED;
     self->initialized = 1;
     pthread_mutex_unlock(&thread_table_mutex);
 
@@ -1936,6 +1936,8 @@ void* scheme_thread_entry(void* arg) {
         pthread_cond_wait(&resume_cond, &resume_mutex);
     }
     pthread_mutex_unlock(&resume_mutex);
+
+    __atomic_store_n(&self->state, THREAD_RUNNING, __ATOMIC_SEQ_CST);
     
     self->result = call_scheme_procedure(self->thunk);
     
