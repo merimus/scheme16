@@ -100,6 +100,8 @@
            (loop sorted-bindings '() si '())))))))
 
 (define (emit-cmp-branch jump-op left right label-target env si ctx)
+  (when (stats-enabled?)
+    (stats-increment-fused-branch!))
   (let ((imm-val (match right
                    (('Int val) (fixnum-immediate-string val))
                    (('Bool val) (if val 111 47))

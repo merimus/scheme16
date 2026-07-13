@@ -4,6 +4,7 @@
           (scheme cxr)
           (srfi 1)
           (scheme write)
+          (scheme16 stats)
           (scheme16 compat))
   (begin
 
@@ -160,7 +161,10 @@
                                          (if (null? removed)
                                              kept
                                              (loop kept))))))
-                        (loop candidates)))
+                        (let ((res (loop candidates)))
+                          (when (stats-enabled?)
+                            (for-each (lambda (_) (stats-increment-contified!)) res))
+                          res)))
                      (new-contified (append contified-syms contified-vars)))
                 (letrec ((trans-bindings
                           (lambda (bs)

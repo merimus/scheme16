@@ -69,6 +69,11 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
 - **Step 43**: Lexical Scope-Aware Stack Depth Analysis & JoinLabel Stack Offset Alignment. Refactored the `max-stack-depth` analysis pass to carry a lexical environment mapping JoinLabels to their target stack indexes. This aligned the analysis pass with code generation's parameter collision avoidance offsets (`eval-si = min-p-val - 8`), eliminating compile-time stack overflows and stabilizing the compiler under self-hosting bootstrap, while passing all E2E, unit, and chibi compliance test suites.
 - **Step 44**: Vector-Backed Record Representation Optimization & Tail-Call Stack Parameter Collision Resolution. Refactored `define-record-type` in `base.sld` to represent records as flat vectors, mapping accessors and mutators to $O(1)$ static indices calculated during macro expansion. Resolved a tail-call stack parameters collision bug in `ast-lir.scm` (`emit-anf-app-args-setup-lir`) by evaluating stack arguments into temporary stack locations before copying them to the target tail-call stack offsets. Added `length` and `vector` to compiler wrapped template to support stdin compilation. Achieved **3.7X speedup on the wc benchmark** (reduced from 243.2s down to **66.08s** / 33.05s real time), while maintaining 100% 3-stage self-hosting fixed-point binary equivalence and passing all E2E, unit, parallel multi-threaded, and compliance test suites.
 - **Step 46**: Standards-Compliant Variadic Procedures, vector-length Arity Fix & Byte-Level Nursery Sizing. Refactored standard library procedures (`for-each`, `max`, `min`, `member`, `assoc`, `vector-copy`, `string-copy`, `vector-fill!`, `vector-map`, `vector-for-each`) in `src/scheme/base.scm` to fully support R7RS variadic and optional arguments. Corrected a primitive arity registration bug in `src/scheme16/primitives.scm` where `vector-length` was incorrectly registered with arity 2 instead of 1. Upgraded `AllocateRawNurseryObject` LIR compiler code in `src/codegen/emit-primitives.scm` and the compiler's stdin wrapping template in `src/compile.scm` to size and track bytevectors at the byte level rather than the word level, fixing the eof-object truncation bug in bytevector input ports. Added comprehensive unit tests to `tests/test-r7rs-symbols.scm`, passing all integration, parallel concurrency, and compliance tests under a full 3-stage bootstrapped fixed-point binary equivalence pipeline.
+- **Step 47**: Compiler Optimization and Inlining Statistics. Implemented the `--stats` command line flag to collect and report detailed compiler optimization and code generation metrics, including:
+  - Boxed vs. unboxed flonum arithmetic and comparison operations.
+  - JoinLabel jumps and contified local procedure calls.
+  - Direct call optimizations, closure/heap allocations, and lambda lifts.
+- **Step 48**: Fixed nursery overflow by proactively invoking `collect-garbage` before parsing command line arguments. Addressed the C reader nursery allocation crash on large nursery bounds (e.g. 64MB) by triggering GC from Scheme right before invoking `(command-line)`. Introduced standard R7RS `cond-expand` to define `collect-garbage` as a no-op when executing under the Gauche host compiler.
 
 ---
 
@@ -477,6 +482,20 @@ During stress testing of nested exception handlers inside concurrent thread loop
 - **Unit and E2E Tests**: 100% of all 147 E2E integration tests pass.
 - **Gabriel & Parallel Benchmarks**: All 20 benchmarks pass flawlessly under both `SCHEME16_GC_VALIDATE=1` and `SCHEME16_GC_POISON=1` modes.
 
+---
 
+## 25. Compiler Optimization and Inlining Statistics (`--stats`)
 
+To support optimization profiling and TCO/inlining validation, we implemented a dedicated statistics-tracking system.
 
+### 1. Enabling Stats
+Compile and run with the `--stats` flag:
+```bash
+./build/stage3 --stats < input.scm > output.s
+```
+
+### 2. Guide to Adding New Stats
+When implementing additional compiler optimizations (e.g. constant folding, loop unrolling, etc.):
+1. **Extend stats library**: Add new counter symbols, setters, and increment helper functions in [src/scheme16/stats.scm](file:///usr/local/google/home/merimus/gemini/scheme16/src/scheme16/stats.scm).
+2. **Increment in compiler passes**: Call `(stats-increment-xxx!)` at optimization sites in the compiler passes (e.g. `src/simplify.scm`, `src/codegen/ast-lir.scm`, `src/codegen/emit-*.scm`).
+3. **Update dump format**: Update `stats-dump` in [src/scheme16/stats.scm](file:///usr/local/google/home/merimus/gemini/scheme16/src/scheme16/stats.scm) to print the new metrics.

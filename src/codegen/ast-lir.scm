@@ -8,6 +8,7 @@
           (scheme match)
           (scheme cxr)
           (scheme16 compat)
+          (scheme16 stats)
           (srfi 1)
           (codegen stackmap)
           (codegen context)
@@ -732,6 +733,8 @@
 
 
     (define (emit-fl-binop-unboxed-lir op-insn left right env si ctx dest-xmm)
+      (when (stats-enabled?)
+        (stats-increment-unboxed-flonum-op!))
       (append
         (expr->flonum-lir left env si ctx '%xmm2)
         (expr->flonum-lir right env si ctx '%xmm1)
@@ -742,6 +745,8 @@
                   '(comment "unboxed result in %xmm0")))))
 
     (define (emit-fl-binop-lir op-insn left right env si ctx)
+      (when (stats-enabled?)
+        (stats-increment-boxed-flonum-op!))
       (let ((asid ((codegen-context-asid-generator ctx) 'flonum))
             (label (gensym))
             (current-frame-size-in-words-box (codegen-context-frame-size ctx)))
