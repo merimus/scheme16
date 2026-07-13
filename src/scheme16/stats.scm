@@ -65,6 +65,8 @@
         (display "             COMPILER OPTIMIZATION STATS\n" err)
         (display "==================================================\n" err)
         (display "Contified Local Procedures:    " err) (display (stats-get-contified) err) (newline err)
+        (display "Raw Unboxed Flonum Ops Box:    " err) (display (car unboxed-flonum-ops-box) err) (newline err)
+        (display "Raw Boxed Flonum Ops Box:      " err) (display (car boxed-flonum-ops-box) err) (newline err)
         (display "Unboxed Flonum Operations:     " err) (display (stats-get-unboxed-flonum-ops) err) (newline err)
         (display "Boxed Flonum Operations:       " err) (display (stats-get-boxed-flonum-ops) err) (newline err)
         (display "Fused Comparison Branches:     " err) (display (stats-get-fused-branches) err) (newline err)

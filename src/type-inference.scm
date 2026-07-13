@@ -55,42 +55,110 @@
     
     ;; 2. Lattice Operations
     
-    (define (type-member x lst)
+    (define (extract-vector-element-type t)
+      (cond
+        ((null? t) #f)
+        ((eq? (car t) 'vector) type-top)
+        ((and (pair? (car t)) (eq? (caar t) 'vector)) (cdar t))
+        (else (extract-vector-element-type (cdr t)))))
+
+    (define (remove-vector-types t)
+      (cond
+        ((null? t) '())
+        ((or (eq? (car t) 'vector) (and (pair? (car t)) (eq? (caar t) 'vector)))
+         (remove-vector-types (cdr t)))
+        (else (cons (car t) (remove-vector-types (cdr t))))))
+
+    (define (flat-type-member x lst)
       (cond
         ((null? lst) #f)
         ((eq? x (car lst)) #t)
-        (else (type-member x (cdr lst)))))
+        (else (flat-type-member x (cdr lst)))))
 
-    (define (type-union t1 t2)
+    (define (flat-type-union t1 t2)
       (cond
         ((null? t1) t2)
-        ((type-member (car t1) t2)
-         (type-union (cdr t1) t2))
+        ((flat-type-member (car t1) t2)
+         (flat-type-union (cdr t1) t2))
         (else
-         (cons (car t1) (type-union (cdr t1) t2)))))
+         (cons (car t1) (flat-type-union (cdr t1) t2)))))
+
+    (define (flat-type-intersection t1 t2)
+      (cond
+        ((null? t1) '())
+        ((flat-type-member (car t1) t2)
+         (cons (car t1) (flat-type-intersection (cdr t1) t2)))
+        (else
+         (flat-type-intersection (cdr t1) t2))))
+
+    (define (flat-type-difference t1 t2)
+      (cond
+        ((null? t1) '())
+        ((flat-type-member (car t1) t2)
+         (flat-type-difference (cdr t1) t2))
+        (else
+         (cons (car t1) (flat-type-difference (cdr t1) t2)))))
+
+    (define (type-union t1 t2)
+      (let ((non-v-union (flat-type-union (remove-vector-types t1) (remove-vector-types t2)))
+            (e1 (extract-vector-element-type t1))
+            (e2 (extract-vector-element-type t2)))
+        (cond
+          ((and (not e1) (not e2))
+           non-v-union)
+          ((not e1)
+           (if (equal? e2 type-top)
+               (cons 'vector non-v-union)
+               (cons (cons 'vector e2) non-v-union)))
+          ((not e2)
+           (if (equal? e1 type-top)
+               (cons 'vector non-v-union)
+               (cons (cons 'vector e1) non-v-union)))
+          (else
+           (if (or (equal? e1 type-top) (equal? e2 type-top))
+               (cons 'vector non-v-union)
+               (cons (cons 'vector (type-union e1 e2)) non-v-union))))))
     
     (define (type-intersection t1 t2)
-      (cond
-        ((null? t1) '())
-        ((type-member (car t1) t2)
-         (cons (car t1) (type-intersection (cdr t1) t2)))
-        (else
-         (type-intersection (cdr t1) t2))))
+      (let ((non-v-inter (flat-type-intersection (remove-vector-types t1) (remove-vector-types t2)))
+            (e1 (extract-vector-element-type t1))
+            (e2 (extract-vector-element-type t2)))
+        (cond
+          ((or (not e1) (not e2))
+           non-v-inter)
+          (else
+           (let ((merged-e (cond
+                             ((equal? e1 type-top) e2)
+                             ((equal? e2 type-top) e1)
+                             (else (type-intersection e1 e2)))))
+             (if (null? merged-e)
+                 non-v-inter
+                 (if (equal? merged-e type-top)
+                     (cons 'vector non-v-inter)
+                     (cons (cons 'vector merged-e) non-v-inter))))))))
     
     (define (type-difference t1 t2)
-      (cond
-        ((null? t1) '())
-        ((type-member (car t1) t2)
-         (type-difference (cdr t1) t2))
-        (else
-         (cons (car t1) (type-difference (cdr t1) t2)))))
+      (let ((non-v-diff (flat-type-difference (remove-vector-types t1) (remove-vector-types t2)))
+            (e1 (extract-vector-element-type t1))
+            (e2 (extract-vector-element-type t2)))
+        (cond
+          ((not e1)
+           non-v-diff)
+          ((not e2)
+           (if (equal? e1 type-top)
+               (cons 'vector non-v-diff)
+               (cons (cons 'vector e1) non-v-diff)))
+          (else
+           (let ((diff-e (cond
+                           ((equal? e2 type-top) '())
+                           ((equal? e1 type-top) (type-difference type-top e2))
+                           (else (type-difference e1 e2)))))
+             (if (null? diff-e)
+                 non-v-diff
+                 (cons (cons 'vector diff-e) non-v-diff)))))))
     
     (define (type-subtype? t1 t2)
-      (cond
-        ((null? t1) #t)
-        ((type-member (car t1) t2)
-         (type-subtype? (cdr t1) t2))
-        (else #f)))
+      (null? (type-difference t1 t2)))
     
     (define (type-equal? t1 t2)
       (and (type-subtype? t1 t2)
@@ -354,6 +422,15 @@
                ((memq tag '(SymbolToString))
                 type-string)
                
+               ((eq? tag 'VectorRef)
+                (let ((vec (cadr expr)))
+                  (let ((vec-type (infer-types-expr vec env bindings)))
+                    (let ((elem (extract-vector-element-type vec-type)))
+                      (or elem type-top)))))
+
+               ((eq? tag 'VectorSet)
+                type-top)
+
                ((memq tag '(Equal Less Greater LessEqual GreaterEqual FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq NullP PairP IntegerP FlonumP BooleanP SymbolP CharP VectorP BytevectorP ProcedureP PortP))
                 type-boolean)
 
@@ -362,27 +439,41 @@
                       (operands (caddr expr)))
                   (if (and (pair? op) (eq? (car op) 'Var))
                       (let ((op-name (cadr op)))
-                        (or (lookup-primitive-signature op-name)
-                            (cond
-                              ((memq op-name '(+ - *))
-                               (let ((types (map (lambda (arg) (infer-types-expr arg env bindings)) operands)))
-                                 (let loop ((lst types) (all-fixnum? #t) (any-flonum? #f))
-                                   (cond
-                                     ((null? lst)
+                        (cond
+                          ((eq? op-name 'make-vector)
+                           (if (>= (length operands) 2)
+                               (let ((fill-type (infer-types-expr (cadr operands) env bindings)))
+                                 (list (cons 'vector fill-type)))
+                               (list (cons 'vector type-boolean))))
+                          ((eq? op-name 'vector)
+                           (let ((union-type (fold type-union type-bot (map (lambda (arg) (infer-types-expr arg env bindings)) operands))))
+                             (list (cons 'vector union-type))))
+                          ((eq? op-name 'hide)
+                           (if (= (length operands) 2)
+                               (infer-types-expr (cadr operands) env bindings)
+                               type-top))
+                          (else
+                           (or (lookup-primitive-signature op-name)
+                               (cond
+                                 ((memq op-name '(+ - *))
+                                  (let ((types (map (lambda (arg) (infer-types-expr arg env bindings)) operands)))
+                                    (let loop ((lst types) (all-fixnum? #t) (any-flonum? #f))
                                       (cond
-                                        (any-flonum? type-flonum)
-                                        (all-fixnum? type-fixnum)
-                                        (else type-top)))
-                                     (else
-                                      (let ((t (car lst)))
-                                        (loop (cdr lst)
-                                              (and all-fixnum? (type-equal? t type-fixnum))
-                                              (or any-flonum? (type-subtype? t type-flonum)))))))))
-                              ((memq op-name '(quotient remainder modulo))
-                               type-fixnum)
-                              ((memq op-name '(= < > <= >=))
-                               type-boolean)
-                              (else type-top))))
+                                        ((null? lst)
+                                         (cond
+                                           (any-flonum? type-flonum)
+                                           (all-fixnum? type-fixnum)
+                                           (else type-top)))
+                                        (else
+                                         (let ((t (car lst)))
+                                           (loop (cdr lst)
+                                                 (and all-fixnum? (type-equal? t type-fixnum))
+                                                 (or any-flonum? (type-subtype? t type-flonum)))))))))
+                                 ((memq op-name '(quotient remainder modulo))
+                                  type-fixnum)
+                                 ((memq op-name '(= < > <= >=))
+                                  type-boolean)
+                                 (else type-top))))))
                       type-top)))
                
                (else type-top)))))))
