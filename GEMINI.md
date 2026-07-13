@@ -74,6 +74,7 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
   - JoinLabel jumps and contified local procedure calls.
   - Direct call optimizations, closure/heap allocations, and lambda lifts.
 - **Step 48**: Fixed nursery overflow by proactively invoking `collect-garbage` before parsing command line arguments. Addressed the C reader nursery allocation crash on large nursery bounds (e.g. 64MB) by triggering GC from Scheme right before invoking `(command-line)`. Introduced standard R7RS `cond-expand` to define `collect-garbage` as a no-op when executing under the Gauche host compiler.
+- **Step 49**: Parameterized Vector Type Inference & vector-ref Element Specialization. Extended type inference system to support parameterized vector types: `(vector . element-types)`. Implemented element type propagation for `VectorRef` and type inference for `make-vector`, `vector`, and `hide`. This allows the type solver to resolve vector element types and successfully specialize subsequent operations (like `+` on elements of homogeneous flonum/fixnum vectors) to unboxed arithmetic fast-paths (`FlPlus`/`Plus`) rather than generic boxed fallback calls. Verified compiler bootstrap and passed all compliance/E2E test suites.
 
 ---
 
