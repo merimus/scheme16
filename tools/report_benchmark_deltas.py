@@ -13,34 +13,43 @@ def parse_baseline(md_path):
     if len(lines) < 4:
         return {}, "Unknown Baseline"
 
-    # Header line 3
-    header_cols = [c.strip() for c in lines[2].split("|")[1:-1]]
+    baseline_data = {}
+    baseline_name = "Baseline in benchmark_results.md"
     
-    # Last complete numeric baseline row (commit 78199be)
+    parsed_long = False
+    for line in lines:
+        if line.strip().startswith("|") and "**" in line:
+            cols = [c.strip() for c in line.split("|")[1:-1]]
+            if len(cols) >= 2:
+                bench_name = cols[0].replace("`", "").strip()
+                val_str = cols[1].replace("**", "").replace("s", "").strip()
+                if re.match(r"^\d+(\.\d+)?$", val_str):
+                    baseline_data[bench_name] = float(val_str)
+                    parsed_long = True
+                    
+    if parsed_long:
+        return baseline_data, baseline_name
+
+    header_cols = [c.strip() for c in lines[2].split("|")[1:-1]]
     target_row = None
-    baseline_name = "Baseline"
     for line in reversed(lines):
         if line.strip().startswith("|") and "Scheme16" in line:
             cols = [c.strip() for c in line.split("|")[1:-1]]
             if len(cols) == len(header_cols):
-                # Count numeric entries
                 numeric_count = sum(1 for c in cols[1:] if re.match(r"^\d+(\.\d+)?$", c))
                 if numeric_count >= 15:
                     target_row = cols
                     baseline_name = cols[0]
                     break
-    
-    if not target_row:
-        return {}, "Unknown Baseline"
+    if target_row:
+        for bench_name, val_str in zip(header_cols[1:], target_row[1:]):
+            try:
+                baseline_data[bench_name] = float(val_str)
+            except ValueError:
+                pass
+        return baseline_data, baseline_name
 
-    baseline_data = {}
-    for bench_name, val_str in zip(header_cols[1:], target_row[1:]):
-        try:
-            baseline_data[bench_name] = float(val_str)
-        except ValueError:
-            pass
-
-    return baseline_data, baseline_name
+    return {}, "Unknown Baseline"
 
 def parse_latest_results(results_path):
     if not os.path.exists(results_path):
