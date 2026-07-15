@@ -14,6 +14,7 @@
           (codegen reg-alloc)
           (analysis)
           (srfi 1)
+          (srfi 69)
           (scheme16 ast-utils))
   (begin
     (define (string-ref-int str k)
@@ -66,7 +67,7 @@
              (static-closures-box (list '()))
              (sites-box (list '()))
              (parent-lowered-mappings-box (list #f))
-             (global-lowered-mappings-box (list '()))
+             (global-lowered-mappings-box (list (make-hash-table eq?)))
              (ctx (make-codegen-context
                    lambdas-box
                    stackmaps-box
@@ -149,39 +150,44 @@
                     (lambda (acc-assembly)
                       (let ((lambdas (car lambdas-box)))
                         (if (null? lambdas)
-                            acc-assembly
+                            (reverse acc-assembly)
                             (begin
                               (set-car! lambdas-box '())
-                              (let ((next-assembly
-                                     (append-map
-                                      (lambda (l)
-                                        (let* ((lbl (car l))
-                                               (thunk (cadr l))
-                                               (parent-cell (if (and (pair? (cdr l)) (pair? (cddr l)) (pair? (cdddr l)))
-                                                                (cadddr l)
-                                                                #f))
-                                               (_ (set-car! parent-lowered-mappings-box parent-cell))
-                                               (raw-lir (with-exception-handler
-                                                           (lambda (e)
-                                                             (display "ERROR compiling lambda: " (current-error-port))
-                                                             (write l (current-error-port))
-                                                             (newline (current-error-port))
-                                                             (raise e))
-                                                           (lambda () (thunk))))
-                                               (init-si (if (and (pair? (cdr l)) (pair? (cddr l)) (integer? (caddr l)))
-                                                            (caddr l)
-                                                            (calculate-init-si raw-lir)))
-                                               (captured-vars (if (and (pair? (cdr l)) (pair? (cddr l)) (pair? (cdddr l)) (pair? (cddddr l)))
-                                                                  (list-ref l 4)
-                                                                  '()))
-                                               (parameter-vars (if (and (pair? (cdr l)) (pair? (cddr l)) (pair? (cdddr l)) (pair? (cddddr l)) (pair? (cdr (cddddr l))))
-                                                                   (list-ref l 5)
-                                                                   '()))
-                                               (lambda-lir (lower-symbolic-lir raw-lir init-si parent-lowered-mappings-box global-lowered-mappings-box captured-vars parameter-vars variable-unboxed?))
-                                               (lambda-assembly (lir->assembly lambda-lir ctx)))
-                                          lambda-assembly))
-                                      lambdas)))
-                                (compile-all-lambdas (append acc-assembly next-assembly)))))))))
+                              (let ((new-acc
+                                     (let loop ((l lambdas) (acc acc-assembly))
+                                       (if (null? l)
+                                           acc
+                                           (let* ((entry (car l))
+                                                  (lbl (car entry))
+                                                  (thunk (cadr entry))
+                                                  (parent-cell (if (and (pair? (cdr entry)) (pair? (cddr entry)) (pair? (cdddr entry)))
+                                                                   (cadddr entry)
+                                                                   #f))
+                                                  (_ (set-car! parent-lowered-mappings-box parent-cell))
+                                                  (raw-lir (with-exception-handler
+                                                              (lambda (e)
+                                                                (display "ERROR compiling lambda: " (current-error-port))
+                                                                (write entry (current-error-port))
+                                                                (newline (current-error-port))
+                                                                (raise e))
+                                                              (lambda () (thunk))))
+                                                  (init-si (if (and (pair? (cdr entry)) (pair? (cddr entry)) (integer? (caddr entry)))
+                                                               (caddr entry)
+                                                               (calculate-init-si raw-lir)))
+                                                  (captured-vars (if (and (pair? (cdr entry)) (pair? (cddr entry)) (pair? (cdddr entry)) (pair? (cddddr entry)))
+                                                                     (list-ref entry 4)
+                                                                     '()))
+                                                  (parameter-vars (if (and (pair? (cdr entry)) (pair? (cddr entry)) (pair? (cdddr entry)) (pair? (cddddr entry)) (pair? (cdr (cddddr entry))))
+                                                                      (list-ref entry 5)
+                                                                      '()))
+                                                  (lambda-lir (lower-symbolic-lir raw-lir init-si parent-lowered-mappings-box global-lowered-mappings-box captured-vars parameter-vars variable-unboxed?))
+                                                  (lambda-assembly (lir->assembly lambda-lir ctx)))
+                                             (loop (cdr l)
+                                                   (let push-loop ((insns lambda-assembly) (in-acc acc))
+                                                     (if (null? insns)
+                                                         in-acc
+                                                         (push-loop (cdr insns) (cons (car insns) in-acc))))))))))
+                                (compile-all-lambdas new-acc))))))))
             (let ((all-lambdas-assembly (compile-all-lambdas '())))
               
               ;; 3. Pre-process allocation sites to register their strings in strings-box BEFORE printing strings-box!

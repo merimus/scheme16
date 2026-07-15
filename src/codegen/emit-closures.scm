@@ -8,7 +8,8 @@
        (if escaping?
            (begin
              (when (stats-enabled?) (stats-increment-dynamic-closure!))
-             (let* ((asid ((codegen-context-asid-generator ctx) 'closure))
+             (let* ((clean-fvs (remove-duplicates fvs))
+                    (asid ((codegen-context-asid-generator ctx) 'closure))
                     (captured-bindings (filter (lambda (b)
                                                  (not (memq (cadr b) '(local-proc static-link-proc global-proc))))
                                                (map (lambda (fv-sym)
@@ -16,7 +17,7 @@
                                                        (if b
                                                            b
                                                            (error 'codegen_unbound_variable fv-sym))))
-                                                   (remove-duplicates fvs))))
+                                                   clean-fvs)))
                   (payload-words (+ (length captured-bindings) 1))
                   (payload-bytes (* payload-words 8))
                   (header-val (+ (* payload-bytes 16) 1 (* asid 68719476736)))
@@ -26,7 +27,7 @@
                   (local-count (calculate-stackmap-local-count (codegen-context-frame-size ctx)))
                   (arg-count (calculate-stackmap-arg-count si 0 (codegen-context-frame-size ctx))))
              (set-car! (codegen-context-closure-metadata ctx)
-                       (cons (list label (remove-duplicates fvs) (construct-optimized-fv-bindings (remove-duplicates fvs) env))
+                       (cons (list label clean-fvs (construct-optimized-fv-bindings clean-fvs env))
                              (car (codegen-context-closure-metadata ctx))))
              (append
                (list (list 'comment "allocate space for closure")
@@ -67,7 +68,8 @@
        (if escaping?
            (begin
              (when (stats-enabled?) (stats-increment-dynamic-closure!))
-             (let* ((asid ((codegen-context-asid-generator ctx) 'closure))
+             (let* ((clean-fvs (remove-duplicates fvs))
+                    (asid ((codegen-context-asid-generator ctx) 'closure))
                     (captured-bindings (filter (lambda (b)
                                                   (not (memq (cadr b) '(local-proc static-link-proc global-proc))))
                                                 (map (lambda (fv-sym)
@@ -75,7 +77,7 @@
                                                          (if b
                                                              b
                                                              (error 'codegen_unbound_variable fv-sym))))
-                                                     (remove-duplicates fvs))))
+                                                     clean-fvs)))
                     (payload-words (+ (length captured-bindings) 1))
                     (payload-bytes (* payload-words 8))
                     (header-val (+ (* payload-bytes 16) 1 (* asid 68719476736)))
@@ -85,7 +87,7 @@
                     (local-count (calculate-stackmap-local-count (codegen-context-frame-size ctx)))
                     (arg-count (calculate-stackmap-arg-count si 0 (codegen-context-frame-size ctx))))
                (set-car! (codegen-context-closure-metadata ctx)
-                         (cons (list label (remove-duplicates fvs) (construct-optimized-fv-bindings (remove-duplicates fvs) env))
+                         (cons (list label clean-fvs (construct-optimized-fv-bindings clean-fvs env))
                                (car (codegen-context-closure-metadata ctx))))
                (append
                  (list (list 'comment "allocate space for closure")

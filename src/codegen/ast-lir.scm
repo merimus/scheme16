@@ -942,7 +942,7 @@
                                            (ret))))))
                                 #f
                                 new-parent-cell
-                                (collect-captured-vars body)
+                                global-captured-vars
                                 args)
                                 (car lambdas-to-emit-box)))))))
 
@@ -1138,7 +1138,7 @@
                                         (ret)))))
                               #f
                               new-parent-cell
-                              (collect-captured-vars body)
+                              global-captured-vars
                               args)
                               (car lambdas-to-emit-box)))))))
 
@@ -1224,7 +1224,7 @@
                                            (ret))))))
                                 #f
                                 new-parent-cell
-                                (collect-captured-vars body)
+                                global-captured-vars
                                 args)
                                 (car lambdas-to-emit-box)))))))
 
@@ -1389,7 +1389,7 @@
                                        (ret)))))
                               #f
                               new-parent-cell
-                              (collect-captured-vars body)
+                              global-captured-vars
                               args)
                               (car lambdas-to-emit-box)))))))
 
@@ -1428,7 +1428,7 @@
                                         (ret))))))
                       si
                       (codegen-context-parent-cell ctx)
-                      (collect-captured-vars body)
+                      global-captured-vars
                       params)
                 (car lambdas-to-emit-box)))))
 
@@ -1510,7 +1510,7 @@
                                            (ret))))))
                                 #f
                                 new-parent-cell
-                                (collect-captured-vars body)
+                                global-captured-vars
                                 args)
                                 (car lambdas-to-emit-box)))))))
 
@@ -1671,7 +1671,7 @@
                                         (ret)))))
                               #f
                               new-parent-cell
-                              (collect-captured-vars body)
+                              global-captured-vars
                               args)
                               (car lambdas-to-emit-box)))))))
 

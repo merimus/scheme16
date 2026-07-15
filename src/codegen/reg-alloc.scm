@@ -10,6 +10,7 @@
           (scheme write)
           (scheme cxr)
           (srfi 1)
+          (srfi 69)
           (scheme16 ast-utils))
   (begin
 
@@ -32,15 +33,18 @@
           (scan insn)
           (remove-duplicates vars))))
 
-    ;; Quicksort helper to sort intervals by start index ascending
+    ;; Insertion sort helper to sort intervals by start index ascending
     (define (sort-intervals lst)
-      (cond
-        ((null? lst) '())
-        (else
-         (let ((pivot (car lst)))
-           (append (sort-intervals (filter (lambda (x) (< (cadr x) (cadr pivot))) (cdr lst)))
-                   (list pivot)
-                   (sort-intervals (filter (lambda (x) (>= (cadr x) (cadr pivot))) (cdr lst))))))))
+      (let loop ((l lst) (acc '()))
+        (if (null? l)
+            acc
+            (let ((item (car l)))
+              (loop (cdr l)
+                    (let insert ((sorted acc))
+                      (cond
+                        ((null? sorted) (list item))
+                        ((< (cadr item) (cadr (car sorted))) (cons item sorted))
+                        (else (cons (car sorted) (insert (cdr sorted)))))))))))
 
 
 
@@ -72,7 +76,7 @@
               (sort-intervals intervals)
               (let* ((insn (car insns))
                      (all-vars (collect-vars-from-insn insn))
-                     (vars (filter (lambda (v) (member v locals)) all-vars)))
+                     (vars (filter (lambda (v) (memq v locals)) all-vars)))
                 (for-each (lambda (v)
                             (let ((existing (assq v intervals)))
                               (if existing
@@ -103,82 +107,47 @@
                       #f))
                 #f)))
                 
-        (define (add-active var reg start end)
-          (letrec ((insert (lambda (lst)
-                             (cond
-                               ((null? lst) (list (list var reg start end)))
-                               ((< end (cadddr (car lst)))
-                                (cons (list var reg start end) lst))
-                               (else
-                                (cons (car lst) (insert (cdr lst))))))))
-            (set! active (insert active))))
-            
-        (for-each (lambda (interval)
-                    (let* ((v (car interval))
-                           (start (cadr interval))
-                           (end (caddr interval)))
-                      ;; 1. Expire old intervals
-                      (expire-old-intervals start)
-                      
-                      ;; 2. Allocate or Spill
-                      (if (member v captured-vars)
-                          ;; Forced spill for captured variables!
-                          (set! spills (cons (list v start end) spills))
-                          ;; Standard allocation
-                          (if (not (null? available-regs))
-                              (let ((reg (car available-regs)))
-                                (set! available-regs (cdr available-regs))
-                                (set! allocations (cons (cons v reg) allocations))
-                                (add-active v reg start end))
-                              (if (not (null? active))
-                                  (let* ((longest-active (last active))
-                                         (act-var (car longest-active))
-                                         (act-reg (cadr longest-active))
-                                         (act-start (caddr longest-active))
-                                         (act-end (cadddr longest-active)))
-                                    (if (> act-end end)
-                                        (begin
-                                          (set! active (remove (lambda (x) (eq? (car x) act-var)) active))
-                                          (set! spills (cons (list act-var act-start act-end) spills))
-                                          (set! allocations (remove (lambda (x) (eq? (car x) act-var)) allocations))
-                                          
-                                          (set! allocations (cons (cons v act-reg) allocations))
-                                          (add-active v act-reg start end))
-                                        (set! spills (cons (list v start end) spills))))
-                                  (set! spills (cons (list v start end) spills)))))))
-                  intervals)
-        (list allocations spills)))
+        (define (insert-active interval reg)
+          (let ((entry (list (car interval) reg (cadr interval) (caddr interval))))
+            (let loop ((lst active) (acc '()))
+              (cond
+                ((null? lst)
+                 (set! active (append acc (list entry))))
+                ((< (cadddr entry) (cadddr (car lst)))
+                 (set! active (append acc (cons entry lst))))
+                (else
+                 (loop (cdr lst) (append acc (list (car lst)))))))))
+
+        (let loop ((ints intervals))
+          (if (null? ints)
+              (list allocations spills)
+              (let* ((i (car ints))
+                     (var (car i))
+                     (start (cadr i)))
+                (expire-old-intervals start)
+                (if (memq var captured-vars)
+                    (begin
+                      (set! spills (cons var spills))
+                      (loop (cdr ints)))
+                    (if (null? available-regs)
+                        (begin
+                          (set! spills (cons var spills))
+                          (loop (cdr ints)))
+                        (let ((reg (car available-regs)))
+                          (set! available-regs (cdr available-regs))
+                          (set! allocations (cons (cons var reg) allocations))
+                          (insert-active i reg)
+                          (loop (cdr ints))))))))))
 
     ;; Relative Stack Slot Allocator with Reuse
     (define (allocate-spill-slots spills)
-      (let ((sorted-spills (sort-intervals spills))
-            (active-slots '()) ; list of (slot-word end-idx)
-            (slot-allocations '())) ; list of (cons var slot-word)
-        
-        (define (expire-slots start-idx)
-          (set! active-slots (remove (lambda (x) (< (cadr x) start-idx)) active-slots)))
-          
-        (define (find-available-slot)
-          (let loop ((slot 1))
-            (if (any (lambda (x) (= (car x) slot)) active-slots)
-                (loop (+ slot 1))
-                slot)))
-                
-        (for-each (lambda (spill)
-                    (let* ((v (car spill))
-                           (start (cadr spill))
-                           (end (caddr spill)))
-                      ;; 1. Expire slots
-                      (expire-slots start)
-                      ;; 2. Find smallest available slot
-                      (let ((slot (find-available-slot)))
-                        (set! active-slots (cons (list slot end) active-slots))
-                        (set! slot-allocations (cons (cons v slot) slot-allocations)))))
-                  sorted-spills)
-        slot-allocations))
+      (let loop ((s spills) (idx 1) (acc '()))
+        (if (null? s)
+            (reverse acc)
+            (loop (cdr s) (+ idx 1) (cons (cons (car s) idx) acc)))))
 
     ;; Rewrite LIR instructions (replace variables and patch frame sizes)
-    (define (rewrite-lir instructions allocations slots parent-mappings global-mappings init-si boxed-diff total-diff boxed-slots)
+    (define (rewrite-lir instructions allocations slots parent-mappings global-ht init-si boxed-diff total-diff boxed-slots)
       (letrec ((replace-val (lambda (x)
                               (cond
                                 ((null? x) '())
@@ -197,7 +166,7 @@
                                            (b-local-reg (assq sym allocations))
                                            (b-local-slot (assq sym slots))
                                            (b-parent (assq sym parent-mappings))
-                                           (b-global (assq sym global-mappings)))
+                                           (b-global (hash-table-ref/default global-ht sym #f)))
                                       (cond
                                         (b-local-reg
                                          (cdr b-local-reg))
@@ -207,7 +176,7 @@
                                         (b-parent
                                          (list 'offset (cdr b-parent) reg))
                                         (b-global
-                                         (list 'offset (cdr b-global) reg))
+                                         (list 'offset b-global reg))
                                         (else x))))
                                    
                                    ;; Case 2: (var sym type)
@@ -219,7 +188,7 @@
                                            (b-local-reg (assq sym allocations))
                                            (b-local-slot (assq sym slots))
                                            (b-parent (assq sym parent-mappings))
-                                           (b-global (assq sym global-mappings)))
+                                           (b-global (hash-table-ref/default global-ht sym #f)))
                                       (cond
                                         (b-local-reg
                                          (cdr b-local-reg))
@@ -232,7 +201,9 @@
                                                val
                                                (list 'offset val '%rbp))))
                                         (b-global
-                                         (list 'offset (cdr b-global) '%rbp))
+                                         (if (symbol? b-global)
+                                             b-global
+                                             (list 'offset b-global '%rbp)))
                                         (else x))))
                                    (else
                                     (cons (replace-val (car x)) (replace-val (cdr x))))))
@@ -348,8 +319,11 @@
           (if cell
               (set-car! cell merged-mapping)))
               
-        (set-car! global-lowered-mappings-box (append merged-mapping (car global-lowered-mappings-box)))
-        
-        ;; 4. Rewrite LIR instructions (replace variables and patch frame sizes)
-        (let ((lambda-lir (rewrite-lir instructions allocations local-slots-offsets parent-mappings (car global-lowered-mappings-box) spill-init-si boxed-diff total-diff boxed-slots)))
-          lambda-lir)))))
+        (let ((global-ht (car global-lowered-mappings-box)))
+          (for-each (lambda (m)
+                      (hash-table-set! global-ht (car m) (cdr m)))
+                    merged-mapping)
+          
+          ;; 4. Rewrite LIR instructions (replace variables and patch frame sizes)
+          (let ((lambda-lir (rewrite-lir instructions allocations local-slots-offsets parent-mappings global-ht spill-init-si boxed-diff total-diff boxed-slots)))
+            lambda-lir))))))

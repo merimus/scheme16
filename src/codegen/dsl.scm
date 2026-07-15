@@ -114,14 +114,7 @@
          (display (cadr insn) port))
         ((eq? (car insn) 'comment)
          (display "    # " port)
-         (let* ((str (cadr insn))
-                (len (string-length str)))
-           (let loop ((i 0))
-             (if (< i len)
-                 (let ((ch (string-ref str i)))
-                   (if (char=? ch #\newline)
-                       (begin (display "\n    # " port) (loop (+ i 1)))
-                       (begin (write-char ch port) (loop (+ i 1))))))))
+         (display (cadr insn) port)
          (display "\n" port))
         ((large-imm-insn? insn)
          (display "    movq " port)
@@ -228,13 +221,14 @@
             #f)))
 
     (define (emit-instructions insns port)
-      (let loop ((rem insns))
-        (if (not (null? rem))
-            (begin
-              (assert-no-register-collision! (car rem))
-              (emit-insn (car rem) port)
-              (loop (cdr rem)))
-            #f)))
+      (let ((check? (car active-reg-manager-box)))
+        (let loop ((rem insns))
+          (if (not (null? rem))
+              (begin
+                (if check? (assert-no-register-collision! (car rem)))
+                (emit-insn (car rem) port)
+                (loop (cdr rem)))
+              #f))))
 
     (define (depends-on? operand reg)
       (cond
