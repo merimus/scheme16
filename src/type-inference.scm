@@ -13,7 +13,7 @@
           infer-and-collect-var-types
           set-global-inferred-types!
           get-global-inferred-types)
-  (import (scheme base) (scheme cxr) (scheme write) (srfi 69))
+  (import (scheme base) (scheme cxr) (scheme write) (srfi 8) (srfi 26) (srfi 69))
   (begin
     (define (env-set env var val)
       (cond
