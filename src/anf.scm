@@ -25,6 +25,29 @@
                                                 (lambda (atom-cdr)
                                                   (k (cons atom-car atom-cdr)))))))))
 
+    (define (normalize-comparison expr k)
+      (cond
+        ((not (pair? expr)) (normalize-name expr k))
+        (else
+         (let ((tag (car expr)))
+           (cond
+             ((memq tag '(Less Greater LessEqual GreaterEqual Equal Eq))
+              (normalize-name (cadr expr)
+                              (lambda (a1)
+                                (normalize-name (caddr expr)
+                                                (lambda (a2)
+                                                  (k `(,tag ,a1 ,a2)))))))
+             ((eq? tag 'Null)
+              (normalize-name (cadr expr)
+                              (lambda (a1)
+                                (k `(Null ,a1)))))
+             ((eq? tag 'Not)
+              (normalize-comparison (cadr expr)
+                                    (lambda (sub)
+                                      (k `(Not ,sub)))))
+             (else
+              (normalize-name expr k)))))))
+
     (define (normalize expr)
       (cond
         ((not (pair? expr)) expr)
@@ -53,11 +76,11 @@
               (let ((test (cadr expr))
                     (consequent (caddr expr))
                     (alternate (cadddr expr)))
-                (normalize-name test
-                                (lambda (atom-test)
-                                  `(If ,atom-test 
-                                       ,(normalize consequent) 
-                                       ,(normalize alternate))))))
+                (normalize-comparison test
+                                      (lambda (norm-test)
+                                        `(If ,norm-test 
+                                             ,(normalize consequent) 
+                                             ,(normalize alternate))))))
 
              ;; Lambda
              ((eq? tag 'Lambda)

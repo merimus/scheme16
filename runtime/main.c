@@ -367,7 +367,7 @@ void resume_all_threads() {
 #include <string.h>
 #include <errno.h>
 
-#define MAX_DYNAMIC_SYMBOLS 1048576
+#define MAX_DYNAMIC_SYMBOLS 8388608
 char* dynamic_symbols[MAX_DYNAMIC_SYMBOLS];
 int dynamic_symbols_count = 0;
 
@@ -1004,7 +1004,10 @@ intptr_t scheme_gensym() {
 }
 
 const char* get_symbol_name(intptr_t sym) {
-    int id = sym >> 8;
+    if ((sym & 0x1F) != 0x1F) {
+        return "?invalid-symbol?";
+    }
+    uintptr_t id = (uintptr_t)sym >> 8;
     extern const char* symbol_names[];
     static int cached_static_count = -1;
     if (cached_static_count < 0) {
@@ -1014,10 +1017,14 @@ const char* get_symbol_name(intptr_t sym) {
         }
         cached_static_count = count;
     }
-    if (id < cached_static_count) {
+    if (id < (uintptr_t)cached_static_count) {
         return symbol_names[id];
     } else {
-        return dynamic_symbols[id - cached_static_count];
+        uintptr_t dyn_idx = id - (uintptr_t)cached_static_count;
+        if (dyn_idx < (uintptr_t)dynamic_symbols_count && dynamic_symbols[dyn_idx] != NULL) {
+            return dynamic_symbols[dyn_idx];
+        }
+        return "?unknown-symbol?";
     }
 }
 
