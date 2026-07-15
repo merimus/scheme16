@@ -3,11 +3,7 @@
           max-stack-depth
           analyze-escapes!
           procedure-parameter-escapes?
-          procedure-parameter-escapes-list
-          analyze-purity!
-          procedure-pure?
-          expr-pure?
-          procedure-pure-set!)
+          procedure-parameter-escapes-list)
   (import (scheme base)
           (scheme cxr)
           (scheme write)
@@ -16,7 +12,6 @@
   (begin
     (define global-param-escapes '())
     (define global-proc-params '())
-    (define global-proc-purity '())
     (define infer-count 0)
 
 
@@ -39,11 +34,6 @@
                ((eq? tag 'Var)
                 (let ((sym (cadr expr)))
                   (if (memq sym bound) '() (list sym))))
-               ((eq? tag 'SetVar)
-                (let ((sym (cadr expr))
-                      (val (caddr expr)))
-                  (let ((sym-fv (if (memq sym bound) '() (list sym))))
-                    (append sym-fv (fv val)))))
                ((eq? tag 'Let)
                 (let ((bindings (cadr expr))
                       (body (caddr expr)))
@@ -840,186 +830,6 @@
                      (if cell (cadr cell) #f)))
                  (cdr entry))
             '())))
-
-    (define pure-primitives
-      '(+ - * / < > = <= >= eq? %bin+ %bin- %bin* %bin<= %bin>= %bin= %bin< %bin> fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer? char? boolean? symbol? pair? null? string? procedure? vector? bytevector? port? eof-object? vector-ref vector-length bytevector-length bytevector-u8-ref car cdr string-length void cons make-vector vector allocate-raw-nursery-object %current-second %current-jiffy))
-
-    (define pure-ast-tags
-      '(Program Let Letrec Lambda LambdaRest JoinLabel If Var Lit Quote Null Void Int Flonum Bool Char LitSym LitStr
-        Plus Minus Times Less LessEqual Greater GreaterEqual Equal NullP PairP SymbolP IntegerP CharP BooleanP StringP ProcedureP VectorP BytevectorP
-        FlPlus FlMinus FlTimes FlDivide FlLess FlGreater FlEqual FlLessEqual FlGreaterEqual FlonumP IntegerToFlonum FlonumToInteger
-        Car Cdr VectorRef VectorLength BytevectorLength BytevectorU8Ref
-        %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite?
-        AllocateRawNurseryObject MakeClosure MakeClosureRest))
-
-    (define (filter-map proc lst)
-      (cond
-        ((null? lst) '())
-        (else
-         (let ((res (proc (car lst))))
-           (if res
-               (cons res (filter-map proc (cdr lst)))
-               (filter-map proc (cdr lst)))))))
-
-    (define (collect-proc-names node acc)
-      (cond
-        ((not (pair? node)) acc)
-        (else
-         (let ((tag (car node)))
-           (cond
-             ((eq? tag 'Letrec)
-              (let ((bindings (cadr node))
-                    (body (caddr node)))
-                (let ((acc2 (fold (lambda (b a)
-                                    (let ((var (car b))
-                                          (val (cadr b)))
-                                      (let ((a-val (collect-proc-names val a)))
-                                        (if (and (pair? val) (memq (car val) '(Lambda LambdaRest)))
-                                            (if (memq var a-val) a-val (cons var a-val))
-                                            a-val))))
-                                  acc
-                                  bindings)))
-                  (collect-proc-names body acc2))))
-             ((eq? tag 'Let)
-              (let ((bindings (cadr node))
-                    (body (caddr node)))
-                (let ((acc2 (fold (lambda (b a)
-                                    (let ((var (car b))
-                                          (val (cadr b)))
-                                      (let ((a-val (collect-proc-names val a)))
-                                        (if (and (pair? val) (memq (car val) '(Lambda LambdaRest)))
-                                            (if (memq var a-val) a-val (cons var a-val))
-                                            a-val))))
-                                  acc
-                                  bindings)))
-                  (collect-proc-names body acc2))))
-             ((memq tag '(Lambda LambdaRest))
-              (let ((body (if (eq? tag 'Lambda) (caddr node) (cadddr node))))
-                (collect-proc-names body acc)))
-             (else
-              (fold collect-proc-names acc (cdr node))))))))
-
-    (define (analyze-purity! ast)
-      (set! global-proc-purity '())
-      (let ((proc-names (collect-proc-names ast '())))
-        (set! global-proc-purity
-              (map (lambda (name) (list name #t)) proc-names))
-        (let ((deps '())
-              (impures '()))
-          (define (scan expr current-proc)
-            (cond
-              ((not (pair? expr)) #f)
-              (else
-               (let ((tag (car expr)))
-                 (cond
-                   ((memq tag '(Lambda LambdaRest))
-                    (let ((body (if (eq? tag 'Lambda) (caddr expr) (cadddr expr))))
-                      (scan body current-proc)))
-                   ((eq? tag 'Letrec)
-                    (for-each (lambda (b) (scan (cadr b) (car b))) (cadr expr))
-                    (scan (caddr expr) current-proc))
-                   ((eq? tag 'Let)
-                    (for-each (lambda (b) (scan (cadr b) current-proc)) (cadr expr))
-                    (scan (caddr expr) current-proc))
-                   ((eq? tag 'JoinLabel)
-                    (let ((lbl (cadr expr))
-                          (body (cadddr expr)))
-                      (scan body lbl)))
-                   ((eq? tag 'SetVar)
-                    (if current-proc
-                        (set! impures (cons current-proc impures))
-                        #f)
-                    (scan (caddr expr) current-proc))
-                   ((eq? tag 'App)
-                    (let ((op (cadr expr))
-                          (args (caddr expr)))
-                      (cond
-                        ((and (eq? (car op) 'Var) (memq (cadr op) pure-primitives))
-                         #f)
-                        ((and (eq? (car op) 'Var) (memq (cadr op) proc-names))
-                         (if current-proc
-                             (set! deps (cons (cons current-proc (cadr op)) deps))
-                             #f))
-                        (else
-                         (if current-proc
-                             (set! impures (cons current-proc impures))
-                             #f)))
-                      (for-each (lambda (x) (scan x current-proc)) args)))
-                   ((eq? tag 'Jump)
-                    (let ((op (cadr expr))
-                          (args (caddr expr)))
-                      (if (and (eq? (car op) 'Var) current-proc)
-                          (set! deps (cons (cons current-proc (cadr op)) deps))
-                          #f)
-                      (for-each (lambda (x) (scan x current-proc)) args)))
-                   ((memq tag pure-ast-tags)
-                    (for-each (lambda (x) (scan x current-proc)) (cdr expr)))
-                   (else
-                    (if current-proc
-                        (set! impures (cons current-proc impures))
-                        #f)
-                    (for-each (lambda (x) (scan x current-proc)) (cdr expr))))))))
-
-          (define (propagate changed?)
-            (if changed?
-                (let ((any-changed? #f))
-                  (for-each (lambda (dep)
-                              (let ((caller (car dep))
-                                    (callee (cdr dep)))
-                                (let ((caller-cell (assq caller global-proc-purity))
-                                      (callee-cell (assq callee global-proc-purity)))
-                                  (if (and caller-cell callee-cell (cadr caller-cell) (not (cadr callee-cell)))
-                                      (begin
-                                        (set-car! (cdr caller-cell) #f)
-                                        (set! any-changed? #t))
-                                      #f))))
-                            deps)
-                  (propagate any-changed?))
-                #f))
-
-          (scan ast #f)
-
-          (for-each (lambda (p)
-                      (let ((cell (assq p global-proc-purity)))
-                        (if cell (set-car! (cdr cell) #f) #f)))
-                    impures)
-
-          (propagate #t))))
-
-    (define (procedure-pure? proc-sym)
-      (let ((cell (assoc proc-sym global-proc-purity)))
-        (if cell
-            (cadr cell)
-            #f)))
-
-    (define (expr-pure? expr)
-      (cond
-        ((not (pair? expr)) #t)
-        (else
-         (let ((tag (car expr)))
-           (cond
-             ((eq? tag 'App)
-              (let ((op (cadr expr))
-                    (args (caddr expr)))
-                (and (eq? (car op) 'Var)
-                     (or (memq (cadr op) pure-primitives)
-                         (procedure-pure? (cadr op)))
-                     (every expr-pure? args))))
-             ((eq? tag 'Jump)
-              (let ((op (cadr expr))
-                    (args (caddr expr)))
-                (and (eq? (car op) 'Var)
-                     (procedure-pure? (cadr op))
-                     (every expr-pure? args))))
-             ((memq tag pure-ast-tags)
-              (every expr-pure? (cdr expr)))
-             (else #f))))))
-
-    (define (procedure-pure-set! proc-sym pure?)
-      (let ((cell (assoc proc-sym global-proc-purity)))
-        (if cell
-            (set-car! (cdr cell) pure?)
-            (set! global-proc-purity (cons (list proc-sym pure?) global-proc-purity)))))
 
     ;; Main Entry Point
     (define (analyze-ast ast)

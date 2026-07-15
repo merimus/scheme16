@@ -50,7 +50,7 @@ TEST_CASES=(
 Frame Safe Point RetAddr: 0xHEX
 Active Local Slots Count: 6, FrameSize: 6, ArgSlots: 0
   Local Slot [-2] ROOT Pointer: (1 . 2)
-  Local Slot [-3] ROOT Pointer: (3 . 4)
+  Local Slot [-4] ROOT Pointer: (3 . 4)
 --- Stackmap Dump End ---
 
 99"

@@ -170,9 +170,7 @@ test: build/.verification_ok \
       build/gc_blocked_regs.passed \
       build/thread_benchmarks.passed \
       build/lir_unboxing_tests.passed \
-      build/closure_escape_tests.passed \
-      build/purity_analysis_tests.passed \
-      build/dce_tests.passed
+      build/closure_escape_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -307,16 +305,6 @@ build/lir_unboxing_tests.passed: tests/test-lir-unboxing.scm src/codegen/lir.scm
 
 build/closure_escape_tests.passed: tests/test-closure-escape.scm src/analysis.scm src/closure.scm | build-dir
 	@echo "--- Running Closure Escape Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
-build/purity_analysis_tests.passed: tests/test-purity-analysis.scm src/analysis.scm | build-dir
-	@echo "--- Running Purity Analysis Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
-build/dce_tests.passed: tests/test-dce.scm src/analysis.scm src/simplify.scm | build-dir
-	@echo "--- Running Dead Code Elimination Unit Tests ---"
 	$(GOSH) -Isrc $<
 	@touch $@
 
