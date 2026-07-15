@@ -74,9 +74,10 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
   - JoinLabel jumps and contified local procedure calls.
   - Direct call optimizations, closure/heap allocations, and lambda lifts.
 - **Step 48**: Fixed nursery overflow by proactively invoking `collect-garbage` before parsing command line arguments. Addressed the C reader nursery allocation crash on large nursery bounds (e.g. 64MB) by triggering GC from Scheme right before invoking `(command-line)`. Introduced standard R7RS `cond-expand` to define `collect-garbage` as a no-op when executing under the Gauche host compiler.
-- **Step 50**: Integrated SRFI Standard Libraries & Enhanced `call-with-values`. Ported six high-priority SRFI standard libraries from official reference code: `SRFI 8` (`receive`), `SRFI 26` (`cut`/`cute`), `SRFI 128` (Comparators), `SRFI 113` (Sets and Bags), `SRFI 152` (Modern String Library), and `SRFI 13` (String Library compatibility forwarding). Refactored `call-with-values` in `src/scheme/base.scm` to use `(apply consumer (cdr res))` to support arbitrary numbers of return values. Added unit test suites `tests/test-srfi-8.scm`, `tests/test-srfi-26.scm`, `tests/test-srfi-128.scm`, `tests/test-srfi-113.scm`, `tests/test-srfi-152.scm`, and `tests/test-srfi-13.scm`. Verified passing all unit test suites, all 147 E2E parallel integration tests, and 100% 3-stage self-hosting bootstrap fixed-point binary equivalence.
+- **Step 51**: Deterministic $O(N)$ Macro Ellipsis Pattern Matching Optimization. Refactored `match-pattern` in `src/macro.scm` to introduce an $O(N)$ linear fast-path for null rest-pattern ellipsis cases (`pattern ...`), eliminating per-element rest-pattern backtracking recursion. Maintained 100% 3-stage self-hosting fixed-point binary equivalence and test suite passage.
 
 ---
+
 
 
 
