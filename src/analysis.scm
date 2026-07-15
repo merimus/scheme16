@@ -1,19 +1,12 @@
 (define-library (analysis)
-  (export analyze-ast
-          max-stack-depth
-          analyze-escapes!
-          procedure-parameter-escapes?
-          procedure-parameter-escapes-list)
+  (export analyze-ast max-stack-depth)
   (import (scheme base)
           (scheme cxr)
-          (scheme write)
           (srfi 1)
           (scheme16 ast-utils))
   (begin
     (define global-param-escapes '())
     (define global-proc-params '())
-    (define infer-count 0)
-
 
     (define (align-even n)
       (if (= (remainder n 2) 0) n (+ n 1)))
@@ -226,28 +219,12 @@
                                (let ((op (cadr e))
                                      (args (caddr e)))
                                  (cond
-                                   ((and (pair? op) (eq? (car op) 'Var) (assoc (cadr op) global-proc-params))
-                                    (let* ((op-sym (cadr op))
-                                           (target-params (cdr (assoc op-sym global-proc-params))))
-                                      (if (memq op-sym current-vars)
-                                          (if (and in-lambda? (not is-top-level?))
-                                              (add-escape! op-sym)
-                                              (add-dep! op-sym))
-                                          #f)
-                                      (let loop ((as args) (ps target-params))
-                                        (if (and (not (null? as)) (not (null? ps)))
-                                            (let ((arg (car as))
-                                                  (p (car ps)))
-                                              (cond
-                                                ((and (eq? (car arg) 'Var) (memq (cadr arg) current-vars))
-                                                 (let ((cell (assoc p global-param-escapes)))
-                                                   (if (and cell (cadr cell))
-                                                       (add-escape! (cadr arg))
-                                                       (add-dep! (cadr arg)))))
-                                                (else
-                                                 (traverse arg in-lambda?)))
-                                              (loop (cdr as) (cdr ps)))
-                                            #f))))
+                                   ((and (pair? op) (eq? (car op) 'Var) (memq (cadr op) current-vars))
+                                    (let ((op-sym (cadr op)))
+                                      (if (and in-lambda? (not is-top-level?))
+                                          (add-escape! op-sym)
+                                          (add-dep! op-sym))
+                                      (for-each (lambda (arg) (traverse arg in-lambda?)) args)))
                                    (else
                                     (traverse op in-lambda?)
                                     (for-each (lambda (arg) (traverse arg in-lambda?)) args)))))
@@ -403,17 +380,9 @@
       '(+ - * / < > = <= >= eq? fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer? char? boolean? symbol? pair? null? string? procedure? vector? bytevector? port? eof-object? vector-ref vector-length bytevector-length bytevector-u8-ref car cdr string-length write display write-char newline flush-output-port sys-write error raise))
 
     (define (infer-parameter-escapes ast)
-      (if (eq? (car ast) 'Letrec)
-          (error "infer-parameter-escapes called with Letrec!" ast)
-          #f)
-
       (let ((proc-env '())
             (escapes-env '())
             (deps '()))
-        (define (get-next-proc val current-proc var)
-          (if (and (pair? val) (memq (car val) '(Lambda LambdaRest)))
-              var
-              current-proc))
         (define (collect-procs node)
           (cond
             ((not (pair? node)) #f)
@@ -477,13 +446,13 @@
                     (for-each (lambda (b)
                                 (let ((var (car b))
                                       (val (cadr b)))
-                                  (build-constraints val (get-next-proc val current-proc var) shadowed)))
+                                  (build-constraints val var shadowed)))
                               bindings)
                     (build-constraints body current-proc shadowed)))
                  ((eq? tag 'SetVar)
                   (let ((var (cadr node))
                         (val (caddr node)))
-                    (build-constraints val (get-next-proc val current-proc var) shadowed)))
+                    (build-constraints val var shadowed)))
                  ((eq? tag 'Var)
                   (let ((sym (cadr node)))
                     (if (and current-proc (memq sym (cdr (or (assoc current-proc proc-env) '(#f)))))
@@ -498,7 +467,7 @@
                   (let ((bindings (cadr node))
                         (body (caddr node)))
                     (for-each (lambda (b)
-                                (build-constraints (cadr b) (get-next-proc (cadr b) current-proc (car b)) shadowed))
+                                (build-constraints (cadr b) current-proc shadowed))
                               bindings)
                     (build-constraints body current-proc shadowed)))
                  ((eq? tag 'Jump)
@@ -535,7 +504,6 @@
                                  (loop (cdr as) (cdr ps)))
                                #f))))
                       (else
-                       (build-constraints proc current-proc shadowed)
                        (for-each (lambda (arg)
                                    (cond
                                      ((and (eq? (car arg) 'Var)
@@ -571,8 +539,6 @@
         (propagate #t)
         (set! global-proc-params proc-env)
         escapes-env))
-
-
 
     (define (continuation-escapes? k body)
       (letrec
@@ -811,28 +777,8 @@
              (else
               (cons tag (map (lambda (x) (analyze-rec x bound current-depth #f #f)) (cdr ast)))))))))
 
-    (define (analyze-escapes! ast)
-      (set! global-param-escapes '())
-      (set! global-proc-params '())
-      (set! global-param-escapes (infer-parameter-escapes ast)))
-
-    (define (procedure-parameter-escapes? proc-sym param-sym)
-      (let ((cell (assoc param-sym global-param-escapes)))
-        (if cell
-            (cadr cell)
-            #f)))
-
-    (define (procedure-parameter-escapes-list proc-sym)
-      (let ((entry (assoc proc-sym global-proc-params)))
-        (if entry
-            (map (lambda (p)
-                   (let ((cell (assoc p global-param-escapes)))
-                     (if cell (cadr cell) #f)))
-                 (cdr entry))
-            '())))
-
     ;; Main Entry Point
     (define (analyze-ast ast)
-      (analyze-escapes! ast)
+      (set! global-param-escapes (infer-parameter-escapes ast))
       (analyze-rec ast '() 0 #t #t))
   ))
