@@ -3,18 +3,26 @@
   (import (scheme base)
           (scheme cxr)
           (srfi 1)
+          (srfi 69)
           (scheme16 ast-utils))
 
 
   (begin
     (define global-param-escapes '())
     (define global-proc-params '())
+    (define free-vars-cache (make-hash-table eq?))
+
+    (define (clear-free-vars-cache!)
+      (set! free-vars-cache (make-hash-table eq?)))
 
     (define (align-even n)
       (if (= (remainder n 2) 0) n (+ n 1)))
 
     (define (get-globals bound)
       (map (lambda (x) (car x)) (filter (lambda (b) (eq? (cadr b) 'global)) bound)))
+
+    (define (remove-vars vars to-remove)
+      (filter (lambda (v) (not (memq v to-remove))) vars))
 
     ;; 1. Free Variable Analysis (Pre-Pass)
     (define (free-vars expr bound)
@@ -781,6 +789,7 @@
 
     ;; Main Entry Point
     (define (analyze-ast ast)
+      (clear-free-vars-cache!)
       (set! global-param-escapes (infer-parameter-escapes ast))
       (analyze-rec ast '() 0 #t #t))
   ))

@@ -34,7 +34,7 @@
   (let ((bound (if (null? opt-bound) 536870911 (car opt-bound))))
     (cond
       ((integer? obj) (modulo (abs obj) bound))
-      ((and (number? obj) (inexact? obj)) (modulo (exact (abs obj)) bound))
+      ((number? obj) (modulo (exact (floor (abs obj))) bound))
       ((symbol? obj) (string-hash (symbol->string obj) bound))
       ((string? obj) (string-hash obj bound))
       ((boolean? obj) (if obj 1 2))
@@ -48,12 +48,25 @@
 
 (define (hash-by-identity obj . opt-bound)
   (let ((bound (if (null? opt-bound) 536870911 (car opt-bound))))
-    (hash obj bound)))
+    (cond
+      ((symbol? obj) (string-hash (symbol->string obj) bound))
+      ((number? obj) (modulo (exact (floor (abs obj))) bound))
+      ((pair? obj)
+       (let ((a (car obj)))
+         (cond
+           ((symbol? a) (string-hash (symbol->string a) bound))
+           ((pair? a) (hash-by-identity (car a) bound))
+           (else (hash a bound)))))
+      (else (hash obj bound)))))
 
 (define (make-hash-table . opt)
-  (let ((equiv (if (null? opt) equal? (car opt)))
-        (hash-fn (if (or (null? opt) (null? (cdr opt))) hash (cadr opt)))
-        (capacity (if (or (null? opt) (null? (cdr opt)) (null? (cddr opt))) 64 (caddr opt))))
+  (let* ((equiv (if (null? opt) equal? (car opt)))
+         (default-hash (cond
+                        ((eq? equiv eq?) hash-by-identity)
+                        ((eq? equiv eqv?) hash-by-identity)
+                        (else hash)))
+         (hash-fn (if (or (null? opt) (null? (cdr opt))) default-hash (cadr opt)))
+         (capacity (if (or (null? opt) (null? (cdr opt)) (null? (cddr opt))) 64 (caddr opt))))
     (%make-hash-table (make-vector capacity '()) 0 equiv hash-fn)))
 
 (define (hash-table-equivalence-function ht) (%hash-table-equiv ht))
