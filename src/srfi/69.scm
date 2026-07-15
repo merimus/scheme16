@@ -217,3 +217,7 @@
 (define (hash-table-merge! ht1 ht2)
   (hash-table-walk ht2 (lambda (key val) (hash-table-set! ht1 key val)))
   ht1)
+
+(define (hash-table-update!/default ht key updater default-val)
+  (hash-table-update! ht key updater (lambda () default-val)))
+

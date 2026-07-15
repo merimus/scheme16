@@ -8,6 +8,8 @@ build/
 stage1
 stage2
 stage3
+stage3_compiler_bin
+
 
 # OS/editor temporary files
 .DS_Store
