@@ -4,6 +4,7 @@
         (scheme file)
         (scheme cxr)
         (scheme16 library)
+        (scheme16 fasl)
         (macro)
         (parse)
         (desugar)
