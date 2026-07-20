@@ -81,7 +81,7 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
   1. **$O(1)$ Hash Table Symbolic Environment**: Replaced linear scanning over a global 50,000-element `global-mappings` association list in `rewrite-lir` (`src/codegen/reg-alloc.scm`) with an SRFI 69 `(make-hash-table eq?)` table, turning $O(N)$ variable resolution scans into $O(1)$ constant time table lookups.
   2. **Linear Assembly Accumulation**: Refactored `compile-all-lambdas` in `src/codegen.scm` to accumulate assembly instructions directly onto a linear stack rather than executing quadratic `(append acc-assembly next-assembly)` iterations over thousands of procedure definitions.
   3. **AST Tree Re-traversal Elimination & Fast Comment Emission**: Replaced repetitive sub-AST tree traversals (`(collect-captured-vars body)`) in procedure emitters (`src/codegen/ast-lir.scm`) with precomputed `global-captured-vars`, and bypassed single-character comment output loops in `src/codegen/dsl.scm`.
-- **Step 57**: Filter List Allocation Elimination in `analyze-liveness`. Optimized variable processing loop in `src/codegen/reg-alloc.scm` to test `(memq v locals)` directly during interval extension rather than creating temporary intermediate filtered list allocations per LIR instruction. Passed all unit test suites (`make test-lir-unit`).
+- **Step 58**: Fused Single-Pass Liveness Variable Extraction in `analyze-liveness`. Refactored `analyze-liveness` in `src/codegen/reg-alloc.scm` to fuse instruction variable scanning directly into interval update loops (`scan-insn`). Eliminated `collect-vars-from-insn` list allocations, `remove-duplicates` processing, and intermediate `all-vars` collection per instruction. Maintained 100% test suite passage (`make test-lir-unit`).
 
 ---
 
