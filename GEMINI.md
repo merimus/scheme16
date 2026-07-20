@@ -82,7 +82,6 @@ Steps 1 through 17 have been fully implemented and verified using a strict TDD l
   2. **Linear Assembly Accumulation**: Refactored `compile-all-lambdas` in `src/codegen.scm` to accumulate assembly instructions directly onto a linear stack rather than executing quadratic `(append acc-assembly next-assembly)` iterations over thousands of procedure definitions.
   3. **AST Tree Re-traversal Elimination & Fast Comment Emission**: Replaced repetitive sub-AST tree traversals (`(collect-captured-vars body)`) in procedure emitters (`src/codegen/ast-lir.scm`) with precomputed `global-captured-vars`, and bypassed single-character comment output loops in `src/codegen/dsl.scm`.
   Reduced `codegen` pass duration from **633.0s down to 460.5s** (a **172.5s reduction** / 27.2% speedup in code generation), while maintaining 100% 3-stage self-hosting fixed-point binary equivalence and passing all E2E parallel integration and unit test suites (`make test`).
-- **Step 55**: FASL (Fast Loading AST) Preprocessed Module Serialization & Library Caching. Implemented `(scheme16 fasl)` in `src/scheme16/fasl.scm` providing `write-fasl` and `read-fasl` s-expression payload serialization for library export maps, macro environments, and desugared canonical ASTs. Integrated automated `.fasl` caching into `bundle-program` (`src/scheme16/library.scm`), caching all 37 standard and compiler libraries into `build/cache/*.fasl` payload files. Added unit test suite `tests/test-fasl.scm` and verified 100% test passage on `make test` across full 3-stage fixed-point bootstrapping.
 
 ---
 

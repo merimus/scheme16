@@ -18,7 +18,6 @@ COMPILER_SOURCES = src/compile.scm \
                    src/codegen.scm \
                    src/macro.scm \
                    src/scheme16/library.scm \
-                   src/scheme16/fasl.scm \
                    src/codegen/dsl.scm \
                    src/codegen/stackmap.scm \
                     src/codegen/lir.scm \
@@ -42,7 +41,7 @@ all: test
 
 # Create build directory
 build-dir:
-	@mkdir -p build build/cache
+	@mkdir -p build
 
 # 1. C Runtime Objects
 build/runtime.o: runtime/main.c | build-dir
@@ -162,7 +161,6 @@ test: build/.verification_ok \
       build/desugar_tests.passed \
       build/primitives_tests.passed \
       build/ast_utils_tests.passed \
-      build/fasl_tests.passed \
       build/negated_types_tests.passed \
       build/constant_folding_tests.passed \
       build/register_pressure_tests.passed \
@@ -284,11 +282,6 @@ build/primitives_tests.passed: tests/test-primitives.scm src/scheme16/primitives
 
 build/ast_utils_tests.passed: tests/test-ast-utils.scm src/scheme16/ast-utils.scm | build-dir
 	@echo "--- Running AST Utils Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
-build/fasl_tests.passed: tests/test-fasl.scm src/scheme16/fasl.scm | build-dir
-	@echo "--- Running FASL AST Unit Tests ---"
 	$(GOSH) -Isrc $<
 	@touch $@
 
