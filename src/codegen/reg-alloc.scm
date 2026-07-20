@@ -71,19 +71,30 @@
     ;; Analyze liveness of a sequence of LIR instructions (filtered for local variables)
     (define (analyze-liveness instructions locals)
       (let ((intervals '()))
+        (define (scan-insn x idx)
+          (cond
+            ((null? x) #f)
+            ((pair? x)
+             (cond
+               ((and (eq? (car x) 'var)
+                     (pair? (cdr x))
+                     (or (symbol? (cadr x)) (pair? (cadr x)))
+                     (pair? (cddr x)))
+                (let ((v (cadr x)))
+                  (if (memq v locals)
+                      (let ((existing (assq v intervals)))
+                        (if existing
+                            (set-car! (cddr existing) idx)
+                            (set! intervals (cons (list v idx idx) intervals))))
+                      #f)))
+               (else
+                (scan-insn (car x) idx)
+                (scan-insn (cdr x) idx))))))
         (let loop ((insns instructions) (idx 0))
           (if (null? insns)
               (sort-intervals intervals)
-              (let* ((insn (car insns))
-                     (all-vars (collect-vars-from-insn insn)))
-                (for-each (lambda (v)
-                            (if (memq v locals)
-                                (let ((existing (assq v intervals)))
-                                  (if existing
-                                      (set-car! (cddr existing) idx)
-                                      (set! intervals (cons (list v idx idx) intervals))))
-                                #f))
-                          all-vars)
+              (begin
+                (scan-insn (car insns) idx)
                 (loop (cdr insns) (+ idx 1)))))))
 
     ;; Linear Scan Register Allocator (with forced spilling of captured-vars)
