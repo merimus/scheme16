@@ -147,7 +147,7 @@
             (loop (cdr s) (+ idx 1) (cons (cons (car s) idx) acc)))))
 
     ;; Rewrite LIR instructions (replace variables and patch frame sizes)
-    (define (rewrite-lir instructions env-ht init-si boxed-diff total-diff boxed-slots)
+    (define (rewrite-lir instructions local-env-ht global-ht init-si boxed-diff total-diff boxed-slots)
       (letrec ((replace-val (lambda (x)
                               (cond
                                 ((null? x) '())
@@ -163,7 +163,8 @@
                                          (pair? (cddr x)))
                                     (let* ((sym (cadadr x))
                                            (reg (caddr x))
-                                           (mapped (hash-table-ref/default env-ht sym #f)))
+                                           (mapped (or (hash-table-ref/default local-env-ht sym #f)
+                                                       (hash-table-ref/default global-ht sym #f))))
                                       (cond
                                         ((symbol? mapped) mapped)
                                         ((number? mapped) (list 'offset mapped reg))
@@ -175,7 +176,8 @@
                                          (or (symbol? (cadr x)) (pair? (cadr x)))
                                          (pair? (cddr x)))
                                     (let* ((sym (cadr x))
-                                           (mapped (hash-table-ref/default env-ht sym #f)))
+                                           (mapped (or (hash-table-ref/default local-env-ht sym #f)
+                                                       (hash-table-ref/default global-ht sym #f))))
                                       (cond
                                         ((symbol? mapped) mapped)
                                         ((number? mapped) (list 'offset mapped '%rbp))
@@ -299,13 +301,11 @@
                       (hash-table-set! global-ht (car m) (cdr m)))
                     merged-mapping)
           
-          ;; Build O(1) unified environment hash table
-          (let ((env-ht (make-hash-table eq?)))
-            (hash-table-walk global-ht
-              (lambda (k v) (hash-table-set! env-ht k v)))
-            (for-each (lambda (m) (hash-table-set! env-ht (car m) (cdr m)))
+          ;; Build O(1) local environment hash table
+          (let ((local-env-ht (make-hash-table eq?)))
+            (for-each (lambda (m) (hash-table-set! local-env-ht (car m) (cdr m)))
                       (reverse merged-mapping))
             
             ;; 4. Rewrite LIR instructions (replace variables and patch frame sizes)
-            (let ((lambda-lir (rewrite-lir instructions env-ht spill-init-si boxed-diff total-diff boxed-slots)))
+            (let ((lambda-lir (rewrite-lir instructions local-env-ht global-ht spill-init-si boxed-diff total-diff boxed-slots)))
               lambda-lir)))))))
