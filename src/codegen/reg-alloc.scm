@@ -75,14 +75,15 @@
           (if (null? insns)
               (sort-intervals intervals)
               (let* ((insn (car insns))
-                     (all-vars (collect-vars-from-insn insn))
-                     (vars (filter (lambda (v) (memq v locals)) all-vars)))
+                     (all-vars (collect-vars-from-insn insn)))
                 (for-each (lambda (v)
-                            (let ((existing (assq v intervals)))
-                              (if existing
-                                  (set-car! (cddr existing) idx)
-                                  (set! intervals (cons (list v idx idx) intervals)))))
-                          vars)
+                            (if (memq v locals)
+                                (let ((existing (assq v intervals)))
+                                  (if existing
+                                      (set-car! (cddr existing) idx)
+                                      (set! intervals (cons (list v idx idx) intervals))))
+                                #f))
+                          all-vars)
                 (loop (cdr insns) (+ idx 1)))))))
 
     ;; Linear Scan Register Allocator (with forced spilling of captured-vars)
