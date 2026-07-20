@@ -147,7 +147,7 @@
             (loop (cdr s) (+ idx 1) (cons (cons (car s) idx) acc)))))
 
     ;; Rewrite LIR instructions (replace variables and patch frame sizes)
-    (define (rewrite-lir instructions allocations slots parent-mappings global-ht init-si boxed-diff total-diff boxed-slots)
+    (define (rewrite-lir instructions env-ht init-si boxed-diff total-diff boxed-slots)
       (letrec ((replace-val (lambda (x)
                               (cond
                                 ((null? x) '())
@@ -163,20 +163,10 @@
                                          (pair? (cddr x)))
                                     (let* ((sym (cadadr x))
                                            (reg (caddr x))
-                                           (b-local-reg (assq sym allocations))
-                                           (b-local-slot (assq sym slots))
-                                           (b-parent (assq sym parent-mappings))
-                                           (b-global (hash-table-ref/default global-ht sym #f)))
+                                           (mapped (hash-table-ref/default env-ht sym #f)))
                                       (cond
-                                        (b-local-reg
-                                         (cdr b-local-reg))
-                                        (b-local-slot
-                                         (let ((offset (- init-si (* (cdr b-local-slot) 8))))
-                                           (list 'offset offset reg)))
-                                        (b-parent
-                                         (list 'offset (cdr b-parent) reg))
-                                        (b-global
-                                         (list 'offset b-global reg))
+                                        ((symbol? mapped) mapped)
+                                        ((number? mapped) (list 'offset mapped reg))
                                         (else x))))
                                    
                                    ;; Case 2: (var sym type)
@@ -185,29 +175,14 @@
                                          (or (symbol? (cadr x)) (pair? (cadr x)))
                                          (pair? (cddr x)))
                                     (let* ((sym (cadr x))
-                                           (b-local-reg (assq sym allocations))
-                                           (b-local-slot (assq sym slots))
-                                           (b-parent (assq sym parent-mappings))
-                                           (b-global (hash-table-ref/default global-ht sym #f)))
+                                           (mapped (hash-table-ref/default env-ht sym #f)))
                                       (cond
-                                        (b-local-reg
-                                         (cdr b-local-reg))
-                                        (b-local-slot
-                                         (let ((offset (- init-si (* (cdr b-local-slot) 8))))
-                                           (list 'offset offset '%rbp)))
-                                        (b-parent
-                                         (let ((val (cdr b-parent)))
-                                           (if (symbol? val)
-                                               val
-                                               (list 'offset val '%rbp))))
-                                        (b-global
-                                         (if (symbol? b-global)
-                                             b-global
-                                             (list 'offset b-global '%rbp)))
+                                        ((symbol? mapped) mapped)
+                                        ((number? mapped) (list 'offset mapped '%rbp))
                                         (else x))))
                                    (else
                                     (cons (replace-val (car x)) (replace-val (cdr x))))))
-                                 (else x)))))
+                                (else x)))))
         
         (append-map (lambda (insn)
                (cond
@@ -324,6 +299,13 @@
                       (hash-table-set! global-ht (car m) (cdr m)))
                     merged-mapping)
           
-          ;; 4. Rewrite LIR instructions (replace variables and patch frame sizes)
-          (let ((lambda-lir (rewrite-lir instructions allocations local-slots-offsets parent-mappings global-ht spill-init-si boxed-diff total-diff boxed-slots)))
-            lambda-lir))))))
+          ;; Build O(1) unified environment hash table
+          (let ((env-ht (make-hash-table eq?)))
+            (hash-table-walk global-ht
+              (lambda (k v) (hash-table-set! env-ht k v)))
+            (for-each (lambda (m) (hash-table-set! env-ht (car m) (cdr m)))
+                      (reverse merged-mapping))
+            
+            ;; 4. Rewrite LIR instructions (replace variables and patch frame sizes)
+            (let ((lambda-lir (rewrite-lir instructions env-ht spill-init-si boxed-diff total-diff boxed-slots)))
+              lambda-lir)))))))
