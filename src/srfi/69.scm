@@ -64,7 +64,12 @@
       (else (hash obj bound)))))
 
 (define (make-hash-table . opt)
-  (let* ((equiv (if (null? opt) equal? (car opt)))
+  (let* ((raw-equiv (if (null? opt) equal? (car opt)))
+         (equiv (cond
+                  ((or (eq? raw-equiv 'eq?) (eq? raw-equiv eq?)) eq?)
+                  ((or (eq? raw-equiv 'eqv?) (eq? raw-equiv eqv?)) eqv?)
+                  ((or (eq? raw-equiv 'equal?) (eq? raw-equiv equal?)) equal?)
+                  (else raw-equiv)))
          (default-hash (cond
                         ((eq? equiv eq?) hash-by-identity)
                         ((eq? equiv eqv?) hash-by-identity)
