@@ -1,6 +1,6 @@
 (define-library (scheme16 compat)
   (export string-ref-int code->string read-file gensym flonum? flonum->string flonum->integer
-          %and %or %xor %not %ashift %bytevector-slice->string
+          %and %or %xor %not %ashift %bytevector-slice->string %symbol-hash
           fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=)
   (import (scheme base)
           (scheme file)
@@ -14,6 +14,7 @@
        (define (%xor a b) (logxor a b))
        (define (%not a) (lognot a))
        (define (%ashift a b) (ash a b))
+       (define (%symbol-hash sym) (symbol-hash sym))
        (define (flonum->integer x) (exact (truncate x))))))
   (begin
     (define (fl+ a b) (+ a b))

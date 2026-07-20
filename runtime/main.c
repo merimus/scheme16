@@ -1056,6 +1056,15 @@ intptr_t scheme_string_to_symbol(intptr_t str) {
     return get_symbol(s);
 }
 
+intptr_t scheme_symbol_hash(intptr_t sym) {
+    uint64_t val = (uint64_t)sym;
+    val = (val ^ (val >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    val = (val ^ (val >> 27)) * 0x94d049bb133111ebULL;
+    val = val ^ (val >> 31);
+    uint64_t tagged_int = ((val & 0x1FFFFFFFFFFFFFFFULL) << 3) | 0;
+    return (intptr_t)tagged_int;
+}
+
 intptr_t scheme_string_length(intptr_t str) {
     uint64_t header = *(uint64_t*)(str - 9);
     uint64_t len = GET_PAYLOAD_SIZE(header);

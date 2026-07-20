@@ -499,6 +499,8 @@
 
     (('SymbolToString arg)
      (emit-unary-simple-c-call-lir "scheme_symbol_to_string" arg env si ctx))
+    (('SymbolHash arg)
+     (emit-unary-simple-c-call-lir "scheme_symbol_hash" arg env si ctx))
     (('StringToSymbol arg)
      (emit-unary-simple-c-call-lir "scheme_string_to_symbol" arg env si ctx))
     (('StringLength arg)

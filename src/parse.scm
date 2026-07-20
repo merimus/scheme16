@@ -358,6 +358,8 @@
              (parse-fixed-args 'gensym 0 (cdr datum) (lambda () (list 'Gensym))))
             ((eq? (car datum) 'symbol->string)
              (parse-fixed-args 'symbol->string 1 (cdr datum) (lambda (x) (list 'SymbolToString x))))
+            ((or (eq? (car datum) '%symbol-hash) (eq? (car datum) 'symbol-hash))
+             (parse-fixed-args '%symbol-hash 1 (cdr datum) (lambda (x) (list 'SymbolHash x))))
             ((eq? (car datum) 'string->symbol)
              (parse-fixed-args 'string->symbol 1 (cdr datum) (lambda (x) (list 'StringToSymbol x))))
             ((eq? (car datum) 'string-length)

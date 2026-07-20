@@ -421,6 +421,9 @@
 
                ((memq tag '(SymbolToString))
                 type-string)
+
+               ((memq tag '(SymbolHash))
+                type-fixnum)
                
                ((eq? tag 'VectorRef)
                 (let ((vec (cadr expr)))

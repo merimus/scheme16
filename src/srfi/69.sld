@@ -8,5 +8,5 @@
     hash-table->alist hash-table-copy hash-table-merge!
     string-hash string-ci-hash hash hash-by-identity
   )
-  (import (scheme base) (scheme write) (scheme cxr))
+  (import (scheme base) (scheme write) (scheme cxr) (scheme16 compat))
   (include "69.scm"))
