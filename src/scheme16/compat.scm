@@ -1,6 +1,7 @@
 (define-library (scheme16 compat)
   (export string-ref-int code->string read-file gensym flonum? flonum->string flonum->integer
           %and %or %xor %not %ashift %bytevector-slice->string %symbol-hash
+          get-symbol-lineage register-symbol-lineage!
           fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=)
   (import (scheme base)
           (scheme file)
@@ -17,6 +18,15 @@
        (define (%symbol-hash sym) (symbol-hash sym))
        (define (flonum->integer x) (exact (truncate x))))))
   (begin
+    (define symbol-lineage-alist (cons '() '()))
+
+    (define (register-symbol-lineage! sym orig-name)
+      (set-car! symbol-lineage-alist (cons (cons sym orig-name) (car symbol-lineage-alist))))
+
+    (define (get-symbol-lineage sym)
+      (let ((pair (assq sym (car symbol-lineage-alist))))
+        (if pair (cdr pair) (symbol->string sym))))
+
     (define (fl+ a b) (+ a b))
     (define (fl- a b) (- a b))
     (define (fl* a b) (* a b))
@@ -45,10 +55,14 @@
             (loop)))))
 
     (define gensym-counter (cons 0 '()))
-    (define (gensym)
-      (let ((c (car gensym-counter)))
-        (set-car! gensym-counter (+ c 1))
-        (string->symbol (string-append "g16_" (number->string c)))))
+    (define (gensym . opt-prefix)
+      (let* ((c (car gensym-counter))
+             (_ (set-car! gensym-counter (+ c 1)))
+             (sym (string->symbol (string-append "g16_" (number->string c)))))
+        (if (not (null? opt-prefix))
+            (register-symbol-lineage! sym (car opt-prefix))
+            #f)
+        sym))
 
     (define (%bytevector-slice->string bv start end)
       (letrec ((loop (lambda (s e)

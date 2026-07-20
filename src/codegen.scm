@@ -146,19 +146,21 @@
           (set! main-word-count (calculate-frame-size-from-lir main-lir -16))
           
           ;; 2. Loop to compile all lambda procedures registered during ast->lir translations
-          (letrec ((compile-all-lambdas
-                    (lambda (acc-assembly)
-                      (let ((lambdas (car lambdas-box)))
-                        (if (null? lambdas)
-                            (reverse acc-assembly)
-                            (begin
-                              (set-car! lambdas-box '())
-                              (let ((new-acc
-                                     (let loop ((l lambdas) (acc acc-assembly))
-                                       (if (null? l)
-                                           acc
-                                           (let* ((entry (car l))
-                                                  (lbl (car entry))
+          (let ((debug-proc-labels-box (cons '() '())))
+            (letrec ((compile-all-lambdas
+                      (lambda (acc-assembly)
+                        (let ((lambdas (car lambdas-box)))
+                          (if (null? lambdas)
+                              (reverse acc-assembly)
+                              (begin
+                                (set-car! lambdas-box '())
+                                (let ((new-acc
+                                       (let loop ((l lambdas) (acc acc-assembly))
+                                         (if (null? l)
+                                             acc
+                                             (let* ((entry (car l))
+                                                    (lbl (car entry))
+                                                    (_ (set-car! debug-proc-labels-box (cons lbl (car debug-proc-labels-box))))
                                                   (thunk (cadr entry))
                                                   (parent-cell (if (and (pair? (cdr entry)) (pair? (cddr entry)) (pair? (cdddr entry)))
                                                                    (cadddr entry)
@@ -495,6 +497,37 @@
                 (display (length (car sites-box)) port)
                 (display "\n" port)
                 
+                ;; Print procedure debug symbols table in .rodata
+                (display ".section .rodata\n" port)
+                (display ".globl scheme_debug_symbols_count\n" port)
+                (display ".balign 8\n" port)
+                (display "scheme_debug_symbols_count:\n" port)
+                (display "    .quad " port)
+                (display (+ 1 (length (car debug-proc-labels-box))) port)
+                (display "\n" port)
+                (display ".globl scheme_debug_symbol_table\n" port)
+                (display ".balign 8\n" port)
+                (display "scheme_debug_symbol_table:\n" port)
+                (display "    .quad scheme_entry, .Ldbg_scheme_entry\n" port)
+                (let ((dbg-entries (map (lambda (lbl)
+                                           (let ((dbg-str-lbl (gensym)))
+                                             (list lbl dbg-str-lbl (get-symbol-lineage lbl))))
+                                         (car debug-proc-labels-box))))
+                  (for-each (lambda (e)
+                              (display "    .quad " port)
+                              (display (car e) port)
+                              (display ", " port)
+                              (display (cadr e) port)
+                              (display "\n" port))
+                            dbg-entries)
+                  (display ".Ldbg_scheme_entry:\n    .string \"scheme_entry\"\n" port)
+                  (for-each (lambda (e)
+                              (display (cadr e) port)
+                              (display ":\n    .string \"" port)
+                              (display (caddr e) port)
+                              (display "\"\n" port))
+                            dbg-entries))
+                
                 ;; Print debug AST/Env S-expression metadata
                 (let ((write-metadata (if (null? opt-write-metadata) #t (car opt-write-metadata))))
                   (if write-metadata
@@ -507,4 +540,4 @@
                               (newline out)
                               (close-port out))
                             (void)))
-                      #f))))))))))
+                      #f)))))))))))

@@ -354,8 +354,11 @@
              (if (>= (length datum) 2)
                  (list 'Error (parse (cadr datum)) (parse (make-cons-list (cddr datum))))
                  (error 'parse_error_expects_at_least_1_arg datum)))
-            ((eq? (car datum) 'gensym)
-             (parse-fixed-args 'gensym 0 (cdr datum) (lambda () (list 'Gensym))))
+             ((eq? (car datum) 'gensym)
+              (cond
+                ((null? (cdr datum)) (list 'Gensym))
+                ((= (length (cdr datum)) 1) (list 'Gensym (parse (cadr datum))))
+                (else (error 'parse_gensym_expects_0_or_1_args datum))))
             ((eq? (car datum) 'symbol->string)
              (parse-fixed-args 'symbol->string 1 (cdr datum) (lambda (x) (list 'SymbolToString x))))
             ((or (eq? (car datum) '%symbol-hash) (eq? (car datum) 'symbol-hash))

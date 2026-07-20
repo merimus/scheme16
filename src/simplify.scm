@@ -60,7 +60,7 @@
              ((eq? tag 'Let)
               (let* ((bindings (cadr ast))
                      (body (caddr ast))
-                     (new-vars (map (lambda (b) (cons (car b) (gensym))) bindings))
+                     (new-vars (map (lambda (b) (cons (car b) (gensym (car b)))) bindings))
                      (new-rename-map (append new-vars rename-map)))
                 (list 'Let
                       (map (lambda (b)
@@ -71,7 +71,7 @@
              ((eq? tag 'Letrec)
               (let* ((bindings (cadr ast))
                      (body (caddr ast))
-                     (new-vars (map (lambda (b) (cons (car b) (gensym))) bindings))
+                     (new-vars (map (lambda (b) (cons (car b) (gensym (car b)))) bindings))
                      (new-rename-map (append new-vars rename-map)))
                 (list 'Letrec
                       (map (lambda (b)
@@ -82,7 +82,7 @@
              ((eq? tag 'Lambda)
               (let* ((args (cadr ast))
                      (body (caddr ast))
-                     (new-args (map (lambda (a) (cons a (gensym))) args))
+                     (new-args (map (lambda (a) (cons a (gensym a))) args))
                      (new-rename-map (append new-args rename-map)))
                 (list 'Lambda
                       (map cdr new-args)
@@ -91,8 +91,8 @@
               (let* ((fixed (cadr ast))
                      (rest (caddr ast))
                      (body (cadddr ast))
-                     (new-fixed (map (lambda (a) (cons a (gensym))) fixed))
-                     (new-rest (cons rest (gensym)))
+                     (new-fixed (map (lambda (a) (cons a (gensym a))) fixed))
+                     (new-rest (cons rest (gensym rest)))
                      (new-rename-map (append new-fixed (cons new-rest rename-map))))
                 (list 'LambdaRest
                       (map cdr new-fixed)

@@ -161,6 +161,8 @@
                                (values stats? (reverse files)))
                               ((string=? (car lst) "--stats")
                                (parse-options (cdr lst) #t files))
+                              ((string=? (car lst) "--profile")
+                               (parse-options (cdr lst) stats? files))
                               (else
                                (parse-options (cdr lst) stats? (cons (car lst) files)))))))
     (call-with-values

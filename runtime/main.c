@@ -1355,6 +1355,187 @@ static inline void init_stackmap_index_if_needed(void) {
 #define SM_CACHE_SIZE 64
 static __thread stackmap_entry_t* sm_cache[SM_CACHE_SIZE];
 
+typedef struct {
+    void* proc_addr;
+    const char* orig_name;
+} scheme_debug_symbol_entry_t;
+
+extern const uint64_t scheme_debug_symbols_count __attribute__((weak));
+extern const scheme_debug_symbol_entry_t scheme_debug_symbol_table[] __attribute__((weak));
+
+const char* get_procedure_debug_name(void* ret_addr) {
+    if (&scheme_debug_symbols_count == NULL || scheme_debug_symbols_count == 0) {
+        return NULL;
+    }
+    const char* best_name = NULL;
+    uintptr_t best_dist = (uintptr_t)-1;
+    uintptr_t target_ip = (uintptr_t)ret_addr;
+    
+    for (uint64_t i = 0; i < scheme_debug_symbols_count; i++) {
+        uintptr_t addr = (uintptr_t)scheme_debug_symbol_table[i].proc_addr;
+        if (addr <= target_ip) {
+            uintptr_t dist = target_ip - addr;
+            if (dist < best_dist) {
+                best_dist = dist;
+                best_name = scheme_debug_symbol_table[i].orig_name;
+            }
+        }
+    }
+    return best_name;
+}
+
+void scheme_backtrace(void) {
+    void** rbp;
+    __asm__ volatile("movq %%rbp, %0" : "=r"(rbp));
+    
+    fprintf(stderr, "\n===================================================\n");
+    fprintf(stderr, "              SCHEME STACK BACKTRACE               \n");
+    fprintf(stderr, "===================================================\n");
+    
+    int frame_num = 0;
+    while (rbp != NULL && rbp > (void**)0x1000) {
+        void* ret_addr = rbp[1];
+        if (!ret_addr) break;
+        
+        const char* proc_name = get_procedure_debug_name(ret_addr);
+        if (proc_name) {
+            fprintf(stderr, " Frame %2d: %s (at %p)\n", frame_num++, proc_name, ret_addr);
+        } else {
+            fprintf(stderr, " Frame %2d: 0x%lx\n", frame_num++, (unsigned long)ret_addr);
+        }
+        
+        void** next_rbp = (void**)rbp[0];
+        if (next_rbp <= rbp) break;
+        rbp = next_rbp;
+    }
+    fprintf(stderr, "===================================================\n\n");
+}
+
+/* --- STATISTICAL POSIX CPU PROFILER --- */
+
+typedef struct ProfSampleNode {
+    const char* proc_name;
+    uint64_t count;
+    struct ProfSampleNode* next;
+} prof_sample_node_t;
+
+#define PROF_HT_SIZE 1024
+static prof_sample_node_t* prof_sample_buckets[PROF_HT_SIZE];
+static uint64_t total_prof_samples = 0;
+static int profiler_running = 0;
+
+static void prof_record_sample(const char* proc_name) {
+    if (!proc_name) proc_name = "unknown/c-runtime";
+    uint64_t hash = 5381;
+    for (const char* p = proc_name; *p; p++) {
+        hash = ((hash << 5) + hash) + *p;
+    }
+    uint64_t idx = hash % PROF_HT_SIZE;
+    prof_sample_node_t* curr = prof_sample_buckets[idx];
+    while (curr) {
+        if (strcmp(curr->proc_name, proc_name) == 0) {
+            curr->count++;
+            total_prof_samples++;
+            return;
+        }
+        curr = curr->next;
+    }
+    prof_sample_node_t* node = calloc(1, sizeof(prof_sample_node_t));
+    node->proc_name = proc_name;
+    node->count = 1;
+    node->next = prof_sample_buckets[idx];
+    prof_sample_buckets[idx] = node;
+    total_prof_samples++;
+}
+
+#include <signal.h>
+#include <sys/time.h>
+
+static void scheme_sigprof_handler(int sig, siginfo_t* info, void* ucontext) {
+    if (!profiler_running) return;
+    ucontext_t* uc = (ucontext_t*)ucontext;
+#if defined(__x86_64__)
+    void* ip = (void*)uc->uc_mcontext.gregs[REG_RIP];
+#else
+    void* ip = NULL;
+#endif
+    if (ip) {
+        const char* name = get_procedure_debug_name(ip);
+        prof_record_sample(name);
+    }
+}
+
+intptr_t scheme_start_profiler(void) {
+    if (profiler_running) return 79;
+    memset(prof_sample_buckets, 0, sizeof(prof_sample_buckets));
+    total_prof_samples = 0;
+    profiler_running = 1;
+    
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = scheme_sigprof_handler;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGPROF, &sa, NULL);
+    
+    struct itimerval timer;
+    timer.it_interval.tv_sec = 0;
+    timer.it_interval.tv_usec = 10000; // 10ms (100 Hz)
+    timer.it_value = timer.it_interval;
+    setitimer(ITIMER_PROF, &timer, NULL);
+    return 79;
+}
+
+intptr_t scheme_stop_profiler(void) {
+    if (!profiler_running) return 79;
+    profiler_running = 0;
+    struct itimerval timer;
+    memset(&timer, 0, sizeof(timer));
+    setitimer(ITIMER_PROF, &timer, NULL);
+    return 79;
+}
+
+int compare_prof_nodes(const void* a, const void* b) {
+    const prof_sample_node_t* n1 = *(const prof_sample_node_t**)a;
+    const prof_sample_node_t* n2 = *(const prof_sample_node_t**)b;
+    if (n2->count > n1->count) return 1;
+    if (n2->count < n1->count) return -1;
+    return 0;
+}
+
+intptr_t scheme_dump_profile_report(void) {
+    scheme_stop_profiler();
+    fprintf(stderr, "\n==============================================================================\n");
+    fprintf(stderr, "                           SCHEME16 CPU PROFILE                               \n");
+    fprintf(stderr, "==============================================================================\n");
+    fprintf(stderr, "Total Samples: %lu (~%.2f s CPU time)\n\n", total_prof_samples, (double)total_prof_samples * 0.01);
+    
+    if (total_prof_samples == 0) {
+        fprintf(stderr, "No samples collected.\n");
+        fprintf(stderr, "==============================================================================\n\n");
+        return 79;
+    }
+    
+    prof_sample_node_t* list[PROF_HT_SIZE * 2];
+    int count = 0;
+    for (int i = 0; i < PROF_HT_SIZE; i++) {
+        prof_sample_node_t* curr = prof_sample_buckets[i];
+        while (curr) {
+            list[count++] = curr;
+            curr = curr->next;
+        }
+    }
+    qsort(list, count, sizeof(prof_sample_node_t*), compare_prof_nodes);
+    
+    fprintf(stderr, "%-45s %12s %10s\n", "Procedure Name", "Samples", "Self %");
+    fprintf(stderr, "------------------------------------------------------------------------------\n");
+    for (int i = 0; i < count; i++) {
+        double pct = ((double)list[i]->count / (double)total_prof_samples) * 100.0;
+        fprintf(stderr, "%-45s %12lu %9.1f%%\n", list[i]->proc_name, list[i]->count, pct);
+    }
+    fprintf(stderr, "==============================================================================\n\n");
+    return 79;
+}
+
 stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
     uintptr_t hash = (((uintptr_t)ret_addr) >> 3) & (SM_CACHE_SIZE - 1);
     if (sm_cache[hash] && sm_cache[hash]->label == ret_addr) {
@@ -3225,6 +3406,17 @@ int main(int argc, char** argv) {
     }
 #endif
     
+    int enable_auto_profile = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--profile") == 0) {
+            enable_auto_profile = 1;
+            break;
+        }
+    }
+    if (enable_auto_profile) {
+        scheme_start_profiler();
+    }
+
     intptr_t val = safe_call_scheme_entry(scheme_entry, nursery_start, nursery_end_effective);
     fprintf(stderr, "=== SCHEME ENTRY RETURNED: %ld (0x%lx) ===\n", (long)val, (unsigned long)val);
     if (val != 79) {
@@ -3232,6 +3424,10 @@ int main(int argc, char** argv) {
         printf("\n");
     }
     
+    if (enable_auto_profile) {
+        scheme_dump_profile_report();
+    }
+
     dump_heap_allocation_profile();
     free(nursery_start);
     free(old_gen_space1);

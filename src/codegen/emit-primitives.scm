@@ -440,6 +440,7 @@
     (('Void) '((movq (imm 79) %rax)))
     (('EofObject) '((movq (imm 63) %rax)))
     (('Gensym) '((c-call "scheme_gensym")))
+    (('Gensym prefix) '((c-call "scheme_gensym")))
     (('CurrentJiffy) '((c-call "scheme_current_jiffy")))
 
     (('CommandLine)
