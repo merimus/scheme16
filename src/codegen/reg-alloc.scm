@@ -146,6 +146,15 @@
             (reverse acc)
             (loop (cdr s) (+ idx 1) (cons (cons (car s) idx) acc)))))
 
+    (define (has-vars? insn)
+      (letrec ((scan (lambda (x)
+                       (cond
+                         ((not (pair? x)) #f)
+                         ((eq? (car x) 'var) #t)
+                         ((and (eq? (car x) 'offset) (pair? (cdr x)) (pair? (cadr x)) (eq? (caadr x) 'var)) #t)
+                         (else (or (scan (car x)) (scan (cdr x))))))))
+        (scan insn)))
+
     ;; Rewrite LIR instructions (replace variables and patch frame sizes)
     (define (rewrite-lir instructions local-env-ht global-ht init-si boxed-diff total-diff boxed-slots)
       (letrec ((replace-val (lambda (x)
@@ -231,7 +240,9 @@
                     (asid (list-ref insn 7)))
                 (list (list 'box-flonum src dest label (+ local boxed-diff) (+ frame total-diff) arg asid))))
                  (else
-                  (list (replace-val insn)))))
+                  (if (has-vars? insn)
+                      (list (replace-val insn))
+                      (list insn)))))
              instructions)))
 
     (define (max-list lst)
