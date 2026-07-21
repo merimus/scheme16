@@ -18,13 +18,17 @@
        (define (%symbol-hash sym) (symbol-hash sym))
        (define (flonum->integer x) (exact (truncate x))))))
   (begin
-    (define symbol-lineage-alist (cons '() '()))
+    (define symbol-lineage-table (make-vector 256 '()))
 
     (define (register-symbol-lineage! sym orig-name)
-      (set-car! symbol-lineage-alist (cons (cons sym orig-name) (car symbol-lineage-alist))))
+      (let* ((h (modulo (abs (%symbol-hash sym)) 256))
+             (bucket (vector-ref symbol-lineage-table h)))
+        (vector-set! symbol-lineage-table h (cons (cons sym orig-name) bucket))))
 
     (define (get-symbol-lineage sym)
-      (let ((pair (assq sym (car symbol-lineage-alist))))
+      (let* ((h (modulo (abs (%symbol-hash sym)) 256))
+             (bucket (vector-ref symbol-lineage-table h))
+             (pair (assq sym bucket)))
         (if pair (cdr pair) (symbol->string sym))))
 
     (define (fl+ a b) (+ a b))

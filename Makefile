@@ -45,7 +45,7 @@ build-dir:
 
 # 1. C Runtime Objects
 build/runtime.o: runtime/main.c | build-dir
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
 build/runtime_standalone.o: runtime/main.c | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -DSTANDALONE -c $< -o $@

@@ -1588,7 +1588,7 @@ void scheme_trigger_stackmap_dump_explicit(void* rbp_val, void* rsp_val) {
             printf("Unbound or corrupt frame pointer (unaligned): %p\n", curr);
             break;
         }
-        if ((void*)curr < rsp_val || (void*)curr > stack_bottom) {
+        if ((void*)curr < rsp_val || (void*)curr > (void*)((uintptr_t)stack_bottom + 65536)) {
             printf("Frame pointer out of bounds or recursive cycle: %p\n", curr);
             break;
         }
@@ -1638,6 +1638,7 @@ void scheme_trigger_stackmap_dump_explicit(void* rbp_val, void* rsp_val) {
     printf("--- Stackmap Dump End ---\n\n");
 }
 
+__attribute__((noinline, optimize("O0")))
 void scheme_trigger_stackmap_dump() {
     void* rbp_val;
     void* rsp_val;
