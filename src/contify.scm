@@ -3,98 +3,89 @@
   (import (scheme base)
           (scheme cxr)
           (srfi 1)
+          (srfi 69)
           (scheme write)
           (scheme16 stats)
           (scheme16 compat))
   (begin
 
     ;; Helper to build the reference/caller map.
-    ;; Returns an association list: ((sym (caller . tail?) ...) ...)
-    (define (analyze-refs ast tail? caller acc)
+    ;; Fills a hash table mapping sym -> list of (caller . tail?)
+    (define (analyze-refs ast tail? caller acc-ht)
       (if (not (pair? ast))
-          acc
+          acc-ht
           (let ((tag (car ast)))
             (cond
               ((eq? tag 'Var)
                (let ((sym (cadr ast)))
-                 (let ((curr (assq sym acc)))
+                 (let ((curr (hash-table-ref/default acc-ht sym #f)))
                    (if curr
-                       (begin
-                         (set-cdr! curr (cons (cons caller #f) (cdr curr)))
-                         acc)
-                       (cons (list sym (cons caller #f)) acc)))))
+                       (hash-table-set! acc-ht sym (cons (cons caller #f) curr))
+                       (hash-table-set! acc-ht sym (list (cons caller #f))))
+                   acc-ht)))
 
               ((eq? tag 'App)
                (let ((proc (cadr ast))
                      (args (caddr ast)))
                  (if (and tail? (pair? proc) (eq? (car proc) 'Var))
                      (let ((sym (cadr proc)))
-                       (let ((curr (assq sym acc)))
-                         (let ((new-acc (if curr
-                                            (begin
-                                              (set-cdr! curr (cons (cons caller #t) (cdr curr)))
-                                              acc)
-                                            (cons (list sym (cons caller #t)) acc))))
-                           (fold (lambda (x a) (analyze-refs x #f caller a)) new-acc args))))
-                     (let ((new-acc (analyze-refs proc #f caller acc)))
-                       (fold (lambda (x a) (analyze-refs x #f caller a)) new-acc args)))))
+                       (let ((curr (hash-table-ref/default acc-ht sym #f)))
+                         (if curr
+                             (hash-table-set! acc-ht sym (cons (cons caller #t) curr))
+                             (hash-table-set! acc-ht sym (list (cons caller #t)))))
+                       (for-each (lambda (x) (analyze-refs x #f caller acc-ht)) args)
+                       acc-ht)
+                     (begin
+                       (analyze-refs proc #f caller acc-ht)
+                       (for-each (lambda (x) (analyze-refs x #f caller acc-ht)) args)
+                       acc-ht))))
 
               ((eq? tag 'Lambda)
                (let ((body (caddr ast)))
-                 (analyze-refs body #t (next-lambda-id!) acc)))
+                 (analyze-refs body #t (next-lambda-id!) acc-ht)))
 
               ((eq? tag 'LambdaRest)
                (let ((body (cadddr ast)))
-                 (analyze-refs body #t (next-lambda-id!) acc)))
+                 (analyze-refs body #t (next-lambda-id!) acc-ht)))
 
               ((eq? tag 'If)
                (let ((test (cadr ast))
                      (then-expr (caddr ast))
                      (else-expr (cadddr ast)))
-                 (let* ((acc1 (analyze-refs test #f caller acc))
-                        (acc2 (analyze-refs then-expr tail? caller acc1)))
-                   (analyze-refs else-expr tail? caller acc2))))
+                 (analyze-refs test #f caller acc-ht)
+                 (analyze-refs then-expr tail? caller acc-ht)
+                 (analyze-refs else-expr tail? caller acc-ht)
+                 acc-ht))
 
               ((eq? tag 'Begin)
-               (letrec ((loop (lambda (es a-acc)
-                                (cond
-                                  ((null? es) a-acc)
-                                  ((null? (cdr es))
-                                   (analyze-refs (car es) tail? caller a-acc))
-                                  (else
-                                   (loop (cdr es) (analyze-refs (car es) #f caller a-acc)))))))
-                 (loop (cdr ast) acc)))
+               (for-each (lambda (e) (analyze-refs e #f caller acc-ht)) (cdr ast))
+               acc-ht)
 
               ((eq? tag 'Let)
                (let ((bindings (cadr ast))
                      (body (caddr ast)))
-                 (letrec ((loop (lambda (bs a-acc)
-                                  (if (null? bs)
-                                      a-acc
-                                      (loop (cdr bs) (analyze-refs (cadar bs) #f caller a-acc))))))
-                   (let ((b-acc (loop bindings acc)))
-                     (analyze-refs body tail? caller b-acc)))))
+                 (for-each (lambda (b) (analyze-refs (cadr b) #f caller acc-ht)) bindings)
+                 (analyze-refs body tail? caller acc-ht)))
 
               ((eq? tag 'Letrec)
                (let ((bindings (cadr ast))
                      (body (caddr ast)))
-                 (letrec ((loop (lambda (bs a-acc)
-                                  (if (null? bs)
-                                      a-acc
-                                      (let ((var (caar bs))
-                                            (val (cadar bs)))
-                                        (cond
-                                          ((eq? (car val) 'Lambda)
-                                           (loop (cdr bs) (analyze-refs (caddr val) #t var a-acc)))
-                                          ((eq? (car val) 'LambdaRest)
-                                           (loop (cdr bs) (analyze-refs (cadddr val) #t var a-acc)))
-                                          (else
-                                           (loop (cdr bs) (analyze-refs val #f (gensym) a-acc)))))))))
-                   (let ((b-acc (loop bindings acc)))
-                     (analyze-refs body tail? caller b-acc)))))
+                 (for-each (lambda (b)
+                             (let ((var (car b))
+                                   (val (cadr b)))
+                               (cond
+                                 ((eq? (car val) 'Lambda)
+                                  (analyze-refs (caddr val) #t var acc-ht))
+                                 ((eq? (car val) 'LambdaRest)
+                                  (analyze-refs (cadddr val) #t var acc-ht))
+                                 (else
+                                  (analyze-refs val #f (gensym) acc-ht)))))
+                           bindings)
+                 (analyze-refs body tail? caller acc-ht)))
 
               (else
-               (fold (lambda (x a) (analyze-refs x #f caller a)) acc (cdr ast)))))))
+               (for-each (lambda (x) (analyze-refs x #f caller acc-ht)) (cdr ast))
+               acc-ht)))))
 
     (define (partition-list pred lst)
       (let loop ((xs lst) (kept '()) (removed '()))
@@ -106,18 +97,21 @@
                   (loop (cdr xs) kept (cons x removed)))))))
 
     (define (collect-letrec-bindings ast)
-      (if (not (pair? ast))
-          '()
-          (let ((tag (car ast)))
-            (cond
-              ((eq? tag 'Letrec)
-               (let ((bindings (cadr ast))
-                     (body (caddr ast)))
-                 (append (map (lambda (x) (car x)) bindings)
-                         (append-map collect-letrec-bindings (map (lambda (x) (cadr x)) bindings))
-                         (collect-letrec-bindings body))))
-              (else
-               (append-map collect-letrec-bindings (cdr ast)))))))
+      (let ((acc '()))
+        (define (rec node)
+          (if (pair? node)
+              (let ((tag (car node)))
+                (cond
+                  ((eq? tag 'Letrec)
+                   (let ((bindings (cadr node))
+                         (body (caddr node)))
+                     (for-each (lambda (x) (set! acc (cons (car x) acc))) bindings)
+                     (for-each (lambda (x) (rec (cadr x))) bindings)
+                     (rec body)))
+                  (else
+                   (for-each rec (cdr node)))))))
+        (rec ast)
+        (reverse acc)))
 
     (define global-refs-box (list #f))
     (define lambda-counter-box (list 0))
@@ -143,18 +137,17 @@
                                        (let* ((partitioned
                                                (partition-list
                                                 (lambda (v)
-                                                  (let ((ref-info (assq v refs)))
-                                                    (if (not ref-info)
+                                                  (let ((ref-list (hash-table-ref/default refs v #f)))
+                                                    (if (not ref-list)
                                                         #f
-                                                        (let ((ref-list (cdr ref-info)))
-                                                          (and (every (lambda (ref) (cdr ref)) ref-list)
-                                                               (every (lambda (ref)
-                                                                        (let ((caller (car ref)))
-                                                                          (or (eq? caller 'top)
-                                                                              (eq? caller parent)
-                                                                              (memq caller contified-vars)
-                                                                              (memq caller cands))))
-                                                                     ref-list))))))
+                                                        (and (every (lambda (ref) (cdr ref)) ref-list)
+                                                             (every (lambda (ref)
+                                                                      (let ((caller (car ref)))
+                                                                        (or (eq? caller 'top)
+                                                                            (eq? caller parent)
+                                                                            (memq caller contified-vars)
+                                                                            (memq caller cands))))
+                                                                   ref-list)))))
                                                 cands))
                                              (kept (car partitioned))
                                              (removed (cadr partitioned)))
@@ -267,6 +260,9 @@
 
     (define (contify-ast ast)
       (set-car! lambda-counter-box 0)
-      (set-car! global-refs-box (analyze-refs ast #t 'top '()))
+      (let ((ht (make-hash-table eq?)))
+        (analyze-refs ast #t 'top ht)
+        (set-car! global-refs-box ht))
       (set-car! lambda-counter-box 0)
       (transform-ast ast #t 'top '()))))
+

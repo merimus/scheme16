@@ -8,6 +8,9 @@
 
 
   (begin
+    (define leaf-tags
+      '(Int Flonum Bool Char LitStr Null LitSym Void Quote CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy EofObject))
+
     (define global-param-escapes '())
     (define global-proc-params '())
     (define free-vars-cache (make-hash-table eq?))
@@ -32,7 +35,7 @@
          (let ((tag (car expr)))
            (letrec ((fv (lambda (e) (free-vars e bound))))
              (cond
-               ((memq tag '(Int Bool Char Null Void LitSym LitStr Flonum))
+               ((memq tag leaf-tags)
                 '())
                ((eq? tag 'Var)
                 (let ((sym (cadr expr)))
@@ -559,7 +562,7 @@
                 (else
                  (let ((tag (car expr)))
                    (cond
-                     ((memq tag '(Int Flonum Bool LitStr Null LitSym Void Quote CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy EofObject))
+                     ((memq tag leaf-tags)
                       #f)
 
                      ((eq? tag 'Var)
@@ -646,7 +649,7 @@
          (let ((tag (car ast)))
            (cond
              ;; Leaves
-             ((memq tag '(Int Flonum Bool LitStr Null LitSym Void CommandLine CurrentOutputPort CurrentInputPort Gensym TriggerStackmapDump ReadDatum CurrentSecond CurrentJiffy EofObject))
+             ((memq tag leaf-tags)
               ast)
 
              ((eq? tag 'Var)

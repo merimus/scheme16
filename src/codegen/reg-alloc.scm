@@ -70,7 +70,8 @@
 
     ;; Analyze liveness of a sequence of LIR instructions (filtered for local variables)
     (define (analyze-liveness instructions locals)
-      (let ((intervals '()))
+      (let ((intervals-ht (make-hash-table eq?))
+            (order '()))
         (define (scan-insn x idx)
           (cond
             ((null? x) #f)
@@ -82,17 +83,19 @@
                      (pair? (cddr x)))
                 (let ((v (cadr x)))
                   (if (memq v locals)
-                      (let ((existing (assq v intervals)))
+                      (let ((existing (hash-table-ref/default intervals-ht v #f)))
                         (if existing
                             (set-car! (cddr existing) idx)
-                            (set! intervals (cons (list v idx idx) intervals))))
+                            (let ((entry (list v idx idx)))
+                              (hash-table-set! intervals-ht v entry)
+                              (set! order (cons entry order)))))
                       #f)))
                (else
                 (scan-insn (car x) idx)
                 (scan-insn (cdr x) idx))))))
         (let loop ((insns instructions) (idx 0))
           (if (null? insns)
-              (sort-intervals intervals)
+              (sort-intervals (reverse order))
               (begin
                 (scan-insn (car insns) idx)
                 (loop (cdr insns) (+ idx 1)))))))
@@ -175,7 +178,8 @@
                    (pair? (cddr x)))
               (let* ((sym (cadadr x))
                      (reg (caddr x))
-                     (mapped (hash-table-ref/default local-env-ht sym #f)))
+                     (mapped (or (hash-table-ref/default local-env-ht sym #f)
+                                 (hash-table-ref/default global-ht sym #f))))
                 (cond
                   ((symbol? mapped) mapped)
                   ((number? mapped) (list 'offset mapped reg))
@@ -187,7 +191,8 @@
                    (or (symbol? (cadr x)) (pair? (cadr x)))
                    (pair? (cddr x)))
               (let* ((sym (cadr x))
-                     (mapped (hash-table-ref/default local-env-ht sym #f)))
+                     (mapped (or (hash-table-ref/default local-env-ht sym #f)
+                                 (hash-table-ref/default global-ht sym #f))))
                 (cond
                   ((symbol? mapped) mapped)
                   ((number? mapped) (list 'offset mapped '%rbp))
@@ -326,9 +331,6 @@
           (let ((local-env-ht (make-hash-table 'eq?)))
             (for-each (lambda (m) (hash-table-set! local-env-ht (car m) (cdr m)))
                       (reverse merged-mapping))
-            (hash-table-walk global-ht (lambda (k v)
-                                         (if (not (hash-table-ref/default local-env-ht k #f))
-                                             (hash-table-set! local-env-ht k v))))
             
             ;; 4. Rewrite LIR instructions (replace variables and patch frame sizes)
             (let ((lambda-lir (rewrite-lir instructions local-env-ht global-ht spill-init-si boxed-diff total-diff boxed-slots)))

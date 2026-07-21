@@ -10,6 +10,7 @@
           (scheme16 compat)
           (scheme16 stats)
           (srfi 1)
+          (srfi 69)
           (codegen stackmap)
           (codegen context)
           (type-inference)
@@ -23,8 +24,10 @@
       (set! app-error-counter (+ app-error-counter 1))
       app-error-counter)
 
-    (define global-var-types '())
+    (define global-var-types-ht (make-hash-table eq?))
     (define global-captured-vars '())
+    (define global-captured-vars-ht (make-hash-table eq?))
+    (define unboxing-enabled? #f)
 
     (define safe-point-free-prims
       '(+ - * = < > <= >= car cdr set-car! set-cdr! 
@@ -76,39 +79,46 @@
         (remove-duplicates captured)))
 
     (define (variable-escapes? var)
-      (memq var global-captured-vars))
+      (hash-table-ref/default global-captured-vars-ht var #f))
 
     (define (variable-unboxed-fixnum? var)
-      (and (not (variable-escapes? var))
-           (let ((env-val (get-environment-variable "SCHEME16_ENABLE_PARAMETER_UNBOXING")))
-             (and env-val (not (string=? env-val "0"))
-                  (let ((t-cell (assq var global-var-types)))
-                    (and t-cell (type-equal? (cdr t-cell) type-fixnum)))))))
+      (and unboxing-enabled?
+           (not (variable-escapes? var))
+           (let ((t (hash-table-ref/default global-var-types-ht var #f)))
+             (and t (type-equal? t type-fixnum)))))
 
     (define (variable-unboxed-flonum? var)
-      (and (not (variable-escapes? var))
-           (let ((env-val (get-environment-variable "SCHEME16_ENABLE_PARAMETER_UNBOXING")))
-             (and env-val (not (string=? env-val "0"))
-                  (let ((t-cell (assq var global-var-types)))
-                    (and t-cell (type-equal? (cdr t-cell) type-flonum)))))))
-
-
+      (and unboxing-enabled?
+           (not (variable-escapes? var))
+           (let ((t (hash-table-ref/default global-var-types-ht var #f)))
+             (and t (type-equal? t type-flonum)))))
 
     (define (variable-unboxed? var)
       (or (variable-unboxed-fixnum? var)
           (variable-unboxed-flonum? var)))
 
     (define (ast->lir expr env si ctx)
-      (let ((shared-types (get-global-inferred-types)))
-        (if (not (null? shared-types))
-            (set! global-var-types shared-types)
-            (let ((types-file "build/simplified-types.scm"))
-              (if (file-exists? types-file)
-                  (let ((in (open-input-file types-file)))
-                    (set! global-var-types (read in))
-                    (close-port in))
-                  (set! global-var-types (infer-and-collect-var-types expr))))))
+      (let ((env-val (get-environment-variable "SCHEME16_ENABLE_PARAMETER_UNBOXING")))
+        (set! unboxing-enabled? (and env-val (not (string=? env-val "0")))))
+      (let ((types-alist (let ((shared-types (get-global-inferred-types)))
+                           (if (not (null? shared-types))
+                               shared-types
+                               (let ((types-file "build/simplified-types.scm"))
+                                 (if (file-exists? types-file)
+                                     (let ((in (open-input-file types-file)))
+                                       (let ((res (read in)))
+                                         (close-port in)
+                                         res))
+                                     (infer-and-collect-var-types expr)))))))
+        (set! global-var-types-ht (make-hash-table eq?))
+        (for-each (lambda (pair)
+                    (hash-table-set! global-var-types-ht (car pair) (cdr pair)))
+                  types-alist))
       (set! global-captured-vars (collect-captured-vars expr))
+      (set! global-captured-vars-ht (make-hash-table eq?))
+      (for-each (lambda (var)
+                  (hash-table-set! global-captured-vars-ht var #t))
+                global-captured-vars)
       (expr->lir expr env si ctx #f))
 
     (define (emit-static-link-traversal depth)
