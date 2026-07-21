@@ -36,6 +36,37 @@ scheme16/
 
 ---
 
+## 4. Build Targets & Self-Hosting Workflow
+
+The Scheme16 build system supports both a fast, self-hosting incremental development loop and a full 3-stage host-to-native bootstrap pipeline.
+
+### 1. Fast Development Workflow (Default)
+
+During day-to-day compiler development, modifications in `src/` are compiled using a persistent, native bootstrap binary cached at `.bin/scheme16` (ignored by Git):
+
+- **`make`** or **`make dev-test`**:
+  1. Compiles `src/compile.scm` using `.bin/scheme16` $\rightarrow$ `build/stage-dev` (~1s).
+  2. Compiles `src/compile.scm` using `build/stage-dev` $\rightarrow$ `build/stage-dev2.s` (~1s).
+  3. Verifies 2-stage fixed-point binary equivalence (`diff -u build/stage-dev.s build/stage-dev2.s`).
+  4. Runs the parallel E2E integration test suite using `build/stage-dev`.
+  - **Total execution time**: ~3–5 seconds.
+
+- **`make promote`**:
+  Promotes `build/stage-dev` $\rightarrow$ `.bin/scheme16` after dev verification and tests pass.
+
+### 2. Full Host Bootstrap & Verification
+
+- **`make bootstrap`**:
+  Executes the full 3-stage bootstrap pipeline from host Scheme (`gosh` $\rightarrow$ `stage1` $\rightarrow$ `stage2` $\rightarrow$ `stage3`), verifies 100% binary equivalence (`diff stage2.s stage3.s`), and syncs `stage3` to `.bin/scheme16`.
+
+- **`make test-all`**:
+  Runs `make bootstrap` followed by the complete test battery (Chibi R7RS compliance, Valgrind memory leak checks, native thread & condition variable stress tests, GC root poisoning, and Gabriel benchmarks).
+
+- **`make clean`**:
+  Removes the `build/` directory while preserving `.bin/scheme16` cache for fast builds.
+
+---
+
 ## 5. Core Development Constraints
 
 ### 1. Strict Test-Driven Development (TDD)

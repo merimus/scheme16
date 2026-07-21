@@ -32,25 +32,62 @@ CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
 CHIBI_HOST_PASS = $(patsubst %,build/chibi_%_host.passed,$(CHIBI_SUITES))
 CHIBI_STAGE3_PASS = $(patsubst %,build/chibi_%_stage3.passed,$(CHIBI_SUITES))
 
-.PHONY: all bootstrap test clean benchmark chibi-tests stage3_compiler_bin
+.PHONY: all dev dev-test promote bootstrap test test-all clean benchmark chibi-tests stage3_compiler_bin
 
 stage3_compiler_bin: build/stage3 build/runtime_standalone.o
 	@touch stage3_compiler_bin
 
-all: test
+all: dev-test
+test: dev-test
 
 # Create build directory
 build-dir:
 	@mkdir -p build
 
-# 1. C Runtime Objects
+# Persistent Native Bootstrap Compiler Cache (Ignored by Git)
+.bin/scheme16: build/runtime.o $(COMPILER_SOURCES)
+	@mkdir -p .bin build
+	@echo "=== Initializing .bin/scheme16 cache via Host Bootstrap (gosh) ==="
+	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > build/stage1.s.tmp && mv build/stage1.s.tmp build/stage1.s
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/stage1.s -o build/stage1 -ldl -lm
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 src/compile.scm > build/stage2.s.tmp && mv build/stage2.s.tmp build/stage2.s
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/stage2.s -o .bin/scheme16 -ldl -lm
+	@echo "=== Initialized .bin/scheme16 successfully ==="
+
+# 1. Fast Incremental Development Targets (~3 seconds total)
+build/stage-dev.s: $(COMPILER_SOURCES) .bin/scheme16 | build-dir
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 .bin/scheme16 src/compile.scm > $@.tmp && mv $@.tmp $@
+
+build/stage-dev: build/runtime.o build/stage-dev.s
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
+
+build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@
+
+build/.dev_verification_ok: build/stage-dev.s build/stage-dev2.s
+	@echo "[Dev Verification] Checking 2-stage fast self-host fixed point..."
+	diff -u build/stage-dev.s build/stage-dev2.s
+	@echo "SUCCESS: FAST DEV FIXED-POINT BINARY EQUIVALENCE REACHED!"
+	@touch $@
+
+dev-test: build/stage-dev build/.dev_verification_ok
+	@echo "--- Running Fast Dev E2E Test Suite ---"
+	COMPILER=./build/stage-dev ./tests/run-e2e.sh
+
+promote: build/.dev_verification_ok
+	@echo "=== Promoting build/stage-dev to .bin/scheme16 cache ==="
+	@mkdir -p .bin
+	cp build/stage-dev .bin/scheme16
+	@echo "=== .bin/scheme16 cache updated successfully ==="
+
+# 2. C Runtime Objects
 build/runtime.o: runtime/main.c | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
 build/runtime_standalone.o: runtime/main.c | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -DSTANDALONE -c $< -o $@
 
-# 2. Bootstrap Stages
+# 3. Full 3-Stage Host Bootstrap Pipeline
 build/stage1.s: $(COMPILER_SOURCES) | build-dir
 	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > $@.tmp && mv $@.tmp $@
 
@@ -83,15 +120,18 @@ build/stage3: build/runtime.o build/stage3.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 bootstrap: build/stage3 build/.verification_ok
+	@echo "=== Syncing Stage 3 binary to .bin/scheme16 cache ==="
+	@mkdir -p .bin
+	cp build/stage3 .bin/scheme16
 
-# 3. Bootstrap Verification
+# 4. Bootstrap Verification
 build/.verification_ok: build/stage2.s build/stage3.s
 	@echo "[Verification] Comparing Stage 2 and Stage 3 assembly..."
 	diff -u build/stage2.s build/stage3.s
 	@echo "SUCCESS: FIXED-POINT BINARY EQUIVALENCE REACHED!"
 	@touch $@
 
-# 4. E2E Test Runs
+# 5. E2E Test Runs
 build/e2e_host.passed: build/stage1
 	@echo "--- Running E2E tests on Host Compiler ---"
 	./tests/run-e2e.sh

@@ -1,5 +1,7 @@
 # Build and compiler bootstrap artifacts
 build/
+.bin/
+bin/
 
 # Object and binary files
 *.o

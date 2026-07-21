@@ -184,18 +184,33 @@ run_test_case() {
     
     echo "$expr" > "$scm_file"
     
-    # Compile using host compiler
-    if ! SCHEME16_NO_PARAMETER_INFERENCE=1 gosh -Isrc src/compile.scm < "$scm_file" > "$s_file" 2> "$log_file"; then
-        local err_msg
-        err_msg=$(cat "$log_file")
-        {
-            echo "FAIL: $expr"
-            echo "--- Compiler Stderr ---"
-            echo "$err_msg"
-            echo "-----------------------"
-        } > "$log_file"
-        rm -f "$scm_file" "$s_file"
-        return 1
+    # Compile using designated compiler (default: host gosh)
+    if [ -n "$COMPILER" ]; then
+        if ! $COMPILER < "$scm_file" > "$s_file" 2> "$log_file"; then
+            local err_msg
+            err_msg=$(cat "$log_file")
+            {
+                echo "FAIL: $expr"
+                echo "--- Compiler Stderr ---"
+                echo "$err_msg"
+                echo "-----------------------"
+            } > "$log_file"
+            rm -f "$scm_file" "$s_file"
+            return 1
+        fi
+    else
+        if ! SCHEME16_NO_PARAMETER_INFERENCE=1 gosh -Isrc src/compile.scm < "$scm_file" > "$s_file" 2> "$log_file"; then
+            local err_msg
+            err_msg=$(cat "$log_file")
+            {
+                echo "FAIL: $expr"
+                echo "--- Compiler Stderr ---"
+                echo "$err_msg"
+                echo "-----------------------"
+            } > "$log_file"
+            rm -f "$scm_file" "$s_file"
+            return 1
+        fi
     fi
     
     # Link with GCC
