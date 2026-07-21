@@ -396,12 +396,12 @@ BENCHMARKS = browse deriv destruc diviter divrec puzzle triangl tak takl ntakl c
 
 BENCHMARK_TARGETS = $(patsubst %,build/bench_%.passed,$(BENCHMARKS))
 
-build/bench_prep: build/stage3 build/runtime_standalone.o | build-dir
+build/bench_prep: build/stage-dev build/runtime_standalone.o | build-dir
 	@mkdir -p /tmp/r7rs-benchmarks/Scheme16
 	@rm -f r7rs-benchmarks/results.Scheme16
 	@touch $@
 
-build/bench_%.passed: build/stage3 build/runtime_standalone.o build/bench_prep
+build/bench_%.passed: build/stage-dev build/runtime_standalone.o build/bench_prep
 	@echo "--- Running Benchmark $* ---"
 	@cd r7rs-benchmarks && ./bench scheme16 $* > ../build/bench_$*.log 2>&1
 	@touch $@
