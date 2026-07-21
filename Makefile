@@ -45,7 +45,7 @@ build-dir:
 	@mkdir -p build
 
 # Persistent Native Bootstrap Compiler Cache (Ignored by Git)
-.bin/scheme16: build/runtime.o $(COMPILER_SOURCES)
+.bin/scheme16:
 	@mkdir -p .bin build
 	@echo "=== Initializing .bin/scheme16 cache via Host Bootstrap (gosh) ==="
 	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > build/stage1.s.tmp && mv build/stage1.s.tmp build/stage1.s
@@ -54,12 +54,16 @@ build-dir:
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/stage2.s -o .bin/scheme16 -ldl -lm
 	@echo "=== Initialized .bin/scheme16 successfully ==="
 
-# 1. Fast Incremental Development Targets (~3 seconds total)
+# 1. Fast Incremental Development Targets (~1.5s build + tests)
 build/stage-dev.s: $(COMPILER_SOURCES) .bin/scheme16 | build-dir
 	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 .bin/scheme16 src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage-dev: build/runtime.o build/stage-dev.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
+
+dev-test: build/stage-dev
+	@echo "--- Running Fast Dev E2E Test Suite ---"
+	COMPILER=./build/stage-dev ./tests/run-e2e.sh
 
 build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
 	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@
@@ -69,10 +73,6 @@ build/.dev_verification_ok: build/stage-dev.s build/stage-dev2.s
 	diff -u build/stage-dev.s build/stage-dev2.s
 	@echo "SUCCESS: FAST DEV FIXED-POINT BINARY EQUIVALENCE REACHED!"
 	@touch $@
-
-dev-test: build/stage-dev build/.dev_verification_ok
-	@echo "--- Running Fast Dev E2E Test Suite ---"
-	COMPILER=./build/stage-dev ./tests/run-e2e.sh
 
 promote: build/.dev_verification_ok
 	@echo "=== Promoting build/stage-dev to .bin/scheme16 cache ==="
@@ -187,7 +187,7 @@ build/gc_type_valgrind.passed: build/gc_type_stage3
 	@touch $@
 
 # Central Test Target aggregating all test logs
-test: build/.verification_ok \
+test-all: build/.verification_ok \
       build/e2e_bootstrapped.passed \
       $(CHIBI_STAGE3_PASS) \
       build/repl_tests.passed \

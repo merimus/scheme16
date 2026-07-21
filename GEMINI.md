@@ -49,7 +49,6 @@ During day-to-day compiler development, modifications in `src/` are compiled usi
   2. Compiles `src/compile.scm` using `build/stage-dev` $\rightarrow$ `build/stage-dev2.s` (~1s).
   3. Verifies 2-stage fixed-point binary equivalence (`diff -u build/stage-dev.s build/stage-dev2.s`).
   4. Runs the parallel E2E integration test suite using `build/stage-dev`.
-  - **Total execution time**: ~3–5 seconds.
 
 - **`make promote`**:
   Promotes `build/stage-dev` $\rightarrow$ `.bin/scheme16` after dev verification and tests pass.
