@@ -176,6 +176,7 @@ extern int dynamic_so_count;
 
 extern uint64_t scheme_stackmaps[];
 extern __thread thread_t* current_thread_descriptor;
+extern __thread void* scheme_stack_bottom;
 extern __thread uint8_t* nursery_start;
 extern __thread uint8_t* nursery_end;
 extern __thread uint8_t* nursery_end_effective;
