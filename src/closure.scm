@@ -88,11 +88,12 @@
 
                        ;; 7. Escaping and Non-escaping Lambdas
                        ((eq? tag 'Lambda)
-                        (let ((args (cadr expr))
-                              (body (caddr expr))
-                              (fvs (cadddr expr))
-                              (word-count (list-ref expr 4))
-                              (escaping? (list-ref expr 5)))
+                        (let ((args (ast-lambda-args expr))
+                              (body (ast-lambda-body expr))
+                              (fvs (ast-lambda-fvs expr))
+                              (word-count (ast-lambda-word-count expr))
+                              (escaping? (ast-lambda-escaping? expr))
+                              (dbg (ast-lambda-debug-name expr)))
                           (if escaping?
                               ;; Escaping lambda: convert to MakeClosure and lift closed LambdaLabel
                               (let ((label (gensym))
@@ -108,19 +109,24 @@
                                     (let ((closed-body (if (null? env-bindings)
                                                            converted-body
                                                            `(Let ,env-bindings ,converted-body))))
-                                      (register-lifted! `(LambdaLabel ,label ,env-var ,args ,closed-body ,word-count))
-                                      `(MakeClosure ,label ,(map (lambda (fv) `(Var ,fv)) dedup-fvs))))))
+                                      (register-lifted! (if dbg
+                                                            (make-ast-lambda-label label env-var args closed-body word-count dbg)
+                                                            (make-ast-lambda-label label env-var args closed-body word-count)))
+                                      (make-ast-make-closure label (map (lambda (fv) `(Var ,fv)) dedup-fvs))))))
                               ;; Non-escaping lambda: keep as optimized local proc, but recursively process body
-                              `(Lambda ,args ,(cc-rec body local-procs) ,fvs ,word-count ,escaping?))))
+                              (if dbg
+                                  (make-ast-lambda args (cc-rec body local-procs) fvs word-count escaping? dbg)
+                                  (make-ast-lambda args (cc-rec body local-procs) fvs word-count escaping?)))))
 
                        ;; 8. Escaping and Non-escaping LambdaRest
                        ((eq? tag 'LambdaRest)
-                        (let ((fixed-args (cadr expr))
-                              (rest-arg (caddr expr))
-                              (body (cadddr expr))
-                              (fvs (list-ref expr 4))
-                              (word-count (list-ref expr 5))
-                              (escaping? (list-ref expr 6)))
+                        (let ((fixed-args (ast-lambda-rest-fixed-args expr))
+                              (rest-arg (ast-lambda-rest-rest-arg expr))
+                              (body (ast-lambda-rest-body expr))
+                              (fvs (ast-lambda-rest-fvs expr))
+                              (word-count (ast-lambda-rest-word-count expr))
+                              (escaping? (ast-lambda-rest-escaping? expr))
+                              (dbg (ast-lambda-rest-debug-name expr)))
                           (if escaping?
                               (let ((label (gensym))
                                     (env-var (gensym)))
@@ -134,14 +140,18 @@
                                     (let ((closed-body (if (null? env-bindings)
                                                            converted-body
                                                            `(Let ,env-bindings ,converted-body))))
-                                      (register-lifted! `(LambdaRestLabel ,label ,env-var ,fixed-args ,rest-arg ,closed-body ,word-count))
-                                      `(MakeClosure ,label ,(map (lambda (fv) `(Var ,fv)) dedup-fvs))))))
-                              `(LambdaRest ,fixed-args ,rest-arg ,(cc-rec body local-procs) ,fvs ,word-count ,escaping?))))
+                                      (register-lifted! (if dbg
+                                                            (make-ast-lambda-rest-label label env-var fixed-args rest-arg closed-body word-count dbg)
+                                                            (make-ast-lambda-rest-label label env-var fixed-args rest-arg closed-body word-count)))
+                                      (make-ast-make-closure label (map (lambda (fv) `(Var ,fv)) dedup-fvs))))))
+                              (if dbg
+                                  (make-ast-lambda-rest fixed-args rest-arg (cc-rec body local-procs) fvs word-count escaping? dbg)
+                                  (make-ast-lambda-rest fixed-args rest-arg (cc-rec body local-procs) fvs word-count escaping?)))))
 
                        ;; 9. Applications (generic vs optimized direct calls)
                        ((eq? tag 'App)
-                        (let ((proc (cadr expr))
-                              (args (caddr expr)))
+                        (let ((proc (ast-app-proc expr))
+                              (args (ast-app-args expr)))
                           (let ((converted-proc (cc-rec proc local-procs))
                                 (converted-args (map (lambda (x) (cc-rec x local-procs)) args)))
                             (cond
@@ -156,11 +166,11 @@
                                                       string-ref string-length char->integer integer->char %bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>=
                                                       %string-append %eof-object sys-exit sys-write sys-read sys-close
                                                       collect-garbage trigger-stackmap-dump call/cc raise guard)))
-                                     `(App ,converted-proc ,converted-args)
+                                     (make-ast-app converted-proc converted-args)
                                      ;; If it's a regular variable, we classify it as ClosureCall
-                                     `(ClosureCall ,converted-proc ,converted-args))))
+                                     (make-ast-closure-call converted-proc converted-args))))
                               (else
-                               `(ClosureCall ,converted-proc ,converted-args))))))
+                               (make-ast-closure-call converted-proc converted-args))))))
 
                        ;; JoinLabel
                        ((eq? tag 'JoinLabel)
@@ -188,23 +198,23 @@
       (cond
         ((not (pair? ast)) ast)
         
-        ((or (eq? (car ast) 'Lambda) (eq? (car ast) 'LambdaLabel))
-          (let* ((body (if (eq? (car ast) 'Lambda) (caddr ast) (list-ref ast 4)))
+        ((or (ast-lambda? ast) (ast-lambda-label? ast))
+          (let* ((body (if (ast-lambda? ast) (ast-lambda-body ast) (ast-lambda-label-body ast)))
                  (new-body (recalculate-word-counts body))
                  (depth (quotient (- 0 (max-stack-depth new-body 0 '())) 8))
                  (word-count (align-even (+ 8 depth))))
-            (if (eq? (car ast) 'Lambda)
-                `(Lambda ,(cadr ast) ,new-body ,(cadddr ast) ,word-count ,(list-ref ast 5))
-                `(LambdaLabel ,(cadr ast) ,(caddr ast) ,(cadddr ast) ,new-body ,word-count))))
+            (if (ast-lambda? ast)
+                (ast-lambda-with-body (ast-lambda-with-word-count ast word-count) new-body)
+                (ast-lambda-label-with-body-and-word-count ast new-body word-count))))
 
-        ((or (eq? (car ast) 'LambdaRest) (eq? (car ast) 'LambdaRestLabel))
-          (let* ((body (if (eq? (car ast) 'LambdaRest) (cadddr ast) (list-ref ast 5)))
+        ((or (ast-lambda-rest? ast) (ast-lambda-rest-label? ast))
+          (let* ((body (if (ast-lambda-rest? ast) (ast-lambda-rest-body ast) (ast-lambda-rest-label-body ast)))
                  (new-body (recalculate-word-counts body))
                  (depth (quotient (- 0 (max-stack-depth new-body 0 '())) 8))
                  (word-count (align-even (+ 8 depth))))
-            (if (eq? (car ast) 'LambdaRest)
-                `(LambdaRest ,(cadr ast) ,(caddr ast) ,new-body ,(list-ref ast 4) ,word-count ,(list-ref ast 6))
-                `(LambdaRestLabel ,(cadr ast) ,(caddr ast) ,(cadddr ast) ,(list-ref ast 4) ,new-body ,word-count))))
+            (if (ast-lambda-rest? ast)
+                (ast-lambda-rest-with-body ast new-body)
+                (ast-lambda-rest-label-with-body-and-word-count ast new-body word-count))))
                
         (else
          (cons (recalculate-word-counts (car ast)) (map recalculate-word-counts (cdr ast))))))
