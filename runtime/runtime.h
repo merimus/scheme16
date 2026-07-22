@@ -177,4 +177,9 @@ extern __thread thread_t* current_thread_descriptor;
 extern __thread uint8_t* nursery_start;
 extern __thread uint8_t* nursery_end;
 
+extern int global_argc;
+extern char** global_argv;
+extern volatile int old_gen_resize_pending;
+extern __thread intptr_t* volatile active_syscall_buffer;
+
 #endif // RUNTIME_H
