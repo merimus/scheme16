@@ -1,0 +1,49 @@
+#ifndef THREADS_H
+#define THREADS_H
+
+#include "runtime.h"
+
+// Thread table & Mutexes
+extern thread_t* active_threads[MAX_THREADS];
+extern int active_thread_count;
+extern thread_t main_thread;
+extern pthread_mutex_t thread_table_mutex;
+
+extern sem_t suspend_ack_sem;
+extern pthread_mutex_t resume_mutex;
+extern pthread_cond_t resume_cond;
+extern volatile int gc_in_progress;
+
+// Lifecycle & Registration
+void register_thread(thread_t* t);
+void deregister_thread(thread_t* t);
+
+// Signals & Cooperative Suspension
+void sigsegv_handler(int sig, siginfo_t* info, void* context);
+void sigusr1_handler(int sig, siginfo_t* info, void* context);
+void check_gc_pending(void);
+
+void scheme_enter_blocking_call(void);
+void scheme_exit_blocking_call(void);
+void suspend_all_threads(void);
+void resume_all_threads(void);
+
+// Thread Primitives
+void* scheme_thread_entry(void* arg);
+intptr_t scheme_thread_make(intptr_t thunk, uint64_t asid);
+intptr_t scheme_thread_start(intptr_t thread_obj);
+intptr_t scheme_thread_yield(void);
+intptr_t scheme_thread_join(intptr_t thread_obj);
+
+// Mutex Primitives
+intptr_t scheme_mutex_make(uint64_t asid);
+intptr_t scheme_mutex_lock(intptr_t mutex_obj);
+intptr_t scheme_mutex_unlock(intptr_t mutex_obj);
+
+// Condition Variable Primitives
+intptr_t scheme_sys_condvar_make(uint64_t asid);
+intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj);
+intptr_t scheme_sys_condvar_signal(intptr_t cond_obj);
+intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj);
+
+#endif // THREADS_H

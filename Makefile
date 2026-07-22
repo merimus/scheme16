@@ -81,7 +81,7 @@ promote: build/.dev_verification_ok
 	@echo "=== .bin/scheme16 cache updated successfully ==="
 
 # 2. C Runtime Objects
-RUNTIME_MODULE_OBJS = build/stackmap.o build/validator.o build/profiler.o build/primitives.o
+RUNTIME_MODULE_OBJS = build/stackmap.o build/validator.o build/profiler.o build/primitives.o build/threads.o
 
 build/stackmap.o: runtime/stackmap.c runtime/stackmap.h runtime/runtime.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
@@ -95,10 +95,13 @@ build/profiler.o: runtime/profiler.c runtime/profiler.h runtime/stackmap.h runti
 build/primitives.o: runtime/primitives.c runtime/primitives.h runtime/runtime.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
-build/main.o: runtime/main.c runtime/runtime.h runtime/stackmap.h runtime/validator.h runtime/profiler.h runtime/primitives.h | build-dir
+build/threads.o: runtime/threads.c runtime/threads.h runtime/stackmap.h runtime/validator.h runtime/runtime.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
-build/main_standalone.o: runtime/main.c runtime/runtime.h runtime/stackmap.h runtime/validator.h runtime/profiler.h runtime/primitives.h | build-dir
+build/main.o: runtime/main.c runtime/runtime.h runtime/stackmap.h runtime/validator.h runtime/profiler.h runtime/primitives.h runtime/threads.h | build-dir
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
+
+build/main_standalone.o: runtime/main.c runtime/runtime.h runtime/stackmap.h runtime/validator.h runtime/profiler.h runtime/primitives.h runtime/threads.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -DSTANDALONE -c $< -o $@
 
 build/runtime.o: build/main.o $(RUNTIME_MODULE_OBJS)

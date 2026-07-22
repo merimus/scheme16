@@ -150,11 +150,13 @@ void register_thread(thread_t* t);
 void deregister_thread(thread_t* t);
 void scheme_remembered_set_overflow(void);
 void print_value(intptr_t val);
+intptr_t call_scheme_procedure(intptr_t proc_val);
 
 // Global runtime flags & memory trackers
 extern int gc_verbose;
 extern int gc_validate;
 extern int gc_poison;
+extern uint64_t gc_cycle_count;
 
 extern int active_thread_count;
 extern thread_t* active_threads[MAX_THREADS];
@@ -176,6 +178,12 @@ extern uint64_t scheme_stackmaps[];
 extern __thread thread_t* current_thread_descriptor;
 extern __thread uint8_t* nursery_start;
 extern __thread uint8_t* nursery_end;
+extern __thread uint8_t* nursery_end_effective;
+extern __thread int in_c_runtime;
+extern __thread int gc_pending;
+extern __thread intptr_t** remembered_set;
+extern __thread intptr_t remembered_set_count;
+extern __thread intptr_t remembered_set_capacity;
 
 extern int global_argc;
 extern char** global_argv;
