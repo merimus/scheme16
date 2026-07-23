@@ -45,7 +45,7 @@ build-dir:
 	@mkdir -p build
 
 # Persistent Native Bootstrap Compiler Cache (Ignored by Git)
-.bin/scheme16: build/runtime.o
+.bin/scheme16: | build/runtime.o
 	@mkdir -p .bin build
 	@echo "=== Initializing .bin/scheme16 cache via Host Bootstrap (gosh) ==="
 	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > build/stage1.s.tmp && mv build/stage1.s.tmp build/stage1.s
@@ -55,7 +55,7 @@ build-dir:
 	@echo "=== Initialized .bin/scheme16 successfully ==="
 
 # 1. Fast Incremental Development Targets (~1.5s build + tests)
-build/stage-dev.s: $(COMPILER_SOURCES) .bin/scheme16 | build-dir
+build/stage-dev.s: $(COMPILER_SOURCES) | .bin/scheme16 build-dir
 	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 .bin/scheme16 src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage-dev: build/runtime.o build/stage-dev.s
