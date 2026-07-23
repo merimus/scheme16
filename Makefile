@@ -45,7 +45,7 @@ build-dir:
 	@mkdir -p build
 
 # Persistent Native Bootstrap Compiler Cache (Ignored by Git)
-.bin/scheme16:
+.bin/scheme16: build/runtime.o
 	@mkdir -p .bin build
 	@echo "=== Initializing .bin/scheme16 cache via Host Bootstrap (gosh) ==="
 	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > build/stage1.s.tmp && mv build/stage1.s.tmp build/stage1.s
