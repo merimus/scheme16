@@ -70,34 +70,34 @@
         (else (cons (car t) (remove-vector-types (cdr t))))))
 
     (define (flat-type-member x lst)
-      (cond
-        ((null? lst) #f)
-        ((eq? x (car lst)) #t)
-        (else (flat-type-member x (cdr lst)))))
+      (and (memq x lst) #t))
 
     (define (flat-type-union t1 t2)
-      (cond
-        ((null? t1) t2)
-        ((flat-type-member (car t1) t2)
-         (flat-type-union (cdr t1) t2))
-        (else
-         (cons (car t1) (flat-type-union (cdr t1) t2)))))
+      (let loop ((xs t1) (acc t2))
+        (if (null? xs)
+            acc
+            (let ((x (car xs)))
+              (if (memq x acc)
+                  (loop (cdr xs) acc)
+                  (loop (cdr xs) (cons x acc)))))))
 
     (define (flat-type-intersection t1 t2)
-      (cond
-        ((null? t1) '())
-        ((flat-type-member (car t1) t2)
-         (cons (car t1) (flat-type-intersection (cdr t1) t2)))
-        (else
-         (flat-type-intersection (cdr t1) t2))))
+      (let loop ((xs t1) (acc '()))
+        (if (null? xs)
+            (reverse acc)
+            (let ((x (car xs)))
+              (if (memq x t2)
+                  (loop (cdr xs) (cons x acc))
+                  (loop (cdr xs) acc))))))
 
     (define (flat-type-difference t1 t2)
-      (cond
-        ((null? t1) '())
-        ((flat-type-member (car t1) t2)
-         (flat-type-difference (cdr t1) t2))
-        (else
-         (cons (car t1) (flat-type-difference (cdr t1) t2)))))
+      (let loop ((xs t1) (acc '()))
+        (if (null? xs)
+            (reverse acc)
+            (let ((x (car xs)))
+              (if (memq x t2)
+                  (loop (cdr xs) acc)
+                  (loop (cdr xs) (cons x acc)))))))
 
     (define (type-union t1 t2)
       (let ((non-v-union (flat-type-union (remove-vector-types t1) (remove-vector-types t2)))

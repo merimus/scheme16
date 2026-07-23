@@ -3,12 +3,22 @@
   (import (scheme base)
           (scheme cxr)
           (srfi 1)
+          (srfi 69)
           (scheme list)
           (scheme write)
           (analysis)
           (scheme16 compat)
           (scheme16 ast-utils))
   (begin
+
+    (define builtin-primitives-ht (make-hash-table eq?))
+    (for-each (lambda (s) (hash-table-set! builtin-primitives-ht s #t))
+              '(+ - * = < > <= >= eq? integer? boolean? symbol? pair? null? char? string? flonum? vector? bytevector?
+                allocate-raw-nursery-object make-vector make-bytevector string-append code-color code->string
+                vector-ref vector-set! bytevector-u8-ref bytevector-u8-set!
+                string-ref string-length char->integer integer->char %bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>=
+                %string-append %eof-object sys-exit sys-write sys-read sys-close
+                collect-garbage trigger-stackmap-dump call/cc raise guard))
 
     (define (collect-optimized-vars bindings)
       (let loop ((bs bindings) (acc '()))
@@ -160,12 +170,7 @@
                                (let ((name (cadr converted-proc)))
                                  ;; Check if it is a primitive operator, a standard procedure, or a local optimized procedure
                                  (if (or (memq name local-procs)
-                                         (memq name '(+ - * = < > <= >= eq? integer? boolean? symbol? pair? null? char? string? flonum? vector? bytevector?
-                                                      allocate-raw-nursery-object make-vector make-bytevector string-append code-color code->string
-                                                      vector-ref vector-set! bytevector-u8-ref bytevector-u8-set!
-                                                      string-ref string-length char->integer integer->char %bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>=
-                                                      %string-append %eof-object sys-exit sys-write sys-read sys-close
-                                                      collect-garbage trigger-stackmap-dump call/cc raise guard)))
+                                         (hash-table-ref/default builtin-primitives-ht name #f))
                                      (make-ast-app converted-proc converted-args)
                                      ;; If it's a regular variable, we classify it as ClosureCall
                                      (make-ast-closure-call converted-proc converted-args))))
