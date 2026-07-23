@@ -65,7 +65,9 @@
                                                        new-parent-cell)))
                                     (let ((label-no-gc (gensym)))
                                       (append
-                                        (list (list 'label label)
+                                        (list (list 'raw (string-append "    .globl " (symbol->string label) "\n"))
+                                              (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
+                                              (list 'label label)
                                               (list 'comment (string-append "procedure entry (lambda ("
                                                                             (let loop ((lst args) (acc ""))
                                                                               (if (null? lst)
@@ -107,9 +109,11 @@
                                                       (list 'movq (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp) '%r12)
                                                        (list 'movq (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp) '%r13)))
                                               '())
-                                         '((movq %rbp %rsp)
-                                           (popq %rbp)
-                                           (ret))))))
+                                         (list '(movq %rbp %rsp)
+                                               '(popq %rbp)
+                                               '(ret)
+                                               (list 'label (string->symbol (string-append ".Lend_" (symbol->string label))))
+                                               (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n")))))))
                                 #f
                                 new-parent-cell
                                 global-captured-vars
@@ -195,7 +199,9 @@
                                                           (- 0 (* (+ fixed-count 2) 8))
                                                           (+ 16 (* (- fixed-count 6) 8)))))
                                     (append
-                                      (list (list 'label label)
+                                      (list (list 'raw (string-append "    .globl " (symbol->string label) "\n"))
+                                            (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
+                                            (list 'label label)
                                             (list 'comment (string-append "procedure entry (lambda-rest (fixed: "
                                                                           (let loop ((lst fixed-args) (acc ""))
                                                                             (if (null? lst)
@@ -303,9 +309,11 @@
                                                   (list 'movq (list 'offset (- 0 (* (+ orig-words 1) 8)) '%rbp) '%r12)
                                                      (list 'movq (list 'offset (- 0 (* (+ orig-words 2) 8)) '%rbp) '%r13)))
                                           '())
-                                      '((movq %rbp %rsp)
-                                        (popq %rbp)
-                                        (ret)))))
+                                      (list '(movq %rbp %rsp)
+                                            '(popq %rbp)
+                                            '(ret)
+                                            (list 'label (string->symbol (string-append ".Lend_" (symbol->string label))))
+                                            (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n"))))))
                               #f
                               new-parent-cell
                               global-captured-vars

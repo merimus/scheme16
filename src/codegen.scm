@@ -231,6 +231,7 @@
                 (display ".globl scheme_stackmaps\n" port)
                 (display ".globl scheme_closure_maps\n" port)
                 (display ".section .text\n" port)
+                (display "    .type scheme_entry, @function\n" port)
                 
                 ;; Write main procedure entry
                 (display "scheme_entry:\n" port)
@@ -262,7 +263,9 @@
                 (emit-instructions (list (list 'movq (list 'offset (- 0 (* (+ main-word-count 1) 8)) '%rbp) '%r13)
                                          '(movq %rbp %rsp)
                                          '(popq %rbp)
-                                         '(ret)) port)
+                                         '(ret)
+                                         '(label .Lend_scheme_entry)
+                                         '(raw "    .size scheme_entry, .Lend_scheme_entry - scheme_entry\n")) port)
                 
                 ;; Print all procedures assembly
                 (emit-instructions all-lambdas-assembly port)
