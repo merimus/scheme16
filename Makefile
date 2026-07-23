@@ -238,7 +238,8 @@ test-all: build/.verification_ok \
       build/thread_benchmarks.passed \
       build/lir_unboxing_tests.passed \
       build/srcloc_tests.passed \
-      build/elf_symbols_tests.passed
+      build/elf_symbols_tests.passed \
+      build/perf_map_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -379,6 +380,11 @@ build/srcloc_tests.passed: tests/test-srcloc.scm src/parse.scm | build-dir
 build/elf_symbols_tests.passed: tests/test-phase2-elf-symbols.sh build/stage3 | build-dir
 	@echo "--- Running ELF Function Symbols Integration Tests ---"
 	./tests/test-phase2-elf-symbols.sh
+	@touch $@
+
+build/perf_map_tests.passed: tests/test-phase3-perf-map.sh build/stage3 | build-dir
+	@echo "--- Running Linux perf JIT Map Integration Tests ---"
+	./tests/test-phase3-perf-map.sh
 	@touch $@
 
 # 13. Dynamic GC Resizing Tests

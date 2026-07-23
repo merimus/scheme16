@@ -219,3 +219,45 @@ void dump_heap_allocation_profile(void) {
     
     free(stats);
 }
+
+extern const uint64_t scheme_debug_symbols_count __attribute__((weak));
+extern const scheme_debug_symbol_entry_t scheme_debug_symbol_table[] __attribute__((weak));
+
+static int compare_debug_symbol_ptrs(const void* a, const void* b) {
+    const scheme_debug_symbol_entry_t* sa = *(const scheme_debug_symbol_entry_t**)a;
+    const scheme_debug_symbol_entry_t* sb = *(const scheme_debug_symbol_entry_t**)b;
+    if ((uintptr_t)sa->proc_addr < (uintptr_t)sb->proc_addr) return -1;
+    if ((uintptr_t)sa->proc_addr > (uintptr_t)sb->proc_addr) return 1;
+    return 0;
+}
+
+void dump_perf_map(void) {
+    char map_path[64];
+    snprintf(map_path, sizeof(map_path), "/tmp/perf-%d.map", getpid());
+    FILE* f = fopen(map_path, "w");
+    if (!f) return;
+
+    if (&scheme_debug_symbols_count != NULL && scheme_debug_symbols_count > 0) {
+        scheme_debug_symbol_entry_t** sorted = calloc(scheme_debug_symbols_count, sizeof(scheme_debug_symbol_entry_t*));
+        for (uint64_t i = 0; i < scheme_debug_symbols_count; i++) {
+            sorted[i] = (scheme_debug_symbol_entry_t*)&scheme_debug_symbol_table[i];
+        }
+        qsort(sorted, scheme_debug_symbols_count, sizeof(scheme_debug_symbol_entry_t*), compare_debug_symbol_ptrs);
+
+        for (uint64_t i = 0; i < scheme_debug_symbols_count; i++) {
+            uintptr_t addr = (uintptr_t)sorted[i]->proc_addr;
+            uint64_t size = 0x100;
+            if (i + 1 < scheme_debug_symbols_count) {
+                uintptr_t next_addr = (uintptr_t)sorted[i + 1]->proc_addr;
+                if (next_addr > addr && (next_addr - addr) < 0x10000) {
+                    size = next_addr - addr;
+                }
+            }
+            const char* name = sorted[i]->orig_name;
+            if (!name || strlen(name) == 0) name = "unknown_scheme_proc";
+            fprintf(f, "%lx %lx %s\n", (unsigned long)addr, (unsigned long)size, name);
+        }
+        free(sorted);
+    }
+    fclose(f);
+}

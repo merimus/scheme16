@@ -317,6 +317,10 @@ int main(int argc, char** argv) {
         scheme_start_profiler();
     }
 
+    if (getenv("SCHEME16_PERF_MAP") && strcmp(getenv("SCHEME16_PERF_MAP"), "1") == 0) {
+        dump_perf_map();
+    }
+
     intptr_t val = safe_call_scheme_entry(scheme_entry, nursery_start, nursery_end_effective);
     fprintf(stderr, "=== SCHEME ENTRY RETURNED: %ld (0x%lx) ===\n", (long)val, (unsigned long)val);
     if (val != 79) {
