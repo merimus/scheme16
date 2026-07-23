@@ -1,4 +1,32 @@
 ;;; Lambda & Closure Frame LIR Lowering
+    (define (extract-dwarf-loc dbg)
+      (if (and (string? dbg) (> (string-length dbg) 0))
+          (let ((len (string-length dbg)))
+            (letrec ((find-char (lambda (str char start)
+                                  (if (>= start len)
+                                      #f
+                                      (if (= (string-ref-int str start) (char->integer char))
+                                          start
+                                          (find-char str char (+ start 1)))))))
+              (let ((open-paren (find-char dbg #\( 0))
+                    (close-paren (find-char dbg #\) 0)))
+                (if (and open-paren close-paren (< open-paren close-paren))
+                    (let ((loc (substring dbg (+ open-paren 1) close-paren)))
+                      (let ((colon (find-char loc #\: 0)))
+                        (if colon
+                            (let ((file (substring loc 0 colon))
+                                  (line (substring loc (+ colon 1) (string-length loc))))
+                              (list file line))
+                            (list loc "1"))))
+                    #f))))
+          #f))
+
+    (define (dbg-name->dwarf-directives dbg)
+      (let ((info (extract-dwarf-loc dbg)))
+        (if info
+            (list (list 'raw (string-append "    .file 1 \"" (car info) "\"\n    .loc 1 " (cadr info) " 1\n")))
+            '())))
+
     (define (compile-lambda-lir expr env si ctx label)
       (let ((args (cadr expr))
             (body (caddr expr))
@@ -6,6 +34,7 @@
             (stackmaps-box (codegen-context-stackmaps ctx))
             (current-frame-size-in-words-box (codegen-context-frame-size ctx))
             (closure-metadata-box (codegen-context-closure-metadata ctx))
+            (dbg (ast-lambda-debug-name expr))
             (current-proc-label-box (codegen-context-current-proc ctx)))
         (let* ((l-fvs (remove-duplicates (cadddr expr)))
                (arg-bindings (let loop ((as args) (idx 0))
@@ -65,6 +94,7 @@
                                                        new-parent-cell)))
                                     (let ((label-no-gc (gensym)))
                                       (append
+                                        (dbg-name->dwarf-directives dbg)
                                         (list (list 'raw (string-append "    .globl " (symbol->string label) "\n"))
                                               (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
                                               (list 'label label)
@@ -368,6 +398,7 @@
                                                        new-parent-cell)))
                                     (let ((label-no-gc (gensym)))
                                       (append
+                                        (dbg-name->dwarf-directives dbg)
                                         (list (list 'label label)
                                               (list 'comment (string-append "procedure entry (lambda ("
                                                                             (let loop ((lst args) (acc ""))

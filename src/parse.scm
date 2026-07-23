@@ -455,7 +455,7 @@
                 (error 'parse_program_expects_2_args datum)))
            ((eq? (car datum) 'set!)
             (if (= (length datum) 3)
-                (list 'SetVar (cadr datum) (parse (caddr datum)))
+                (list 'SetVar (cadr datum) (parse (caddr datum) loc (if (symbol? (cadr datum)) (symbol->string (cadr datum)) #f)))
                 (error 'parse_set!_expects_2_args datum)))
            ((eq? (car datum) 'with-exception-handler)
             (if (= (length datum) 3)

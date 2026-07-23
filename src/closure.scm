@@ -96,7 +96,7 @@
                               (dbg (ast-lambda-debug-name expr)))
                           (if escaping?
                               ;; Escaping lambda: convert to MakeClosure and lift closed LambdaLabel
-                              (let ((label (gensym))
+                              (let ((label (if dbg (gensym dbg) (gensym)))
                                     (env-var (gensym)))
                                 (let* ((dedup-fvs (remove-duplicates fvs))
                                        ;; Build environment mappings: (let ((fv_0 (ClosureRef (Var env) 0)) ...) body)
@@ -128,7 +128,7 @@
                               (escaping? (ast-lambda-rest-escaping? expr))
                               (dbg (ast-lambda-rest-debug-name expr)))
                           (if escaping?
-                              (let ((label (gensym))
+                              (let ((label (if dbg (gensym dbg) (gensym)))
                                     (env-var (gensym)))
                                 (let* ((dedup-fvs (remove-duplicates fvs))
                                        (env-bindings (let loop ((lst dedup-fvs) (idx 0))

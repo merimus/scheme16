@@ -1,6 +1,6 @@
 # Scheme16 Compiler Makefile with Full Dependency Tracking
 
-.PRECIOUS: build/stage1 build/stage2 build/stage3 build/stage1.s build/stage2.s build/stage3.s build/runtime_standalone.o
+.PRECIOUS: build/stage1 build/stage2 build/stage3 build/stage-dev build/stage-dev.s build/stage1.s build/stage2.s build/stage3.s build/runtime_standalone.o
 .SECONDARY:
 
 GOSH = gosh
