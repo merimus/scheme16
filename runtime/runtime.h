@@ -100,6 +100,7 @@ typedef struct {
 
 typedef struct symbol_entry {
     const char* name;
+    uint32_t hash;
     intptr_t symbol_val;
     struct symbol_entry* next;
 } symbol_entry_t;

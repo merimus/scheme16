@@ -651,12 +651,19 @@
       (loop alist))))
 
 (define (assq x alist)
-  (if (null? alist)
-      #f
-      (let ((entry (car alist)))
-        (if (eq? x (car entry))
-            entry
-            (assq x (cdr alist))))))
+  (let loop ((al alist))
+    (if (pair? al)
+        (let ((entry (car al)))
+          (if (and (pair? entry) (eq? x (car entry)))
+              entry
+              (let ((next (cdr al)))
+                (if (pair? next)
+                    (let ((entry2 (car next)))
+                      (if (and (pair? entry2) (eq? x (car entry2)))
+                          entry2
+                          (loop (cdr next))))
+                    #f))))
+        #f)))
 
 (define (assv x alist)
   (if (null? alist)

@@ -22,9 +22,11 @@ static uint32_t djb2_hash(const char* str) {
 static void initialize_symbol_hash_table(void) {
     extern const char* symbol_names[];
     for (int i = 0; symbol_names[i] != NULL; i++) {
-        uint32_t h = djb2_hash(symbol_names[i]) & (HASH_TABLE_SIZE - 1);
+        uint32_t raw_hash = djb2_hash(symbol_names[i]);
+        uint32_t h = raw_hash & (HASH_TABLE_SIZE - 1);
         symbol_entry_t* entry = malloc(sizeof(symbol_entry_t));
         entry->name = symbol_names[i];
+        entry->hash = raw_hash;
         entry->symbol_val = (intptr_t)((i << 8) | 0x1F);
         entry->next = symbol_hash_table[h];
         symbol_hash_table[h] = entry;
@@ -43,10 +45,11 @@ intptr_t get_symbol(const char* name) {
         initialize_symbol_hash_table();
     }
     
-    uint32_t h = djb2_hash(name) & (HASH_TABLE_SIZE - 1);
+    uint32_t raw_hash = djb2_hash(name);
+    uint32_t h = raw_hash & (HASH_TABLE_SIZE - 1);
     symbol_entry_t* curr = symbol_hash_table[h];
     while (curr != NULL) {
-        if (strcmp(curr->name, name) == 0) {
+        if (curr->hash == raw_hash && curr->name[0] == name[0] && strcmp(curr->name, name) == 0) {
             return curr->symbol_val;
         }
         curr = curr->next;
@@ -63,6 +66,7 @@ intptr_t get_symbol(const char* name) {
     
     symbol_entry_t* entry = malloc(sizeof(symbol_entry_t));
     entry->name = name_copy;
+    entry->hash = raw_hash;
     entry->symbol_val = val;
     entry->next = symbol_hash_table[h];
     symbol_hash_table[h] = entry;
