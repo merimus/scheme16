@@ -6,6 +6,7 @@
           emit-boolean-convert
           emit-boolean-convert-from-al
           emit-closure-call
+          emit-nursery-allocation-sequence
           active-reg-manager-box)
   (import (scheme base) (scheme write) (scheme cxr))
   (begin
@@ -310,5 +311,14 @@
     (define (emit-closure-call num-args port)
       (emit-instructions (list (list 'movq (list 'imm (* num-args 8)) '%rax)
                                '(raw "    call *-1(%r10)\n"))
-                         port))
+                          port))
+
+    (define (emit-nursery-allocation-sequence total-bytes label-ok label-ret local-count frame-size-words arg-count)
+      (list '(movq %r15 %rax)
+            (list 'addq (list 'imm total-bytes) '%rax)
+            '(cmpq %r14 %rax)
+            (list 'jbe label-ok)
+            (list 'safepoint label-ret local-count frame-size-words arg-count)
+            (list 'c-call-with-label "scheme_collect_garbage" label-ret local-count frame-size-words arg-count)
+            (list 'label label-ok)))
   ))
