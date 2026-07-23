@@ -488,7 +488,7 @@
                 (let ((expanded-forms (stats-time-pass "Pass 2: macro-expand" (lambda () (splice-begins (map macro-expand bundled))))))
                     (let ((program-expr (bundle-forms->program expanded-forms)))
                       (write-debug-file "build/expanded.scm" program-expr)
-                      (let ((parsed (stats-time-pass "Pass 3: parse & desugar" (lambda () (desugar-ast (parse program-expr))))))
+                      (let ((parsed (stats-time-pass "Pass 3: parse & desugar" (lambda () (desugar-ast (parse program-expr entry-file))))))
                         (write-debug-file "build/parsed-ast.scm" parsed)
                         (let* ((alphatized (stats-time-pass "Pass 4: alpha-convert" (lambda () (alpha-convert parsed '()))))
                                (_ (write-debug-file "build/parsed-ast-alphatized.scm" alphatized))

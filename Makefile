@@ -236,7 +236,8 @@ test-all: build/.verification_ok \
       build/gc_continuation_regs.passed \
       build/gc_blocked_regs.passed \
       build/thread_benchmarks.passed \
-      build/lir_unboxing_tests.passed
+      build/lir_unboxing_tests.passed \
+      build/srcloc_tests.passed
 	@echo "=================================================="
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
@@ -366,6 +367,11 @@ build/constant_folding_tests.passed: tests/test-constant-folding.scm src/simplif
 
 build/lir_unboxing_tests.passed: tests/test-lir-unboxing.scm src/codegen/lir.scm | build-dir
 	@echo "--- Running LIR Unboxing Unit Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
+build/srcloc_tests.passed: tests/test-srcloc.scm src/parse.scm | build-dir
+	@echo "--- Running Source Location Unit Tests ---"
 	$(GOSH) -Isrc $<
 	@touch $@
 
