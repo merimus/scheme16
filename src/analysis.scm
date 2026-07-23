@@ -299,28 +299,26 @@
           (cons escapes deps))))
 
     (define (propagate-escapes escapes deps vars)
-      (let ((escaped-set escapes))
-        (letrec
-          ((loop (lambda (changed?)
-                   (if changed?
-                       (let ((new-changed? #f))
-                         (for-each (lambda (edge)
-                                     (let ((from (car edge))
-                                           (to (cdr edge)))
-                                        (cond
-                                          ((and (memq from escaped-set) (not (memq to escaped-set)))
-                                           (begin
-                                             (set! escaped-set (cons to escaped-set))
-                                             (set! new-changed? #t)))
-                                          ((and (memq to escaped-set) (not (memq from escaped-set)))
-                                           (begin
-                                             (set! escaped-set (cons from escaped-set))
-                                             (set! new-changed? #t)))
-                                          (else #f))))
-                                   deps)
-                          (loop new-changed?))
-                       escaped-set))))
-          (loop #t))))
+      (let ((adj-ht (make-hash-table eq?))
+            (escaped-ht (make-hash-table eq?)))
+        (define (add-edge! u v)
+          (hash-table-update!/default adj-ht u (lambda (lst) (cons v lst)) '()))
+        (for-each (lambda (edge)
+                    (let ((u (car edge))
+                          (v (cdr edge)))
+                      (add-edge! u v)
+                      (add-edge! v u)))
+                  deps)
+        (let loop ((wl escapes) (res '()))
+          (if (null? wl)
+              res
+              (let ((curr (car wl)))
+                (if (hash-table-ref/default escaped-ht curr #f)
+                    (loop (cdr wl) res)
+                    (begin
+                      (hash-table-set! escaped-ht curr #t)
+                      (let ((neighbors (hash-table-ref/default adj-ht curr '())))
+                        (loop (append neighbors (cdr wl)) (cons curr res))))))))))
 
     (define (annotate-letrec-escapes bindings body escaping-boxes is-top-level?)
       (let* ((lambda-bindings (collect-lambda-bindings bindings))

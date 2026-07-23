@@ -71,6 +71,7 @@
     ;; Analyze liveness of a sequence of LIR instructions (filtered for local variables)
     (define (analyze-liveness instructions locals)
       (let ((intervals-ht (make-hash-table eq?))
+            (locals-ht (make-hash-table eq?))
             (order '()))
         (define (scan-insn x idx)
           (cond
@@ -82,7 +83,7 @@
                      (or (symbol? (cadr x)) (pair? (cadr x)))
                      (pair? (cddr x)))
                 (let ((v (cadr x)))
-                  (if (memq v locals)
+                  (if (hash-table-ref/default locals-ht v #f)
                       (let ((existing (hash-table-ref/default intervals-ht v #f)))
                         (if existing
                             (set-car! (cddr existing) idx)
@@ -93,6 +94,7 @@
                (else
                 (scan-insn (car x) idx)
                 (scan-insn (cdr x) idx))))))
+        (for-each (lambda (l) (hash-table-set! locals-ht l #t)) locals)
         (let loop ((insns instructions) (idx 0))
           (if (null? insns)
               (sort-intervals (reverse order))
@@ -105,8 +107,8 @@
       (let ((available-regs '(%rbx))
             (active '()) ; list of (var reg start end) sorted by end ascending
             (spills '()) ; list of (var start end)
-            (allocations '())) ; list of (cons var reg)
-        
+            (allocations '()) ; list of (cons var reg)
+            (captured-ht (make-hash-table eq?)))
         (define (expire-old-intervals start-idx)
           (let loop ()
             (if (not (null? active))
@@ -127,12 +129,13 @@
             (let loop ((lst active) (acc '()))
               (cond
                 ((null? lst)
-                 (set! active (append acc (list entry))))
+                 (set! active (reverse (cons entry acc))))
                 ((< (cadddr entry) (cadddr (car lst)))
-                 (set! active (append acc (cons entry lst))))
+                 (set! active (append (reverse acc) (cons entry lst))))
                 (else
-                 (loop (cdr lst) (append acc (list (car lst)))))))))
+                 (loop (cdr lst) (cons (car lst) acc)))))))
 
+        (for-each (lambda (c) (hash-table-set! captured-ht c #t)) captured-vars)
         (let loop ((ints intervals))
           (if (null? ints)
               (list allocations spills)
@@ -140,7 +143,7 @@
                      (var (car i))
                      (start (cadr i)))
                 (expire-old-intervals start)
-                (if (memq var captured-vars)
+                (if (hash-table-ref/default captured-ht var #f)
                     (begin
                       (set! spills (cons var spills))
                       (loop (cdr ints)))

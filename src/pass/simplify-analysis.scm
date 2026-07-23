@@ -108,77 +108,86 @@
      (let ((tag (car ast)))
        (memq tag '(Var Int Bool Null LitSym LitStr Char Flonum Void))))))
 
+(define (substitute-vars ast substs)
+  (if (null? substs)
+      ast
+      (letrec ((remove-shadowed (lambda (sub-list bound-vars)
+                                  (filter (lambda (s) (not (memq (car s) bound-vars))) sub-list)))
+               (rec (lambda (node curr-substs)
+                      (cond
+                        ((not (pair? node)) node)
+                        ((null? curr-substs) node)
+                        (else
+                         (let ((tag (car node)))
+                           (cond
+                             ((eq? tag 'Var)
+                              (let ((cell (assq (cadr node) curr-substs)))
+                                (if cell (cdr cell) node)))
+                             ((eq? tag 'App)
+                              (let ((op (cadr node))
+                                    (operands (caddr node)))
+                                (list 'App
+                                      (rec op curr-substs)
+                                      (map (lambda (o) (rec o curr-substs)) operands))))
+                             ((eq? tag 'Program)
+                              (let ((bindings (cadr node))
+                                    (body (caddr node)))
+                                (list 'Program
+                                      (map (lambda (b) (list (car b) (rec (cadr b) curr-substs))) bindings)
+                                      (rec body curr-substs))))
+                             ((eq? tag 'Lambda)
+                              (let ((vars (cadr node))
+                                    (body (caddr node)))
+                                (let ((new-substs (remove-shadowed curr-substs vars)))
+                                  (if (null? new-substs)
+                                      node
+                                      (list 'Lambda vars (rec body new-substs))))))
+                             ((eq? tag 'LambdaRest)
+                              (let ((fixed (cadr node))
+                                    (rest (caddr node))
+                                    (body (cadddr node)))
+                                (let ((new-substs (remove-shadowed curr-substs (cons rest fixed))))
+                                  (if (null? new-substs)
+                                      node
+                                      (list 'LambdaRest fixed rest (rec body new-substs))))))
+                             ((eq? tag 'Let)
+                              (let ((bindings (cadr node))
+                                    (body (caddr node)))
+                                (let ((new-bindings (map (lambda (b) (list (car b) (rec (cadr b) curr-substs))) bindings))
+                                      (bound-names (map (lambda (x) (car x)) bindings)))
+                                  (let ((body-substs (remove-shadowed curr-substs bound-names)))
+                                    (list 'Let new-bindings (rec body body-substs))))))
+                             ((eq? tag 'Letrec)
+                              (let ((bindings (cadr node))
+                                    (body (caddr node)))
+                                (let ((bound-names (map (lambda (x) (car x)) bindings)))
+                                  (let ((new-substs (remove-shadowed curr-substs bound-names)))
+                                    (if (null? new-substs)
+                                        node
+                                        (list 'Letrec
+                                              (map (lambda (b) (list (car b) (rec (cadr b) new-substs))) bindings)
+                                              (rec body new-substs)))))))
+                             (else
+                              (cons tag (map (lambda (x) (rec x curr-substs)) (cdr node)))))))))))
+        (rec ast substs))))
+
 (define (substitute-var ast name replacement)
-  (cond
-    ((not (pair? ast)) ast)
-    (else
-     (let ((tag (car ast)))
-       (cond
-         ((eq? tag 'Var)
-          (if (eq? (cadr ast) name)
-              replacement
-              ast))
-         ((eq? tag 'App)
-          (let ((op (cadr ast))
-                (operands (caddr ast)))
-            (list 'App
-                  (substitute-var op name replacement)
-                  (map (lambda (o) (substitute-var o name replacement)) operands))))
-         ((eq? tag 'Program)
-          (let ((bindings (cadr ast))
-                (body (caddr ast)))
-            (list 'Program
-                  (map (lambda (b) (list (car b) (substitute-var (cadr b) name replacement))) bindings)
-                  (substitute-var body name replacement))))
-         ((eq? tag 'Lambda)
-          (let ((vars (cadr ast))
-                (body (caddr ast)))
-            (if (memq name vars)
-                ast
-                (list 'Lambda vars (substitute-var body name replacement)))))
-         ((eq? tag 'LambdaRest)
-          (let ((fixed (cadr ast))
-                (rest (caddr ast))
-                (body (cadddr ast)))
-            (if (or (memq name fixed) (eq? name rest))
-                ast
-                (list 'LambdaRest fixed rest (substitute-var body name replacement)))))
-         ((eq? tag 'Let)
-          (let ((bindings (cadr ast))
-                (body (caddr ast)))
-            (let ((new-bindings (map (lambda (b) (list (car b) (substitute-var (cadr b) name replacement))) bindings))
-                  (bound-names (map (lambda (x) (car x)) bindings)))
-              (if (memq name bound-names)
-                  (list 'Let new-bindings body)
-                  (list 'Let new-bindings (substitute-var body name replacement))))))
-         ((eq? tag 'Letrec)
-          (let ((bindings (cadr ast))
-                (body (caddr ast)))
-            (let ((bound-names (map (lambda (x) (car x)) bindings)))
-              (if (memq name bound-names)
-                  ast
-                  (list 'Letrec
-                        (map (lambda (b) (list (car b) (substitute-var (cadr b) name replacement))) bindings)
-                        (substitute-var body name replacement))))))
-         (else
-          (cons tag (map (lambda (x) (substitute-var x name replacement)) (cdr ast)))))))))
+  (substitute-vars ast (list (cons name replacement))))
 
 (define (beta-reduce-lambda vars operands body)
-  (letrec ((loop (lambda (vs os remaining-bindings current-body)
-                   (cond
-                     ((null? vs)
-                      (if (null? remaining-bindings)
-                          current-body
-                          (list 'Let (reverse remaining-bindings) current-body)))
-                     (else
-                      (let ((v (car vs))
-                            (o (car os)))
-                        (if (simple-operand? o)
-                            (loop (cdr vs) (cdr os) remaining-bindings
-                                  (substitute-var current-body v o))
-                            (loop (cdr vs) (cdr os) (cons (list v o) remaining-bindings)
-                                  current-body))))))))
-    (loop vars operands '() body)))
+  (let loop ((vs vars) (os operands) (substs '()) (remaining-bindings '()))
+    (cond
+      ((null? vs)
+       (let ((new-body (if (null? substs) body (substitute-vars body (reverse substs)))))
+         (if (null? remaining-bindings)
+             new-body
+             (list 'Let (reverse remaining-bindings) new-body))))
+      (else
+       (let ((v (car vs))
+             (o (car os)))
+         (if (simple-operand? o)
+             (loop (cdr vs) (cdr os) (cons (cons v o) substs) remaining-bindings)
+             (loop (cdr vs) (cdr os) substs (cons (list v o) remaining-bindings))))))))
 
 (define (collect-inlinable-procs ast mutated-vars globals)
   (let* ((env-limit (get-environment-variable "SCHEME16_INLINE_LIMIT"))
