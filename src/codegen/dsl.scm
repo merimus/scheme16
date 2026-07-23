@@ -5,6 +5,8 @@
           peephole-optimize-fixed-point
           emit-boolean-convert
           emit-boolean-convert-from-al
+          boolean-convert-lir
+          boolean-convert-from-al-lir
           emit-closure-call
           emit-nursery-allocation-sequence
           active-reg-manager-box)
@@ -295,17 +297,25 @@
             opt
             (peephole-optimize-fixed-point opt))))
 
+    (define (boolean-convert-from-al-lir)
+      '((movzbq %al %rax)
+        (shlq (imm 6) %rax)
+        (addq (imm 47) %rax)))
+
+    (define (boolean-convert-lir . opt-set-insn)
+      (if (pair? opt-set-insn)
+          (list (car opt-set-insn)
+                '(movzbq %al %rax)
+                '(shlq (imm 6) %rax)
+                '(addq (imm 47) %rax))
+          (boolean-convert-from-al-lir)))
+
     (define (emit-boolean-convert-from-al port)
-      (emit-instructions '((movzbq %al %rax)
-                           (shlq (imm 6) %rax)
-                           (addq (imm 47) %rax))
+      (emit-instructions (boolean-convert-from-al-lir)
                          port))
 
     (define (emit-boolean-convert port)
-      (emit-instructions '((sete %al)
-                           (movzbq %al %rax)
-                           (shlq (imm 6) %rax)
-                           (addq (imm 47) %rax))
+      (emit-instructions (boolean-convert-lir '(sete %al))
                          port))
 
     (define (emit-closure-call num-args port)
