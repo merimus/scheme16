@@ -35,7 +35,7 @@
     (cond
       ((integer? obj) (modulo (abs obj) bound))
       ((number? obj) (modulo (exact (floor (abs obj))) bound))
-      ((symbol? obj) (string-hash (symbol->string obj) bound))
+      ((symbol? obj) (fast-symbol-hash obj bound))
       ((string? obj) (string-hash obj bound))
       ((boolean? obj) (if obj 1 2))
       ((null? obj) 0)

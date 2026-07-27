@@ -267,8 +267,12 @@ passed=0
 failed=0
 log_files=()
 
-# Launch all tests in parallel
+# Launch all tests with bounded concurrency
+MAX_JOBS=$(nproc 2>/dev/null || echo 8)
 for i in "${!TEST_CASES[@]}"; do
+    while [ $(jobs -r -p | wc -l) -ge $MAX_JOBS ]; do
+        sleep 0.01
+    done
     run_test_case "$i" "${TEST_CASES[$i]}" &
     log_files+=("build/temp_host_${i}.log")
 done
