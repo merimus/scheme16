@@ -970,7 +970,7 @@
                ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'bytevector-u8-set!) (= (length operands) 3))
                 (simplify-rec `(BytevectorU8Set ,(car operands) ,(cadr operands) ,(caddr operands)) type-env))
                ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'string-ref) (= (length operands) 2))
-                (simplify-rec `(StringRefInt ,(car operands) ,(cadr operands)) type-env))
+                (simplify-rec `(IntegerToChar (StringRefInt ,(car operands) ,(cadr operands))) type-env))
                ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'string-length) (= (length operands) 1))
                 (simplify-rec `(StringLength ,(car operands)) type-env))
 
