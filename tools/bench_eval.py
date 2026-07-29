@@ -189,16 +189,30 @@ def compare_results(base_file, new_file):
 
 def run_evaluation(out_file, base_file):
     """Run full build/test and benchmark suite, then compare against base_file."""
-    print("=== Step 1/2: Measuring 'make clean ; make dev-test' ===")
-    duration, code, stdout, stderr = run_command("make clean && make dev-test")
+    print("=== Step 1/2: Measuring candidate compiler self-compilation and dev tests ===")
+    prep_dur, prep_code, prep_out, prep_err = run_command("make clean && make build/stage-dev")
+    if prep_code != 0:
+        print("ERROR: Building candidate compiler 'build/stage-dev' failed!")
+        print(prep_err)
+        sys.exit(1)
+
+    self_comp_cmd = "SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage-dev src/compile.scm > /dev/null"
+    duration, code, stdout, stderr = run_command(self_comp_cmd)
     if code != 0:
-        print("ERROR: 'make clean && make dev-test' failed!")
+        print("ERROR: Self-compilation check failed!")
         print(stderr)
         sys.exit(1)
-    print(f"Completed 'make clean ; make dev-test' in {duration:.2f} seconds.")
+    print(f"Candidate compiler self-compilation completed in {duration:.2f} seconds.")
+
+    test_dur, test_code, test_out, test_err = run_command("make dev-test")
+    if test_code != 0:
+        print("ERROR: 'make dev-test' failed!")
+        print(test_err)
+        sys.exit(1)
 
     metrics = {
-        "make_clean_test": duration
+        "self_compile": duration,
+        "make_clean_test": test_dur
     }
 
     print("\n=== Step 2/2: Running R7RS Benchmark Suite ('make benchmark') ===")

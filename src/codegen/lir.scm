@@ -58,8 +58,7 @@
          (let ((label-ret (gensym)))
            (register-stackmap! (codegen-context-stackmaps ctx) label-ret local-count frame-size 0)
            (list
-             '(raw "    movq gc_pending@gottpoff(%rip), %r11\n")
-             '(raw "    cmpl $0, %fs:(%r11)\n")
+             '(raw "    cmpl $0, %fs:gc_pending@tpoff\n")
              (list 'je label-no-gc)
              
              ;; Save callee-saved registers to thread descriptor!

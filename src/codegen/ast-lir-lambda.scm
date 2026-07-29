@@ -127,7 +127,7 @@
                                                 acc)))
                                          (reverse
                                           (let loop ((idx (+ reg-count 2)) (acc '()))
-                                            (if (not (> idx (list-ref expr 4)))
+                                            (if (not (> idx (+ reg-count 1 var-count)))
                                                 (loop (+ idx 1)
                                                       (cons (list 'movq '(imm 19) (list 'offset (- 0 (* idx 8)) '%rbp))
                                                             (cons (list 'comment (string-append "initialize local slot " (number->string (- 0 (* idx 8))) " to void"))

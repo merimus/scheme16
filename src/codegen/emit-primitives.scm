@@ -558,9 +558,26 @@
                        (list 'c-call-with-label "scheme_bytevector_slice_to_string" label local-count (car current-frame-size-in-words-box) arg-count))))))
 
     (('Quotient left right)
-     (emit-binary-c-call-lir "scheme_quotient" left right env si ctx))
+     (append (emit-eval-binary-args-lir left right env si ctx)
+             (list '(movq %rax %rcx)
+                   (list 'movq (list 'offset si '%rbp) '%rax)
+                   '(sarq (imm 3) %rcx)
+                   '(sarq (imm 3) %rax)
+                   '(cqto)
+                   '(idivq %rcx)
+                   '(shlq (imm 3) %rax))))
+
     (('Remainder left right)
-     (emit-binary-c-call-lir "scheme_remainder" left right env si ctx))
+     (append (emit-eval-binary-args-lir left right env si ctx)
+             (list '(movq %rax %rcx)
+                   (list 'movq (list 'offset si '%rbp) '%rax)
+                   '(sarq (imm 3) %rcx)
+                   '(sarq (imm 3) %rax)
+                   '(cqto)
+                   '(idivq %rcx)
+                   '(movq %rdx %rax)
+                   '(shlq (imm 3) %rax))))
+
     (('Modulo left right)
      (emit-binary-c-call-lir "scheme_modulo" left right env si ctx))
 
