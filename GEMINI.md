@@ -357,3 +357,27 @@ When implementing additional compiler optimizations (e.g. constant folding, loop
 1. **Extend stats library**: Add new counter symbols, setters, and increment helper functions in [src/scheme16/stats.scm](file:///usr/local/google/home/merimus/gemini/scheme16/src/scheme16/stats.scm).
 2. **Increment in compiler passes**: Call `(stats-increment-xxx!)` at optimization sites in the compiler passes (e.g. `src/simplify.scm`, `src/codegen/ast-lir.scm`, `src/codegen/emit-*.scm`).
 3. **Update dump format**: Update `stats-dump` in [src/scheme16/stats.scm](file:///usr/local/google/home/merimus/gemini/scheme16/src/scheme16/stats.scm) to print the new metrics.
+
+---
+
+## 26. Performance Evaluation & Baseline Benchmarking Workflow
+
+To evaluate performance optimizations and prevent regressions, Scheme16 includes an automated benchmarking evaluation harness (`tools/bench_eval.py`).
+
+### 1. Workflow Instructions
+- **Evaluating Changes (`make bench-eval`)**:
+  Executes `make clean && make dev-test` (recording total build & test runtime) and `make benchmark` (recording runtimes for all 57 R7RS benchmarks). Saves output to `new_bench_results` and prints a Comparative Geometric Mean (geomean) speedup report against `bench_results`.
+  ```bash
+  make bench-eval
+  ```
+- **Promoting Baseline Prior to Commit (`make bench-update`)**:
+  When committing performance improvements, update `bench_results` with the newly measured runtimes:
+  ```bash
+  make bench-update
+  git commit -m "perf(...): ... " bench_results <other-modified-files>
+  ```
+
+### 2. Manual CLI Tool (`tools/bench_eval.py`)
+- `--run`: Run build/test + benchmark evaluation and generate `new_bench_results`.
+- `--compare <BASE> <NEW>`: Compare two result files and display geomean speedup and top speedups/slowdowns.
+- `--update`: Promote `new_bench_results` to `bench_results`.
