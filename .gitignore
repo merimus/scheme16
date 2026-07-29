@@ -32,3 +32,7 @@ scratch/
 __pycache__/
 **/__pycache__/
 *.pyc
+
+# Benchmark evaluation candidate output
+new_bench_results
+
