@@ -51,6 +51,32 @@
     ((or (is-operator? op-name 'binary->=) (is-operator? op-name '>=)) (list 'FlGreaterEqual op1 op2))
     (else #f)))
 
+(define (var-escapes-expr? var expr)
+  (letrec ((rec (lambda (node)
+                  (cond
+                    ((not (pair? node)) #f)
+                    (else
+                     (let ((tag (car node)))
+                       (cond
+                         ((eq? tag 'App)
+                          (let ((proc (cadr node))
+                                (args (caddr node)))
+                            (if (and (pair? proc) (eq? (car proc) 'Var) (eq? (cadr proc) var))
+                                (any rec args)
+                                (or (rec proc) (any rec args)))))
+                         ((eq? tag 'Var)
+                          (eq? (cadr node) var))
+                         ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void)) #f)
+                         ((memq tag '(Lambda LambdaRest))
+                          (let ((vars (cadr node))
+                                (body (if (eq? tag 'Lambda) (caddr node) (cadddr node))))
+                            (if (memq var (if (pair? vars) vars (list vars)))
+                                #f
+                                (rec body))))
+                         (else
+                          (any rec (cdr node))))))))))
+    (rec expr)))
+
 (define (env-set env var val)
   (cond
     ((null? env) (list (cons var val)))
@@ -327,10 +353,21 @@
            (let ((arg (simplify-rec (cadr ast) type-env)))
              (cond
                ((and (pair? arg) (eq? (car arg) 'Cons))
-                (list 'Bool #t))
+                                (list 'Bool #t))
                ((and (pair? arg) (memq (car arg) '(Int Bool Char Void Flonum LitStr LitSym Null)))
                 (list 'Bool #f))
                (else (list 'PairP arg)))))
+
+         ((eq? tag 'CallCC)
+           (let ((receiver (simplify-rec (cadr ast) type-env)))
+             (if (and (pair? receiver) (eq? (car receiver) 'Lambda)
+                      (pair? (cadr receiver)) (= (length (cadr receiver)) 1))
+                 (let ((k-sym (caadr receiver))
+                       (body (caddr receiver)))
+                   (if (not (var-escapes-expr? k-sym body))
+                       (list 'CallDC (list 'Lambda (list k-sym) body))
+                       (list 'CallCC receiver)))
+                 (list 'CallCC receiver))))
 
          ((eq? tag 'Program)
           (let ((bindings (cadr ast))
