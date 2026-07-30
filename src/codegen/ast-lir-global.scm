@@ -181,7 +181,7 @@
                                                   acc)))
                                         (reverse
                                           (let loop ((idx (+ reg-count 2)) (acc '()))
-                                            (if (not (> idx word-count))
+                                            (if (not (> idx (min word-count (+ reg-count 1 var-count))))
                                                 (loop (+ idx 1)
                                                       (cons (list 'movq '(imm 19) (list 'offset (- 0 (* idx 8)) '%rbp))
                                                             (cons (list 'comment (string-append "initialize local slot " (number->string (- 0 (* idx 8))) " to void"))
@@ -226,7 +226,6 @@
                                   (let* ((fixed-count (length fixed-args))
                                          (init-si -64)
                                          (var-count (count-var-bindings lambda-env))
-                                         (adjusted-si (- init-si (* var-count 8)))
                                          (frame-size (* word-count 8))
                                          (lambda-ctx (make-codegen-context
                                                        (codegen-context-lambdas ctx)
@@ -276,7 +275,7 @@
                                             '(movq %r9 (offset -56 %rbp)))
                                       (reverse
                                        (let loop ((idx 8) (acc '()))
-                                         (if (not (> idx word-count))
+                                         (if (not (> idx (min word-count (+ 7 var-count))))
                                              (loop (+ idx 1)
                                                    (cons (list 'movq '(imm 19) (list 'offset (- 0 (* idx 8)) '%rbp))
                                                          (cons (list 'comment (string-append "initialize local slot " (number->string (- 0 (* idx 8))) " to void"))

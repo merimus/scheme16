@@ -180,9 +180,9 @@
 
 (define (binary-< x y)
   (cond
+    ((and (integer? x) (integer? y)) (%bin< x y))
     ((or (not (real? x)) (not (real? y)))
      (error "cannot compare complex numbers with <" x y))
-    ((and (integer? x) (integer? y)) (%bin< x y))
     ((or (flonum? x) (flonum? y)
          (and (%heap-ptr? x) (%bin= (heap-object-type x) 9))
          (and (%heap-ptr? y) (%bin= (heap-object-type y) 9)))
@@ -194,11 +194,20 @@
               (%bin* (numerator ry) (denominator rx)))))
     (else (error "invalid comparison types" x y))))
 
-(define (binary-> x y) (binary-< y x))
+(define (binary-> x y)
+  (if (and (integer? x) (integer? y))
+      (%bin> x y)
+      (binary-< y x)))
 
-(define (binary-<= x y) (or (binary-< x y) (binary-= x y)))
+(define (binary-<= x y)
+  (if (and (integer? x) (integer? y))
+      (%bin<= x y)
+      (or (binary-< x y) (binary-= x y))))
 
-(define (binary->= x y) (or (binary-> x y) (binary-= x y)))
+(define (binary->= x y)
+  (if (and (integer? x) (integer? y))
+      (%bin>= x y)
+      (or (binary-> x y) (binary-= x y))))
 
 (define (binary-+ x y)
   (cond

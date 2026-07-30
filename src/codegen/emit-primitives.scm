@@ -138,18 +138,36 @@
                        '(movq %rax (offset 0 %r15))
                        '(movq %rcx (offset 8 %r15))
                        '(movq %rbx (offset 16 %r15))
-                       '(movq %r15 %rax)
-                       '(addq (imm 8) %rax)
-                       '(orq (imm 1) %rax)
+                       '(leaq (offset 9 %r15) %rax)
                        '(addq (imm 24) %r15))))))
 
     (('Car arg)
-     (append (expr->lir arg env si ctx #f)
-             '((movq (offset -1 %rax) %rax))))
+     (match arg
+       (('Var sym)
+        (match (assq sym env)
+          ((_ 'stack offset)
+           (list (list 'movq (list 'offset offset '%rbp) '%rax)
+                 '(movq (offset -1 %rax) %rax)))
+          (_
+           (append (expr->lir arg env si ctx #f)
+                   '((movq (offset -1 %rax) %rax))))))
+       (_
+        (append (expr->lir arg env si ctx #f)
+                '((movq (offset -1 %rax) %rax))))))
 
     (('Cdr arg)
-     (append (expr->lir arg env si ctx #f)
-             '((movq (offset 7 %rax) %rax))))
+     (match arg
+       (('Var sym)
+        (match (assq sym env)
+          ((_ 'stack offset)
+           (list (list 'movq (list 'offset offset '%rbp) '%rax)
+                 '(movq (offset 7 %rax) %rax)))
+          (_
+           (append (expr->lir arg env si ctx #f)
+                   '((movq (offset 7 %rax) %rax))))))
+       (_
+        (append (expr->lir arg env si ctx #f)
+                '((movq (offset 7 %rax) %rax))))))
 
     (('SetCar pair val)
      (append (emit-eval-binary-args-lir pair val env si ctx)
