@@ -264,30 +264,7 @@
           ((and (eq? (car (car in)) 'movq)
                 (not (null? (cdr (car in))))
                 (not (null? (cddr (car in))))
-                (equal? (cadr (car in)) (caddr (car in))))
-           (loop (cdr in) out))
-
-          ;; Pattern 2b: (movq <src> (offset X %rbp)) directly followed by (movq (offset X %rbp) <dest>)
-          ((and (not (null? (cdr in)))
-                (eq? (car (car in)) 'movq)
-                (eq? (car (cadr in)) 'movq)
-                (equal? (caddr (car in)) (cadr (cadr in)))
-                (pair? (caddr (car in)))
-                (eq? (car (caddr (car in))) 'offset))
-           (let ((src (cadr (car in)))
-                 (dest (caddr (cadr in))))
-             (if (equal? src dest)
-                 ;; Load is completely redundant
-                 (loop (cons (car in) (cddr in)) out)
-                 (if (and (symbol? src) (symbol? dest)
-                          (not (memq dest '(%rsp %rbp))))
-                     ;; Convert memory load to register move
-                     (loop (cons (car in) (cons (list 'movq src dest) (cddr in))) out)
-                     (loop (cdr in) (cons (car in) out))))))
-
-          ;; Pattern 2c: (addq (imm 0) <dest>) or (subq (imm 0) <dest>)
-          ((and (or (eq? (car (car in)) 'addq) (eq? (car (car in)) 'subq))
-                (equal? (cadr (car in)) '(imm 0)))
+                (eq? (cadr (car in)) (caddr (car in))))
            (loop (cdr in) out))
 
           ;; Pattern 3: (pushq %rax) followed by (movq <operand> %rax) followed by (popq %rbx)
