@@ -160,6 +160,10 @@ Active Local Slots Count: 6, FrameSize: 6, ArgSlots: 0
     "(call/dc (lambda (k) (k 42)))|42"
     "(+ 10 (call/dc (lambda (k) (k 20))))|30"
     "(let ((f (lambda (k) (k 100) 200))) (call/dc f))|100"
+    "(list->string '(#\\a #\\b #\\c #\\d))|abcd"
+    "(list->string '())|"
+    "(make-string 5 #\\z)|zzzzz"
+    "(make-string 0)|"
 )
 
 if [ ! -f build/runtime.o ]; then
