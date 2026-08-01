@@ -1455,45 +1455,7 @@
      ((cdr (car current)))
      (sys-rewind-winds (cdr current) target))))
 
-(define (call/cc receiver)
-  (let ((captured-winds (sys-get-active-winds)))
-    (if (null? captured-winds)
-        (%primitive-call/cc receiver)
-        (%primitive-call/cc
-          (lambda (k)
-            (receiver
-              (lambda (val)
-                (sys-rewind-winds (sys-get-active-winds) captured-winds)
-                (sys-set-active-winds! captured-winds)
-                (k val))))))))
 
-(define call-with-current-continuation call/cc)
-
-(define (call/dc receiver)
-  (let ((captured-winds (sys-get-active-winds)))
-    (if (null? captured-winds)
-        (%primitive-call/dc receiver)
-        (%primitive-call/dc
-          (lambda (k)
-            (receiver
-              (lambda (val)
-                (sys-rewind-winds (sys-get-active-winds) captured-winds)
-                (sys-set-active-winds! captured-winds)
-                (k val))))))))
-
-(define (call/dc receiver)
-  (let ((captured-winds (sys-get-active-winds)))
-    (if (null? captured-winds)
-        (%primitive-call/dc receiver)
-        (%primitive-call/dc
-          (lambda (k)
-            (receiver
-              (lambda (val)
-                (sys-rewind-winds (sys-get-active-winds) captured-winds)
-                (sys-set-active-winds! captured-winds)
-                (k val))))))))
-
-(define call-with-downward-continuation call/dc)
 
 (define (make-parameter init . opt)
   (let ((converter (if (null? opt) (lambda (x) x) (car opt))))

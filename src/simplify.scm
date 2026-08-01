@@ -5,6 +5,7 @@
           (scheme write)
           (scheme file)
           (srfi 1)
+          (srfi 69)
           (scheme16 compat)
           (scheme process-context)
           (type-inference))

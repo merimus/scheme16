@@ -2,7 +2,7 @@
   (export
     ;; Core Primitives
     + - * / = < > <= >= eq? integer? boolean? symbol? pair? null? string? procedure?
-    error call/cc call/dc call-with-downward-continuation sys-rewind-winds raise collect-garbage vector? vector-length vector-ref
+    error call/cc call-with-current-continuation call/dc call-with-downward-continuation sys-rewind-winds raise collect-garbage vector? vector-length vector-ref
     vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref
     bytevector-u8-set! make-bytevector string-append code->string
     cons car cdr set-car! set-cdr! display
@@ -27,9 +27,30 @@
     exact-integer? square truncate floor ceiling exact-integer-sqrt string-ci=? utf8->string string->utf8 apply
 
     ;; Derived Macros (standard syntax-rules templates)
+    call/cc call-with-current-continuation call/dc call-with-downward-continuation
     cond case when unless and or define-record-type let-values let*-values letrec* parameterize quasiquote unquote unquote-splicing else =>)
   (import)
   (begin
+    (define-syntax call/cc
+      (syntax-rules ()
+        ((call/cc receiver)
+         (%primitive-call/cc receiver))))
+
+    (define-syntax call-with-current-continuation
+      (syntax-rules ()
+        ((call-with-current-continuation receiver)
+         (%primitive-call/cc receiver))))
+
+    (define-syntax call/dc
+      (syntax-rules ()
+        ((call/dc receiver)
+         (%primitive-call/dc receiver))))
+
+    (define-syntax call-with-downward-continuation
+      (syntax-rules ()
+        ((call-with-downward-continuation receiver)
+         (%primitive-call/dc receiver))))
+
     (define-syntax delay
       (syntax-rules ()
         ((delay expr)

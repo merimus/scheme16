@@ -51,8 +51,129 @@
     ((or (is-operator? op-name 'binary->=) (is-operator? op-name '>=)) (list 'FlGreaterEqual op1 op2))
     (else #f)))
 
+(define global-proc-params (make-hash-table))
+(define global-param-escapes (make-hash-table))
+
+(define (collect-parameter-escapes ast globals)
+  (let ((proc-params (make-hash-table))
+        (param-escapes (make-hash-table))
+        (param-dependents (make-hash-table))
+        (worklist '()))
+
+    ;; Pass 1: Register all procedure parameter signatures
+    (define (collect-proc-signatures node)
+      (if (not (pair? node)) #f
+          (let ((tag (car node)))
+            (cond
+              ((or (eq? tag 'Let) (eq? tag 'Letrec) (eq? tag 'Program))
+               (let ((bindings (cadr node))
+                     (body (caddr node)))
+                 (for-each (lambda (b)
+                             (let ((var (car b))
+                                   (val (cadr b)))
+                               (if (and (pair? val) (eq? (car val) 'Lambda))
+                                   (let ((params (cadr val)))
+                                     (hash-table-set! proc-params var params)
+                                     (for-each (lambda (p) (hash-table-set! param-escapes p #f)) params))
+                                   #f)
+                               (collect-proc-signatures val)))
+                           bindings)
+                 (collect-proc-signatures body)))
+              ((eq? tag 'SetVar)
+               (let ((var (cadr node))
+                     (val (caddr node)))
+                 (if (and (pair? val) (eq? (car val) 'Lambda))
+                     (let ((params (cadr val)))
+                       (hash-table-set! proc-params var params)
+                       (for-each (lambda (p) (hash-table-set! param-escapes p #f)) params))
+                     #f)
+                 (collect-proc-signatures val)))
+              (else
+               (for-each collect-proc-signatures (cdr node)))))))
+
+    ;; Pass 2: Traverse AST with active parameter context and record escape constraints
+    (define (mark-escaped! p)
+      (if (and (hash-table-exists? param-escapes p)
+               (not (hash-table-ref/default param-escapes p #f)))
+          (begin
+            (hash-table-set! param-escapes p #t)
+            (set! worklist (cons p worklist)))
+          #f))
+
+    (define (add-dependency! from-param to-param)
+      (let ((existing (hash-table-ref/default param-dependents to-param '())))
+        (if (not (memq from-param existing))
+            (hash-table-set! param-dependents to-param (cons from-param existing))
+            #f)))
+
+    (define (scan-expr node active-params in-op?)
+      (if (not (pair? node)) #f
+          (let ((tag (car node)))
+            (cond
+              ((eq? tag 'Var)
+               (let ((sym (cadr node)))
+                 (if (and (not in-op?) (memq sym active-params))
+                     (mark-escaped! sym)
+                     #f)))
+
+              ((eq? tag 'App)
+               (let ((proc (cadr node))
+                     (args (caddr node)))
+                 (if (and (pair? proc) (eq? (car proc) 'Var))
+                     (let ((target-name (cadr proc)))
+                       (if (memq target-name active-params)
+                           ;; Operator call: param invoked directly, check args
+                           (for-each (lambda (a) (scan-expr a active-params #f)) args)
+                           ;; Call to known procedure: check parameter mapping
+                           (let ((target-params (hash-table-ref/default proc-params target-name #f)))
+                             (if target-params
+                                 (let loop ((as args) (ps target-params))
+                                   (if (and (not (null? as)) (not (null? ps)))
+                                       (let ((arg (car as))
+                                             (p (car ps)))
+                                         (if (and (pair? arg) (eq? (car arg) 'Var) (memq (cadr arg) active-params))
+                                             (add-dependency! (cadr arg) p)
+                                             (scan-expr arg active-params #f))
+                                         (loop (cdr as) (cdr ps)))
+                                       (for-each (lambda (a) (scan-expr a active-params #f)) as)))
+                                 ;; Unknown procedure call: arguments escape
+                                 (for-each (lambda (a) (scan-expr a active-params #f)) args)))))
+                     (begin
+                       (scan-expr proc active-params #t)
+                       (for-each (lambda (a) (scan-expr a active-params #f)) args)))))
+
+              ((memq tag '(Lambda LambdaRest))
+               (let ((params (cadr node))
+                     (body (if (eq? tag 'Lambda) (caddr node) (cadddr node))))
+                 (scan-expr body (append (if (pair? params) params (list params)) active-params) #f)))
+
+              ((or (eq? tag 'Let) (eq? tag 'Letrec) (eq? tag 'Program))
+               (let ((bindings (cadr node))
+                     (body (caddr node)))
+                 (for-each (lambda (b) (scan-expr (cadr b) active-params #f)) bindings)
+                 (scan-expr body active-params #f)))
+
+              (else
+               (for-each (lambda (child) (scan-expr child active-params #f)) (cdr node)))))))
+
+    ;; Worklist propagation: O(V + E)
+    (define (propagate-worklist!)
+      (let loop ()
+        (if (null? worklist) #f
+            (let ((escaped-p (car worklist)))
+              (set! worklist (cdr worklist))
+              (let ((dependents (hash-table-ref/default param-dependents escaped-p '())))
+                (for-each mark-escaped! dependents))
+              (loop)))))
+
+    (collect-proc-signatures ast)
+    (scan-expr ast '() #f)
+    (propagate-worklist!)
+    (set! global-proc-params proc-params)
+    (set! global-param-escapes param-escapes)))
+
 (define (var-escapes-expr? var expr)
-  (letrec ((rec (lambda (node)
+  (letrec ((rec (lambda (node in-op?)
                   (cond
                     ((not (pair? node)) #f)
                     (else
@@ -61,21 +182,35 @@
                          ((eq? tag 'App)
                           (let ((proc (cadr node))
                                 (args (caddr node)))
-                            (if (and (pair? proc) (eq? (car proc) 'Var) (eq? (cadr proc) var))
-                                (any rec args)
-                                (or (rec proc) (any rec args)))))
+                            (if (and (pair? proc) (eq? (car proc) 'Var))
+                                (let ((target-name (cadr proc)))
+                                  (if (eq? target-name var)
+                                      (any (lambda (a) (rec a #f)) args)
+                                      (let ((target-params (hash-table-ref/default global-proc-params target-name #f)))
+                                        (if target-params
+                                            (let loop ((as args) (ps target-params))
+                                              (if (and (not (null? as)) (not (null? ps)))
+                                                  (let ((arg (car as))
+                                                        (p (car ps)))
+                                                    (or (if (and (pair? arg) (eq? (car arg) 'Var) (eq? (cadr arg) var))
+                                                            (hash-table-ref/default global-param-escapes p #t)
+                                                            (rec arg #f))
+                                                        (loop (cdr as) (cdr ps))))
+                                                  (any (lambda (a) (rec a #f)) as)))
+                                            (or (rec proc #t) (any (lambda (a) (rec a #f)) args))))))
+                                (or (rec proc #t) (any (lambda (a) (rec a #f)) args)))))
                          ((eq? tag 'Var)
-                          (eq? (cadr node) var))
+                          (and (not in-op?) (eq? (cadr node) var)))
                          ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void)) #f)
                          ((memq tag '(Lambda LambdaRest))
                           (let ((vars (cadr node))
                                 (body (if (eq? tag 'Lambda) (caddr node) (cadddr node))))
                             (if (memq var (if (pair? vars) vars (list vars)))
                                 #f
-                                (rec body))))
+                                (rec body #f))))
                          (else
-                          (any rec (cdr node))))))))))
-    (rec expr)))
+                          (any (lambda (a) (rec a #f)) (cdr node))))))))))
+    (rec expr #f)))
 
 (define (env-set env var val)
   (cond
@@ -1327,6 +1462,7 @@
      (set! inline-env (collect-inlinable-procs ast mutated globals))
      (set! active-inlines '())
      (set! global-local-procs '())
+     (collect-parameter-escapes ast globals)
      (let ((simplified (simplify-rec ast extended-init-env)))
        (let ((inferred (append global-solved-parameter-types init-type-env)))
          (set-global-inferred-types! inferred)

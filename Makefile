@@ -35,6 +35,8 @@ CHIBI_HOST_PASS = $(patsubst %,build/chibi_%_host.passed,$(CHIBI_SUITES))
 CHIBI_STAGE3_PASS = $(patsubst %,build/chibi_%_stage3.passed,$(CHIBI_SUITES))
 
 .PHONY: all dev dev-test promote bootstrap test test-all clean clean-all benchmark chibi-tests stage3_compiler_bin bench-eval bench-update
+.SECONDARY: build/stage-dev build/stage-dev.s build/stage-dev2.s build/stage1 build/stage1.s build/stage2 build/stage2.s build/stage3 build/stage3.s
+.PRECIOUS: build/stage-dev build/stage-dev.s build/stage-dev2.s build/stage1 build/stage1.s build/stage2 build/stage2.s build/stage3 build/stage3.s
 
 stage3_compiler_bin: build/stage3 build/runtime_standalone.o
 	@touch stage3_compiler_bin
