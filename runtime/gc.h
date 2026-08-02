@@ -11,6 +11,7 @@ extern __thread uint8_t* nursery_end_effective;
 extern uint8_t* old_gen_space1;
 extern uint8_t* old_gen_space2;
 extern uint64_t old_gen_size;
+extern uint64_t old_gen_max_size;
 
 extern uint8_t* old_gen_active_start;
 extern uint8_t* old_gen_active_free;

@@ -758,12 +758,35 @@
           ((eq? tag 'Program)
            (match expr
              (('Program bindings body lifted-procedures)
-              (let* ((global-env (map (lambda (b)
+              (let* ((top-level-procs
+                      (letrec ((collect-setvars
+                                (lambda (node)
+                                  (cond
+                                    ((not (pair? node)) '())
+                                    ((and (symbol? (car node)) (eq? (car node) 'SetVar))
+                                     (let ((var (cadr node))
+                                           (val (caddr node)))
+                                       (cond
+                                         ((and (pair? val) (eq? (car val) 'MakeClosure))
+                                          (let ((label (cadr val))
+                                                (fvs (caddr val)))
+                                            (if (null? fvs)
+                                                (list (list var 'global-proc label '()))
+                                                '())))
+                                         (else '()))))
+                                    (else
+                                     (append (collect-setvars (car node))
+                                             (collect-setvars (cdr node))))))))
+                        (collect-setvars body)))
+                     (global-env (map (lambda (b)
                                         (let* ((name (car b))
+                                               (val (cadr b))
                                                (label (register-global-variable! name ctx)))
-                                          (list name 'global label)))
+                                          (if (and (pair? val) (memq (car val) '(Lambda LambdaRest)))
+                                              (list name 'global-proc label '())
+                                              (list name 'global label))))
                                       bindings))
-                     (extended-env (append global-env env)))
+                     (extended-env (append top-level-procs (append global-env env))))
                 (for-each (lambda (proc)
                             (cond
                               ((eq? (car proc) 'LambdaLabel)
@@ -781,14 +804,16 @@
                                                 (cond
                                                   ((and (pair? val) (eq? (car val) 'Lambda))
                                                    (compile-global-lambda-label-lir val extended-env si ctx label)
-                                                   (list (list 'comment (string-append "initialize global lambda '" (symbol->string name) "'"))
-                                                         (list 'leaq (list 'offset label '%rip) '%rax)
-                                                         (list 'movq '%rax (list 'offset (string-append (symbol->string label) "_slot") '%rip))))
+                                                   (append
+                                                     (emit-make-closure (list 'MakeClosure label '()) extended-env si ctx)
+                                                     (list (list 'comment (string-append "initialize global lambda '" (symbol->string name) "'"))
+                                                           (list 'movq '%rax (list 'offset (string-append (symbol->string label) "_slot") '%rip)))))
                                                   ((and (pair? val) (eq? (car val) 'LambdaRest))
                                                    (compile-global-lambdarest-label-lir val extended-env si ctx label)
-                                                   (list (list 'comment (string-append "initialize global lambdarest '" (symbol->string name) "'"))
-                                                         (list 'leaq (list 'offset label '%rip) '%rax)
-                                                         (list 'movq '%rax (list 'offset (string-append (symbol->string label) "_slot") '%rip))))
+                                                   (append
+                                                     (emit-make-closure (list 'MakeClosure label '()) extended-env si ctx)
+                                                     (list (list 'comment (string-append "initialize global lambdarest '" (symbol->string name) "'"))
+                                                           (list 'movq '%rax (list 'offset (string-append (symbol->string label) "_slot") '%rip)))))
                                                   (else
                                                    (append (expr->lir val extended-env si ctx #f)
                                                            (list (list 'comment (string-append "initialize global var '" (symbol->string name) "'"))

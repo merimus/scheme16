@@ -169,6 +169,7 @@ extern uint8_t* old_gen_active_end;
 extern uint8_t* old_gen_inactive_start;
 extern uint8_t* old_gen_inactive_end;
 extern uint64_t old_gen_size;
+extern uint64_t old_gen_max_size;
 extern uint8_t* old_gen_space1;
 extern uint8_t* old_gen_space2;
 

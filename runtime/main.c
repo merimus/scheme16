@@ -115,10 +115,16 @@ int main(int argc, char** argv) {
     }
     nursery_end_effective = nursery_end - safety_margin;
     
-    old_gen_size = 256 * 1024 * 1024; // Default 256MB
+    old_gen_size = 512 * 1024 * 1024; // Default 512MB
     char* env_old_gen = getenv("SCHEME16_OLD_GEN_SIZE");
     if (env_old_gen) {
         old_gen_size = strtoull(env_old_gen, NULL, 10);
+    }
+    
+    old_gen_max_size = 8ULL * 1024 * 1024 * 1024; // Default 8GB max
+    char* env_max_old_gen = getenv("SCHEME16_MAX_OLD_GEN_SIZE");
+    if (env_max_old_gen) {
+        old_gen_max_size = strtoull(env_max_old_gen, NULL, 10);
     }
     
     old_gen_space1 = malloc(old_gen_size);

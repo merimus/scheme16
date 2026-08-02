@@ -724,7 +724,7 @@
                      (let* ((depth (quotient (- 0 (max-stack-depth analyzed-body 0 '())) 8))
                             (arg-count (length args))
                             (reg-count (if (< arg-count 6) arg-count 6))
-                            (word-count (align-even (+ (+ reg-count 2) depth))))
+                            (word-count (align-even (+ (+ reg-count 4) depth))))
                        (if name-hint
                            (make-ast-lambda args analyzed-body fvs word-count #t name-hint)
                            (make-ast-lambda args analyzed-body fvs word-count #t)))))))
@@ -742,7 +742,7 @@
                                        raw-fvs))
                           (analyzed-body (analyze-rec body new-bound (+ current-depth 1) #t #f)))
                     (let* ((depth (quotient (- 0 (max-stack-depth analyzed-body 0 '())) 8))
-                           (word-count (align-even (+ 8 depth))))
+                           (word-count (align-even (+ 10 depth))))
                       (if name-hint
                           (make-ast-lambda-rest fixed-args rest-arg analyzed-body fvs word-count #t name-hint)
                           (make-ast-lambda-rest fixed-args rest-arg analyzed-body fvs word-count #t)))))))

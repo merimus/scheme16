@@ -64,12 +64,20 @@
                 `(Program ,(map (lambda (b) (list (car b) (normalize (cadr b)))) bindings)
                           ,(normalize body))))
 
+             ((eq? tag 'Begin)
+              (let ((exprs (if (and (pair? (cdr expr)) (pair? (cadr expr)) (not (symbol? (caadr expr))))
+                               (cadr expr)
+                               (cdr expr))))
+                (cons 'Begin (map normalize exprs))))
+
              ((eq? tag 'SetVar)
               (let ((sym (cadr expr))
                     (val (caddr expr)))
-                (normalize-name val
-                                (lambda (atom-val)
-                                  `(SetVar ,sym ,atom-val)))))
+                (if (and (pair? val) (memq (car val) '(Lambda LambdaRest MakeClosure)))
+                    `(SetVar ,sym ,(normalize val))
+                    (normalize-name val
+                                    (lambda (atom-val)
+                                      `(SetVar ,sym ,atom-val))))))
 
              ;; Conditional If
              ((eq? tag 'If)

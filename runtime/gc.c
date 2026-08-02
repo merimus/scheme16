@@ -13,6 +13,7 @@ __thread uint8_t* nursery_end_effective = NULL;
 uint8_t* old_gen_space1 = NULL;
 uint8_t* old_gen_space2 = NULL;
 uint64_t old_gen_size = 0;
+uint64_t old_gen_max_size = 8ULL * 1024 * 1024 * 1024; // 8GB default max
 
 uint8_t* old_gen_active_start = NULL;
 uint8_t* old_gen_active_free = NULL;
@@ -857,15 +858,20 @@ void scheme_collect_garbage_major() {
         while (occupied + total_nursery_size > new_size) {
             new_size *= 2;
         }
-        uint8_t* new_inactive = malloc(new_size);
-        if (new_inactive) {
-            old_inactive_to_free = old_gen_inactive_start;
-            old_gen_inactive_start = new_inactive;
-            old_gen_inactive_end = new_inactive + new_size;
-            old_gen_size = new_size;
-            resized = 1;
-        } else {
-            fprintf(stderr, "[GC-WARNING] Failed to allocate memory to double old gen size to %lu bytes\n", (unsigned long)new_size);
+        if (old_gen_max_size > 0 && new_size > old_gen_max_size) {
+            new_size = old_gen_max_size;
+        }
+        if (new_size > old_gen_size) {
+            uint8_t* new_inactive = malloc(new_size);
+            if (new_inactive) {
+                old_inactive_to_free = old_gen_inactive_start;
+                old_gen_inactive_start = new_inactive;
+                old_gen_inactive_end = new_inactive + new_size;
+                old_gen_size = new_size;
+                resized = 1;
+            } else {
+                fprintf(stderr, "[GC-WARNING] Failed to allocate memory to double old gen size to %lu bytes\n", (unsigned long)new_size);
+            }
         }
         old_gen_resize_pending = 0;
     }

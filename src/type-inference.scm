@@ -609,7 +609,7 @@
                                                              (list 'Lambda (cadddr lifted) (list-ref lifted 4))
                                                              (list 'LambdaRest (cadddr lifted) (list-ref lifted 4) (list-ref lifted 5))))))
                                                  (else #f))))
-                                      (if (and lam (or (not refs) (= (cdr refs) 0)))
+                                      (if (and lam (or (not refs) (<= (cdr refs) 1)))
                                           (list name
                                                 (cadr lam)
                                                 (cdr (or (hash-table-ref/default call-sites name #f) '(Void)))

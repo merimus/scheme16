@@ -54,7 +54,7 @@
       (let* ((lambdas-box (list '()))
              (stackmaps-box (list '()))
              (main-depth (quotient (- 0 (max-stack-depth ast 0 '())) 8))
-             (main-word-count (let ((w (+ 2 main-depth)))
+             (main-word-count (let ((w (max 4 (+ 2 main-depth))))
                                 (if (= (remainder w 2) 0) w (+ w 1))))
              (frame-size-box (list main-word-count 0 0))
              (closure-metadata-box (list '()))

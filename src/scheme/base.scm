@@ -6,19 +6,27 @@
 
 
 
+(define (%imag-zero? b)
+  (cond
+    ((integer? b) (%bin= b 0))
+    ((flonum? b) (fl= b 0.0))
+    ((and (%heap-ptr? b) (%bin= (heap-object-type b) 8))
+     (%bin= (%heap-ref b 0) 0))
+    (else #f)))
+
 (define (rational? x)
   (or (integer? x)
       (and (%heap-ptr? x)
            (let ((t (heap-object-type x)))
              (or (%bin= t 8)
-                 (and (%bin= t 9) (binary-= (%heap-ref x 1) 0) (rational? (%heap-ref x 0))))))))
+                 (and (%bin= t 9) (%imag-zero? (%heap-ref x 1)) (rational? (%heap-ref x 0))))))))
 
 (define (real? x)
   (or (integer? x)
       (and (%heap-ptr? x)
            (let ((t (heap-object-type x)))
              (or (%bin= t 6) (%bin= t 8)
-                 (and (%bin= t 9) (binary-= (%heap-ref x 1) 0)))))))
+                 (and (%bin= t 9) (%imag-zero? (%heap-ref x 1))))))))
 
 (define (complex? x)
   (or (integer? x)
@@ -221,6 +229,9 @@
 (define (binary-= x y)
   (cond
     ((and (integer? x) (integer? y)) (%bin= x y))
+    ((and (flonum? x) (flonum? y)) (fl= x y))
+    ((and (integer? x) (flonum? y)) (fl= (integer->flonum x) y))
+    ((and (flonum? x) (integer? y)) (fl= x (integer->flonum y)))
     ((and (real? x) (real? y))
      (if (or (flonum? x) (flonum? y)
              (and (%heap-ptr? x) (%bin= (heap-object-type x) 9))
@@ -239,9 +250,12 @@
 
 (define (binary-< x y)
   (cond
+    ((and (integer? x) (integer? y)) (%bin< x y))
+    ((and (flonum? x) (flonum? y)) (fl< x y))
+    ((and (integer? x) (flonum? y)) (fl< (integer->flonum x) y))
+    ((and (flonum? x) (integer? y)) (fl< x (integer->flonum y)))
     ((or (not (real? x)) (not (real? y)))
      (error "cannot compare complex numbers with <" x y))
-    ((and (integer? x) (integer? y)) (%bin< x y))
     ((or (flonum? x) (flonum? y)
          (and (%heap-ptr? x) (%bin= (heap-object-type x) 9))
          (and (%heap-ptr? y) (%bin= (heap-object-type y) 9)))
@@ -262,6 +276,9 @@
 (define (binary-+ x y)
   (cond
     ((and (integer? x) (integer? y)) (%bin+ x y))
+    ((and (flonum? x) (flonum? y)) (fl+ x y))
+    ((and (integer? x) (flonum? y)) (fl+ (integer->flonum x) y))
+    ((and (flonum? x) (integer? y)) (fl+ x (integer->flonum y)))
     ((and (real? x) (real? y))
      (if (or (flonum? x) (flonum? y)
              (and (%heap-ptr? x) (%bin= (heap-object-type x) 9))
@@ -282,6 +299,9 @@
 (define (binary-- x y)
   (cond
     ((and (integer? x) (integer? y)) (%bin- x y))
+    ((and (flonum? x) (flonum? y)) (fl- x y))
+    ((and (integer? x) (flonum? y)) (fl- (integer->flonum x) y))
+    ((and (flonum? x) (integer? y)) (fl- x (integer->flonum y)))
     ((and (real? x) (real? y))
      (if (or (flonum? x) (flonum? y)
              (and (%heap-ptr? x) (%bin= (heap-object-type x) 9))
@@ -302,6 +322,9 @@
 (define (binary-* x y)
   (cond
     ((and (integer? x) (integer? y)) (%bin* x y))
+    ((and (flonum? x) (flonum? y)) (fl* x y))
+    ((and (integer? x) (flonum? y)) (fl* (integer->flonum x) y))
+    ((and (flonum? x) (integer? y)) (fl* x (integer->flonum y)))
     ((and (real? x) (real? y))
      (if (or (flonum? x) (flonum? y)
              (and (%heap-ptr? x) (%bin= (heap-object-type x) 9))
@@ -324,6 +347,9 @@
   (cond
     ((and (integer? x) (integer? y))
      (make-rational x y))
+    ((and (flonum? x) (flonum? y)) (fl/ x y))
+    ((and (integer? x) (flonum? y)) (fl/ (integer->flonum x) y))
+    ((and (flonum? x) (integer? y)) (fl/ x (integer->flonum y)))
     ((and (real? x) (real? y))
      (if (or (flonum? x) (flonum? y)
              (and (%heap-ptr? x) (%bin= (heap-object-type x) 9))

@@ -7,6 +7,10 @@ GOSH = gosh
 CC = gcc
 CFLAGS = -Wall -g -pthread
 
+COMPILER_OLD_GEN_SIZE ?= 2147483648
+COMPILER_MAX_OLD_GEN_SIZE ?= 8589934592
+COMPILER_NURSERY_SIZE ?= 536870912
+
 COMPILER_SOURCES = src/compile.scm \
                    src/parse.scm \
                    src/box-convert.scm \
@@ -54,13 +58,13 @@ build-dir:
 	@echo "=== Initializing .bin/scheme16 cache via Host Bootstrap (gosh) ==="
 	SCHEME16_NO_PARAMETER_INFERENCE=1 $(GOSH) -Isrc src/compile.scm src/compile.scm > build/stage1.s.tmp && mv build/stage1.s.tmp build/stage1.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/stage1.s -o build/stage1 -ldl -lm
-	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 src/compile.scm > build/stage2.s.tmp && mv build/stage2.s.tmp build/stage2.s
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage1 src/compile.scm > build/stage2.s.tmp && mv build/stage2.s.tmp build/stage2.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/stage2.s -o .bin/scheme16 -ldl -lm
 	@echo "=== Initialized .bin/scheme16 successfully ==="
 
 # 1. Fast Incremental Development Targets (~1.5s build + tests)
 build/stage-dev.s: $(COMPILER_SOURCES) | .bin/scheme16 build-dir
-	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 .bin/scheme16 src/compile.scm > $@.tmp && mv $@.tmp $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) .bin/scheme16 src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage-dev: build/runtime.o build/stage-dev.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
@@ -70,7 +74,7 @@ dev-test: build/stage-dev
 	COMPILER=./build/stage-dev ./tests/run-e2e.sh
 
 build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
-	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/.dev_verification_ok: build/stage-dev.s build/stage-dev2.s
 	@echo "[Dev Verification] Checking 2-stage fast self-host fixed point..."
@@ -139,13 +143,13 @@ build/stage1_smoke.passed: build/smoke
 	@touch $@
 
 build/stage2.s: build/stage1 build/stage1_smoke.passed $(COMPILER_SOURCES)
-	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage1 src/compile.scm > $@.tmp && mv $@.tmp $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage1 src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage2: build/runtime.o build/stage2.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 build/stage3.s: build/stage2 $(COMPILER_SOURCES)
-	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage2 src/compile.scm > $@.tmp && mv $@.tmp $@
+	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage2 src/compile.scm > $@.tmp && mv $@.tmp $@
 
 build/stage3: build/runtime.o build/stage3.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm

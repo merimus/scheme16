@@ -130,7 +130,7 @@
                                                    (- 0 (* (+ idx 2) 8))
                                                    (+ 16 (* (- idx 6) 8))))
                                          (loop (cdr as) (+ idx 1))))))
-               (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (eq? (cadr b) 'global))) env))
+               (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (memq (cadr b) '(global global-proc)))) env))
                (lambda-env (cons (cons '*chain-root* 'local) (append arg-bindings globals))))
           (let ((new-parent-cell (list #f)))
             (set-car! lambdas-to-emit-box
@@ -217,7 +217,7 @@
                                                    (- 0 (* (+ idx 2) 8))
                                                    (+ 16 (* (- idx 6) 8))))
                                          (loop (cdr as) (+ idx 1))))))
-               (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (eq? (cadr b) 'global))) env))
+               (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (memq (cadr b) '(global global-proc)))) env))
                (lambda-env (cons (cons '*chain-root* 'local) (append arg-bindings globals))))
           (let ((new-parent-cell (list #f)))
             (set-car! lambdas-to-emit-box
