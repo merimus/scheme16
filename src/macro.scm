@@ -263,11 +263,23 @@
                                                  commands))
                                     ((%do-helper (v ...) (i ...) (s ...)
                                                  ()
+                                                 (test)
+                                                 (command ...))
+                                     (letrec ((loop (lambda (v ...)
+                                                      (let ((res test))
+                                                        (if res
+                                                            res
+                                                            (begin
+                                                              command ...
+                                                              (loop s ...)))))))
+                                       (loop i ...)))
+                                    ((%do-helper (v ...) (i ...) (s ...)
+                                                 ()
                                                  (test expr ...)
                                                  (command ...))
                                      (letrec ((loop (lambda (v ...)
                                                       (if test
-                                                          (begin #f expr ...)
+                                                          (begin expr ...)
                                                           (begin
                                                             command ...
                                                             (loop s ...))))))

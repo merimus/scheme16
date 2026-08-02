@@ -4,7 +4,7 @@
     + - * / = < > <= >= eq? integer? boolean? symbol? pair? null? string? procedure?
     error call/cc call-with-current-continuation call/dc call-with-downward-continuation sys-rewind-winds raise collect-garbage vector? vector-length vector-ref
     vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref
-    bytevector-u8-set! make-bytevector string-append code->string
+    bytevector-u8-set! make-bytevector bytevector bytevector->list bytevector-copy! string-append code->string
     cons car cdr set-car! set-cdr! display
 
     ;; Derived Procedures
@@ -28,7 +28,7 @@
 
     ;; Derived Macros (standard syntax-rules templates)
     call/cc call-with-current-continuation call/dc call-with-downward-continuation
-    cond case when unless and or define-record-type let-values let*-values letrec* parameterize quasiquote unquote unquote-splicing else =>)
+    cond case when unless and or define-record-type let-values let*-values letrec* do parameterize quasiquote unquote unquote-splicing else =>)
   (import)
   (begin
     (define-syntax call/cc

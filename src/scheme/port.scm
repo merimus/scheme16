@@ -317,14 +317,25 @@
                         (loop start))))))
         (error 'write-string_expects_output_port port))))
 
-(define (bytevector-copy! to at from start end)
-  (letrec ((loop (lambda (i)
-                   (if (< i end)
-                       (begin
-                         (bytevector-u8-set! to (+ at (- i start)) (bytevector-u8-ref from i))
-                         (loop (+ i 1)))
-                       (void)))))
-    (loop start)))
+(define (bytevector-copy! to at from . opt-args)
+  (let* ((from-len (bytevector-length from))
+         (start (if (null? opt-args) 0 (car opt-args)))
+         (end (if (or (null? opt-args) (null? (cdr opt-args))) from-len (cadr opt-args))))
+    (if (and (eq? to from) (> at start))
+        (letrec ((loop (lambda (i)
+                         (if (>= i start)
+                             (begin
+                               (bytevector-u8-set! to (+ at (- i start)) (bytevector-u8-ref from i))
+                               (loop (- i 1)))
+                             (void)))))
+          (loop (- end 1)))
+        (letrec ((loop (lambda (i)
+                         (if (< i end)
+                             (begin
+                               (bytevector-u8-set! to (+ at (- i start)) (bytevector-u8-ref from i))
+                               (loop (+ i 1)))
+                             (void)))))
+          (loop start)))))
 
 (define (bytevector-slice->string bv start end)
   (%bytevector-slice->string bv start end))
