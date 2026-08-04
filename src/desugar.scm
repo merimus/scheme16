@@ -87,11 +87,45 @@
              ((eq? tag 'App)
               (let ((op (cadr ast))
                     (args (caddr ast)))
-                (list 'App
-                      (if (eq? (car op) 'Var)
-                          op
-                          (desugar op env))
-                      (map (lambda (e) (desugar e env)) args))))
+                (cond
+                  ;; (read-char p) -> (read-char-from-port p)
+                  ;; (read-char)   -> (read-char-from-port (current-input-port))
+                  ((and (pair? op) (eq? (car op) 'Var) (eq? (cadr op) 'read-char) (not (memq 'read-char env)))
+                   (cond
+                     ((= (length args) 1)
+                      (desugar (list 'App (list 'Var 'read-char-from-port) (list (car args))) env))
+                     ((null? args)
+                      (desugar (list 'App (list 'Var 'read-char-from-port) (list (list 'App (list 'Var 'current-input-port) '()))) env))
+                     (else
+                      (list 'App op (map (lambda (e) (desugar e env)) args)))))
+
+                  ;; (write-char c p) -> (write-char-to-port c p)
+                  ;; (write-char c)   -> (write-char-to-port c (current-output-port))
+                  ((and (pair? op) (eq? (car op) 'Var) (eq? (cadr op) 'write-char) (not (memq 'write-char env)))
+                   (cond
+                     ((= (length args) 2)
+                      (desugar (list 'App (list 'Var 'write-char-to-port) (list (car args) (cadr args))) env))
+                     ((= (length args) 1)
+                      (desugar (list 'App (list 'Var 'write-char-to-port) (list (car args) (list 'App (list 'Var 'current-output-port) '()))) env))
+                     (else
+                      (list 'App op (map (lambda (e) (desugar e env)) args)))))
+
+                  ;; (peek-char p) / (peek-char)
+                  ((and (pair? op) (eq? (car op) 'Var) (eq? (cadr op) 'peek-char) (not (memq 'peek-char env)))
+                   (cond
+                     ((= (length args) 1)
+                      (desugar (list 'App (list 'Var 'peek-char-from-port) (list (car args))) env))
+                     ((null? args)
+                      (desugar (list 'App (list 'Var 'peek-char-from-port) (list (list 'App (list 'Var 'current-input-port) '()))) env))
+                     (else
+                      (list 'App op (map (lambda (e) (desugar e env)) args)))))
+
+                  (else
+                   (list 'App
+                         (if (eq? (car op) 'Var)
+                             op
+                             (desugar op env))
+                         (map (lambda (e) (desugar e env)) args))))))
              ((eq? tag 'If)
               (list 'If
                     (desugar (cadr ast) env)

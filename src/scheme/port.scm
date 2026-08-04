@@ -84,21 +84,25 @@
       (read-char-from-port (car opt-port))))
 
 (define (peek-char . opt-port)
-  (let ((p (if (null? opt-port) (current-input-port) (car opt-port))))
-    (let ((c (read-char-from-port p)))
-      (if (eof-object? c)
-          c
-          (begin
-            (set-port-read-pos! p (- (port-read-pos p) 1))
-            c)))))
+  (if (null? opt-port)
+      (peek-char-from-port (current-input-port))
+      (peek-char-from-port (car opt-port))))
+
+(define (peek-char-from-port p)
+  (let ((c (read-char-from-port p)))
+    (if (eof-object? c)
+        c
+        (begin
+          (set-port-read-pos! p (- (port-read-pos p) 1))
+          c))))
 
 (define (read-char-from-port p)
-  (let ((pos (port-read-pos p))
-        (limit (port-read-limit p))
-        (buf (port-read-buffer p)))
+  (let ((pos (vector-ref p 7))
+        (limit (vector-ref p 8))
+        (buf (vector-ref p 6)))
     (if (< pos limit)
         (begin
-          (set-port-read-pos! p (+ pos 1))
+          (vector-set! p 7 (+ pos 1))
           (if (string? buf)
               (string-ref buf pos)
               (integer->char (bytevector-u8-ref buf pos))))
@@ -209,12 +213,12 @@
 
 (define (write-char-to-port char-val p)
   (let ((code (char->integer char-val))
-        (pos (port-write-pos p))
-        (buf (port-write-buffer p)))
+        (pos (vector-ref p 10))
+        (buf (vector-ref p 9)))
     (if (and buf (< (+ pos 1) (bytevector-length buf)))
         (begin
           (bytevector-u8-set! buf pos code)
-          (set-port-write-pos! p (+ pos 1))
+          (vector-set! p 10 (+ pos 1))
           (void))
         (write-char-slow p code))))
 
