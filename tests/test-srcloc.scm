@@ -36,4 +36,9 @@
   (let ((lam-node (cadr (car (cadr parsed-def)))))
     (test-equal? "parse define with location" "add1 (math.scm)" (ast-lambda-debug-name lam-node))))
 
+;; 3. Location string parsing tests
+(test-equal? "parse-location-string file:line:col" '("cat.scm" 9 5) (parse-location-string "cat.scm:9:5"))
+(test-equal? "parse-location-string file:line" '("math.scm" 12 0) (parse-location-string "math.scm:12"))
+(test-equal? "parse-location-string file only" '("test.scm" 0 0) (parse-location-string "test.scm"))
+
 (display "All source location unit tests passed successfully!\n")

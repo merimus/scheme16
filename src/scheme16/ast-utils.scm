@@ -60,12 +60,36 @@
           make-ast-app ast-app? ast-app-proc ast-app-args
           make-ast-make-closure ast-make-closure? ast-make-closure-label ast-make-closure-env-args
           make-ast-closure-call ast-closure-call? ast-closure-call-proc ast-closure-call-args
-          make-ast-var ast-var? ast-var-name)
+          make-ast-var ast-var? ast-var-name
+          parse-location-string)
   (import (scheme base)
           (scheme list)
           (scheme cxr)
           (srfi 69))
   (begin
+    (define (parse-location-string loc-str)
+      (if (or (not (string? loc-str)) (string=? loc-str ""))
+          (list "unknown" 0 0)
+          (let loop ((chars (string->list loc-str)) (parts '()) (curr '()))
+            (cond
+              ((null? chars)
+               (let ((all-parts (reverse (cons (list->string (reverse curr)) parts))))
+                 (cond
+                   ((>= (length all-parts) 3)
+                    (list (car all-parts)
+                          (or (string->number (cadr all-parts)) 0)
+                          (or (string->number (caddr all-parts)) 0)))
+                   ((= (length all-parts) 2)
+                    (list (car all-parts)
+                          (or (string->number (cadr all-parts)) 0)
+                          0))
+                   (else
+                    (list (car all-parts) 0 0)))))
+              ((eq? (car chars) #\:)
+               (loop (cdr chars) (cons (list->string (reverse curr)) parts) '()))
+              (else
+               (loop (cdr chars) parts (cons (car chars) curr)))))))
+
     (define ast-leaf-tags '(Int Flonum Char Bool LitStr LitSym Var Null Void))
 
     (define (ast-leaf-tag? tag)

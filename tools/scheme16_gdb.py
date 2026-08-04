@@ -30,6 +30,33 @@ def get_static_symbol_count():
         cached_static_count = 0
         return 0
 
+def lookup_debug_symbol_name(addr):
+    try:
+        count = int(gdb.parse_and_eval("scheme_debug_symbols_count"))
+        inf = gdb.selected_inferior()
+        table_addr = int(gdb.parse_and_eval("scheme_debug_symbol_table"))
+        best_name = None
+        best_dist = 0xffffffffffffffff
+        for i in range(count):
+            entry_addr_ptr = table_addr + i * 16
+            name_ptr_ptr = entry_addr_ptr + 8
+            code_addr = struct.unpack("<Q", inf.read_memory(entry_addr_ptr, 8))[0]
+            name_ptr = struct.unpack("<Q", inf.read_memory(name_ptr_ptr, 8))[0]
+            if addr >= code_addr and (addr - code_addr) < best_dist:
+                best_dist = addr - code_addr
+                s_bytes = bytearray()
+                cur = name_ptr
+                while len(s_bytes) < 500:
+                    b = bytes(inf.read_memory(cur, 1))[0]
+                    if b == 0:
+                        break
+                    s_bytes.append(b)
+                    cur += 1
+                best_name = s_bytes.decode("utf-8", errors="replace")
+        return best_name
+    except Exception:
+        return None
+
 def decode_symbol(sym_id):
     if sym_id in symbols_cache:
         return symbols_cache[sym_id]
@@ -439,15 +466,19 @@ class SchemeBacktrace(gdb.Command):
 
         total_frames = len(frames)
         print(f"Total Scheme stack frames: {total_frames}")
-        
+
         def print_frame_at_index(idx):
             f_num, r_addr, frame_rbp, parent_rbp = frames[idx]
             
-            sym_info = gdb.execute(f"info symbol {r_addr}", to_string=True).strip()
-            if "No symbol" in sym_info:
-                sym_info = f"0x{r_addr:x}"
+            dbg_sym = lookup_debug_symbol_name(r_addr)
+            if dbg_sym:
+                sym_info = dbg_sym
             else:
-                sym_info = sym_info.split()[0]
+                sym_info = gdb.execute(f"info symbol {r_addr}", to_string=True).strip()
+                if "No symbol" in sym_info:
+                    sym_info = f"0x{r_addr:x}"
+                else:
+                    sym_info = sym_info.split()[0]
                 
             sm = stackmaps.get(r_addr, None)
             if sm is not None:

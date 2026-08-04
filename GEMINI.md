@@ -146,10 +146,26 @@ add-auto-load-safe-path /usr/local/google/home/merimus/gemini/scheme16/.gdbinit
 Alternatively, you can manually load the extensions when launching GDB:
 
 ```bash
-gdb -ix .gdbinit ./build/gc_type_host
+gdb -ix .gdbinit ./build/cat
 ```
 
-### 2. Available Debugging Commands
+### 2. Launching GDB with Input Redirection
+
+When debugging compiled Scheme executables that read inputs from standard input (e.g., benchmark files in `r7rs-benchmarks/inputs/`), specify input redirection inside the GDB `run` command or via batch mode:
+
+* **Interactive GDB Session**:
+  ```gdb
+  $ gdb ./build/cat
+  (gdb) b scheme_entry
+  (gdb) run < r7rs-benchmarks/inputs/cat.input
+  (gdb) sbt
+  ```
+* **Non-Interactive Batch Mode**:
+  ```bash
+  gdb -batch -ex "b scheme_entry" -ex "run < r7rs-benchmarks/inputs/cat.input" -ex "sbt" ./build/cat
+  ```
+
+### 3. Available Debugging Commands
 
 * **`scheme-print` (aliases: `sprint`, `sp`)**
   * **Usage**: `sprint <expression>` or `sp <expression>`
@@ -160,11 +176,11 @@ gdb -ix .gdbinit ./build/gc_type_host
 
 * **`scheme-backtrace` (alias: `sbt`)**
   * **Usage**: `sbt`
-  * **Description**: Traverses the active Scheme execution stack frames starting from the current `%rbp`. It parses return addresses, queries the statically compiled `scheme_stackmaps` and active dynamic shared objects (DSOs) stackmaps, and prints:
-    1. Active stack frame return addresses with associated code symbols.
+  * **Description**: Traverses the active Scheme execution stack frames starting from the current `%rbp`. It resolves return addresses against `scheme_debug_symbol_table` to output human-readable procedure names and source locations (e.g. `catport (cat.scm:9:5)`). It also queries `scheme_stackmaps` and prints:
+    1. Active stack frame return addresses with associated procedure symbols and line locations.
     2. Count of active local variables and arguments.
     3. Decoded Scheme values for each active local variable root slot and outgoing argument root slot.
-  * **Note**: Very useful when investigating GC roots or stack corruption.
+  * **Note**: Very useful when investigating GC roots, procedure call stacks, or stack corruption.
 
 * **`scheme-heap` (alias: `sheap`)**
   * **Usage**: `sheap`
@@ -381,3 +397,37 @@ To evaluate performance optimizations and prevent regressions, Scheme16 includes
 - `--run`: Run build/test + benchmark evaluation and generate `new_bench_results`.
 - `--compare <BASE> <NEW>`: Compare two result files and display geomean speedup and top speedups/slowdowns.
 - `--update`: Promote `new_bench_results` to `bench_results`.
+
+---
+
+## 27. Linux `perf` Profiling & JIT Symbol Maps
+
+Scheme16 includes built-in support for Linux `perf` JIT map generation (`/tmp/perf-<PID>.map`), allowing `perf record` and `perf report` to resolve dynamically compiled Scheme procedures and line locations.
+
+### 1. Enabling JIT Map Generation (`SCHEME16_PERF_MAP=1`)
+Set `SCHEME16_PERF_MAP=1` when launching compiled Scheme binaries to generate `/tmp/perf-<PID>.map`:
+
+```bash
+SCHEME16_PERF_MAP=1 perf record -g ./build/fib < r7rs-benchmarks/inputs/fib.input
+```
+
+### 2. Viewing Decoded CPU Profiles in `perf report`
+To inspect procedure-level CPU sample overhead and call graphs:
+
+```bash
+perf report -g
+```
+
+Or non-interactively via stdio mode:
+
+```bash
+perf report --stdio -n --no-children
+```
+
+### 3. JIT Map Integration Verification Test
+To run automated verification of `perf` map symbol generation:
+
+```bash
+./tests/test-phase3-perf-map.sh
+```
+

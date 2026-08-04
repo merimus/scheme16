@@ -3,8 +3,9 @@ set -e
 
 echo "--- Testing Phase 3 Linux perf JIT Map Generation ---"
 
-# Compile test-threads.scm using stage3
-SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 ./build/stage3 tests/test-threads.scm > build/test-perf.s
+# Compile test-threads.scm using stage-dev or COMPILER override
+COMPILER_BIN="${COMPILER:-./build/stage-dev}"
+SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 "$COMPILER_BIN" tests/test-threads.scm > build/test-perf.s
 gcc -Wall -g -pthread -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/test-perf.s -o build/test-perf -ldl -lm
 
 # Clean up any existing /tmp/perf-*.map files for this test
