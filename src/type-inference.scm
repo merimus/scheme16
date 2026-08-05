@@ -237,6 +237,24 @@
         
         ;; 2. Flonum
         (cons 'integer->flonum type-flonum)
+        (cons 'inexact type-flonum)
+        (cons 'exact->inexact type-flonum)
+        (cons 'fl+ type-flonum)
+        (cons 'fl- type-flonum)
+        (cons 'fl* type-flonum)
+        (cons 'fl/ type-flonum)
+        (cons 'flsqrt type-flonum)
+        (cons 'flabs type-flonum)
+        (cons 'flmin type-flonum)
+        (cons 'flmax type-flonum)
+        (cons 'sin type-flonum)
+        (cons 'cos type-flonum)
+        (cons 'tan type-flonum)
+        (cons 'asin type-flonum)
+        (cons 'acos type-flonum)
+        (cons 'atan type-flonum)
+        (cons 'exp type-flonum)
+        (cons 'log type-flonum)
         
         ;; 3. Boolean
         (cons 'zero? type-boolean)
@@ -609,7 +627,7 @@
                                                              (list 'Lambda (cadddr lifted) (list-ref lifted 4))
                                                              (list 'LambdaRest (cadddr lifted) (list-ref lifted 4) (list-ref lifted 5))))))
                                                  (else #f))))
-                                      (if (and lam (or (not refs) (<= (cdr refs) 1)))
+                                      (if lam
                                           (list name
                                                 (cadr lam)
                                                 (cdr (or (hash-table-ref/default call-sites name #f) '(Void)))

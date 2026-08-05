@@ -662,8 +662,18 @@
                        (list 'cvtsi2sdq '%rax dest-xmm))))
 
         (_
-         (append (expr->lir expr env si ctx #f)
-                 (list (list 'movsd '(offset -1 %rax) dest-xmm))))))
+         (let ((lbl-fixnum (gensym))
+               (lbl-done (gensym)))
+           (append (expr->lir expr env si ctx #f)
+                   (list '(movq %rax %r11)
+                         '(andq (imm 7) %r11)
+                         (list 'jz lbl-fixnum)
+                         (list 'movsd '(offset -1 %rax) dest-xmm)
+                         (list 'jmp lbl-done)
+                         (list 'label lbl-fixnum)
+                         '(sarq (imm 3) %rax)
+                         (list 'cvtsi2sdq '%rax dest-xmm)
+                         (list 'label lbl-done)))))))
 
 
     (define (emit-fl-binop-unboxed-lir op-insn left right env si ctx dest-xmm)
