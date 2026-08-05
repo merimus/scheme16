@@ -128,6 +128,8 @@
            (list 'App (list 'Var 'list->vector) (list (parse-quote (vector->list datum)))))
           ((and (integer? datum) (exact? datum)) (list 'Int datum))
           ((real? datum) (list 'Flonum datum))
+          ((complex? datum)
+           (list 'App (list 'Var 'make-rectangular) (list (list 'Flonum (real-part datum)) (list 'Flonum (imag-part datum)))))
           ((boolean? datum) (list 'Bool datum))
           ((string? datum) (list 'LitStr datum))
           ((char? datum) (list 'Char (char->integer datum)))

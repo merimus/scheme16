@@ -13,6 +13,12 @@
   (write-buffer port-write-buffer set-port-write-buffer!)
   (write-pos port-write-pos set-port-write-pos!))
 
+(define (input-port? x)
+  (and (port? x) (port-is-input? x)))
+
+(define (output-port? x)
+  (and (port? x) (not (port-is-input? x))))
+
 (define stdin-port (make-port 0 #t #f "<stdin>" (make-bytevector 1024 0) 0 0 #f 0))
 (define stdout-port (make-port 1 #f #f "<stdout>" #f 0 0 (make-bytevector 1024 0) 0))
 

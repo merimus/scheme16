@@ -933,10 +933,7 @@
 
 ;; Standard Macros (standard templates)
 
-(define-syntax list
-  (syntax-rules ()
-    ((list) '())
-    ((list x y ...) (cons x (list y ...)))))
+(define (list . args) args)
 
 (define-syntax and
   (syntax-rules ()
@@ -1822,6 +1819,42 @@
                        #f))))
     (if (null? rest)
         (= (string-ci-compare s1 s2) 0)
+        (loop s1 s2 rest))))
+
+(define (string-ci<? s1 s2 . rest)
+  (letrec ((loop (lambda (prev curr rs)
+                   (if (< (string-ci-compare prev curr) 0)
+                       (if (null? rs) #t (loop curr (car rs) (cdr rs)))
+                       #f))))
+    (if (null? rest)
+        (< (string-ci-compare s1 s2) 0)
+        (loop s1 s2 rest))))
+
+(define (string-ci>? s1 s2 . rest)
+  (letrec ((loop (lambda (prev curr rs)
+                   (if (> (string-ci-compare prev curr) 0)
+                       (if (null? rs) #t (loop curr (car rs) (cdr rs)))
+                       #f))))
+    (if (null? rest)
+        (> (string-ci-compare s1 s2) 0)
+        (loop s1 s2 rest))))
+
+(define (string-ci<=? s1 s2 . rest)
+  (letrec ((loop (lambda (prev curr rs)
+                   (if (<= (string-ci-compare prev curr) 0)
+                       (if (null? rs) #t (loop curr (car rs) (cdr rs)))
+                       #f))))
+    (if (null? rest)
+        (<= (string-ci-compare s1 s2) 0)
+        (loop s1 s2 rest))))
+
+(define (string-ci>=? s1 s2 . rest)
+  (letrec ((loop (lambda (prev curr rs)
+                   (if (>= (string-ci-compare prev curr) 0)
+                       (if (null? rs) #t (loop curr (car rs) (cdr rs)))
+                       #f))))
+    (if (null? rest)
+        (>= (string-ci-compare s1 s2) 0)
         (loop s1 s2 rest))))
 
 (define (utf8->string bv . opt)

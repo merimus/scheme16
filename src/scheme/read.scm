@@ -209,7 +209,9 @@
               ((or (my-char-numeric? first-c)
                    (and (> len 1)
                         (or (= first-val 43) (= first-val 45)) ; '+' or '-'
-                        (my-char-numeric? (string-ref str 1))))
+                        (or (my-char-numeric? (string-ref str 1))
+                            (= (char->integer (string-ref str 1)) 46))) ; '.'
+                   (= first-val 46)) ; '.'
                (let ((exact-val (parse-exact-integer str)))
                  (if exact-val
                      exact-val
