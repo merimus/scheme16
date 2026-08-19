@@ -122,14 +122,18 @@ def main():
     for c in top_increases:
         print(f"  {c['name']:<12} : {c['base']:.4f}s -> {c['new']:.4f}s  |  {c['speedup']:.4f}x ({c['pct']:+.2f}%)")
 
-    print("\n-------------------------------------------------------------------------")
-    print("TOP 5 LARGEST PERFORMANCE DECREASES (Slowdowns):")
-    print("-------------------------------------------------------------------------")
-    top_decreases = sorted(comparison, key=lambda x: x["speedup"])[:5]
-    for c in top_decreases:
-        print(f"  {c['name']:<12} : {c['base']:.4f}s -> {c['new']:.4f}s  |  {c['speedup']:.4f}x ({c['pct']:+.2f}%)")
+    failed_benchmarks = {k: v for k, v in latest_data.items() if not isinstance(v, float)}
+    if failed_benchmarks:
+        print("\n-------------------------------------------------------------------------")
+        print("FAILED BENCHMARKS:")
+        print("-------------------------------------------------------------------------")
+        for name, status in sorted(failed_benchmarks.items()):
+            print(f"  {name:<12} : {status}")
 
     print("=========================================================================\n")
+
+    if failed_benchmarks:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

@@ -194,6 +194,54 @@
                                                                 (fl+ (integer->flonum int-val) frac-val))))
                                          (fl* mantissa-val (parse-inexact-flonum-pow10 exp-val 1.0))))))))))))))))))))
 
+(define (parse-real-number str)
+  (let ((exact-val (parse-exact-integer str)))
+    (if exact-val
+        exact-val
+        (parse-inexact-flonum str))))
+
+(define (find-complex-split-idx stem)
+  (let ((len (string-length stem)))
+    (let loop ((i 1))
+      (if (>= i len)
+          #f
+          (let ((v (char->integer (string-ref stem i))))
+            (if (or (= v 43) (= v 45)) ; "+" or "-"
+                (let ((prev-v (char->integer (string-ref stem (- i 1)))))
+                  (if (or (= prev-v 101) (= prev-v 69)) ; "e" or "E"
+                      (loop (+ i 1))
+                      i))
+                (loop (+ i 1))))))))
+
+(define (parse-complex-number str)
+  (let ((len (string-length str)))
+    (if (< len 2)
+        #f
+        (let ((last-v (char->integer (string-ref str (- len 1)))))
+          (if (or (= last-v 105) (= last-v 73)) ; "i" or "I"
+              (let ((stem (substring str 0 (- len 1))))
+                (let ((split-idx (find-complex-split-idx stem)))
+                  (if split-idx
+                      (let ((real-str (substring stem 0 split-idx))
+                            (imag-str (substring stem split-idx (string-length stem))))
+                        (let ((r-val (parse-real-number real-str))
+                              (i-val (cond
+                                       ((string=? imag-str "+") 1)
+                                       ((string=? imag-str "-") -1)
+                                       (else (parse-real-number imag-str)))))
+                          (if (and r-val i-val)
+                              (make-rectangular r-val i-val)
+                              #f)))
+                      (let ((i-val (cond
+                                     ((string=? stem "") 1)
+                                     ((string=? stem "+") 1)
+                                     ((string=? stem "-") -1)
+                                     (else (parse-real-number stem)))))
+                        (if i-val
+                            (make-rectangular 0 i-val)
+                            #f)))))
+              #f)))))
+
 ;; Atomic Token Parser Dispatcher
 (define (parse-token str)
   (let ((len (string-length str)))
@@ -202,27 +250,33 @@
         (let ((first-c (string-ref str 0)))
           (let ((first-val (char->integer first-c)))
             (cond
-              ((and (> len 1) (= first-val 35) (= (char->integer (string-ref str 1)) 92)) ; '#\\'
+              ((and (> len 1) (= first-val 35) (= (char->integer (string-ref str 1)) 92)) ; #\
                (parse-character-literal str))
-              ((= first-val 35) ; '#'
+              ((= first-val 35) ; #
                (parse-boolean str))
               ((or (my-char-numeric? first-c)
                    (and (> len 1)
-                        (or (= first-val 43) (= first-val 45)) ; '+' or '-'
+                        (or (= first-val 43) (= first-val 45)) ; + or -
                         (or (my-char-numeric? (string-ref str 1))
-                            (= (char->integer (string-ref str 1)) 46))) ; '.'
-                   (= first-val 46)) ; '.'
+                            (= (char->integer (string-ref str 1)) 46))) ; .
+                   (= first-val 46)) ; .
                (let ((exact-val (parse-exact-integer str)))
                  (if exact-val
                      exact-val
                      (let ((fl-val (parse-inexact-flonum str)))
                        (if fl-val
                            fl-val
-                           (string->symbol str))))))
+                           (let ((cx-val (parse-complex-number str)))
+                             (if cx-val
+                                 cx-val
+                                 (string->symbol str))))))))
               ((or (string=? str "+inf.0") (string=? str "-inf.0") (string=? str "+nan.0") (string=? str "-nan.0") (string=? str "nan.0"))
                (parse-inexact-flonum str))
               (else
-               (string->symbol str))))))))
+               (let ((cx-val (parse-complex-number str)))
+                 (if cx-val
+                     cx-val
+                     (string->symbol str))))))))))
 
 ;; Character Literal Parser
 (define (parse-character-literal str)

@@ -129,7 +129,7 @@
           ((and (integer? datum) (exact? datum)) (list 'Int datum))
           ((real? datum) (list 'Flonum datum))
           ((complex? datum)
-           (list 'App (list 'Var 'make-rectangular) (list (list 'Flonum (real-part datum)) (list 'Flonum (imag-part datum)))))
+           (list 'App (list 'Var 'lib_scheme_base_make-rectangular) (list (list 'Flonum (real-part datum)) (list 'Flonum (imag-part datum)))))
           ((boolean? datum) (list 'Bool datum))
           ((string? datum) (list 'LitStr datum))
           ((char? datum) (list 'Char (char->integer datum)))

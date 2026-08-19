@@ -10,7 +10,8 @@
     (define unboxing-enabled? #f)
 
     (define safe-point-free-prims
-      '(+ - * = < > <= >= car cdr set-car! set-cdr! 
+      '(%bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>= add1 sub1
+        car cdr set-car! set-cdr! 
         vector-ref vector-set! bytevector-u8-ref bytevector-u8-set!
         bitwise-and bitwise-ior bitwise-xor bitwise-not))
 
