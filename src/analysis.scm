@@ -75,6 +75,8 @@
                 (let ((proc (cadr expr))
                       (args (caddr expr)))
                   (append (fv proc) (append-map fv args))))
+               ((eq? tag 'Begin)
+                (append-map fv (cadr expr)))
                (else
                 (append-map fv (cdr expr)))))))))
 
@@ -388,7 +390,7 @@
         (cons new-bound escaping-boxes)))
 
     (define safe-prims
-      '(+ - * / < > = <= >= eq? fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer? char? boolean? symbol? pair? null? string? procedure? vector? bytevector? port? eof-object? vector-ref vector-length bytevector-length bytevector-u8-ref car cdr string-length write display write-char newline flush-output-port sys-write error raise))
+      '(+ - * / < > = <= >= eq? fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer? char? boolean? symbol? pair? null? string? procedure? vector? bytevector? port? eof-object? vector-ref vector-length bytevector-length bytevector-u8-ref car cdr string-length write display write-char newline flush-output-port sys-write error raise %bignum? %bignum-sign %bignum-length %bignum-ref bignum-normalize %bignum-abs))
 
     (define (infer-parameter-escapes ast)
       (let ((proc-env '())
@@ -525,6 +527,8 @@
                                       (build-constraints arg current-proc shadowed))
                                      (else #f)))
                                  args)))))
+                 ((eq? tag 'Begin)
+                  (for-each (lambda (x) (build-constraints x current-proc shadowed)) (cadr node)))
                  (else
                   (for-each (lambda (x) (build-constraints x current-proc shadowed)) (cdr node))))))))
 
@@ -600,33 +604,19 @@
                                (any (lambda (x) (escapes-rec? x shadowed)) args))))))
 
                      ((eq? tag 'Lambda)
-                      (let ((args (cadr expr))
-                            (l-body (caddr expr))
-                            (fvs (cadddr expr))
-                            (word-count (list-ref expr 4))
-                            (escaping? (list-ref expr 5)))
+                      (let ((fvs (cadddr expr)))
                         (if (memq k fvs)
-                            (if (memq k shadowed)
-                                #f
-                                (if escaping?
-                                    #t
-                                    (escapes-rec? l-body (append args shadowed))))
+                            (not (memq k shadowed))
                             #f)))
 
                      ((eq? tag 'LambdaRest)
-                      (let ((fixed-args (cadr expr))
-                            (rest-arg (caddr expr))
-                            (l-body (cadddr expr))
-                            (fvs (list-ref expr 4))
-                            (word-count (list-ref expr 5))
-                            (escaping? (list-ref expr 6)))
+                      (let ((fvs (list-ref expr 4)))
                         (if (memq k fvs)
-                            (if (memq k shadowed)
-                                #f
-                                (if escaping?
-                                    #t
-                                    (escapes-rec? l-body (append (cons rest-arg fixed-args) shadowed))))
+                            (not (memq k shadowed))
                             #f)))
+
+                     ((eq? tag 'Begin)
+                      (any (lambda (x) (escapes-rec? x shadowed)) (cadr expr)))
 
                      ((memq tag '(Let Letrec Program))
                       (let ((bindings (cadr expr))

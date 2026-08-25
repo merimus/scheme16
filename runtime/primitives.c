@@ -1,5 +1,6 @@
 #include "runtime.h"
 #include "primitives.h"
+#include "bignum.h"
 #include <errno.h>
 
 #define MAX_DYNAMIC_SYMBOLS 8388608
@@ -305,6 +306,9 @@ intptr_t scheme_current_jiffy(void) {
 }
 
 intptr_t scheme_quotient(intptr_t x, intptr_t y) {
+    if (((x | y) & 7) != 0 || (x == (intptr_t)0x8000000000000000ULL && y == -8)) {
+        return bignum_quotient(x, y);
+    }
     long a = x >> 3;
     long b = y >> 3;
     if (b == 0) {
@@ -315,6 +319,9 @@ intptr_t scheme_quotient(intptr_t x, intptr_t y) {
 }
 
 intptr_t scheme_remainder(intptr_t x, intptr_t y) {
+    if (((x | y) & 7) != 0) {
+        return bignum_remainder(x, y);
+    }
     long a = x >> 3;
     long b = y >> 3;
     if (b == 0) {
@@ -325,6 +332,9 @@ intptr_t scheme_remainder(intptr_t x, intptr_t y) {
 }
 
 intptr_t scheme_modulo(intptr_t x, intptr_t y) {
+    if (((x | y) & 7) != 0) {
+        return bignum_modulo(x, y);
+    }
     long a = x >> 3;
     long b = y >> 3;
     if (b == 0) {
@@ -884,6 +894,8 @@ void print_value(intptr_t val) {
         } else if (type == TYPE_FLONUM) {
             double* ptr = (double*)(val - HEAP_PTR_TAG);
             printf("%g", *ptr);
+        } else if (type == TYPE_BIGNUM) {
+            bignum_print(val);
         } else if (type == TYPE_RATIONAL) {
             intptr_t* payload = (intptr_t*)(val - HEAP_PTR_TAG);
             print_value(payload[0]);

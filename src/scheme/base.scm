@@ -128,36 +128,13 @@
     (else x)))
 
 (define (%binary-gcd a b)
-  (let ((u0 (abs a))
-        (v0 (abs b)))
-    (cond
-      ((= u0 0) v0)
-      ((= v0 0) u0)
-      (else
-       (letrec ((factor2 (lambda (u v shift)
-                           (if (and (even? u) (even? v))
-                               (factor2 (ash u -1) (ash v -1) (+ shift 1))
-                               (strip-u u v shift))))
-                (strip-u (lambda (u v shift)
-                           (if (even? u)
-                               (strip-u (ash u -1) v shift)
-                               (loop u v shift))))
-                (loop (lambda (u v shift)
-                        (letrec ((strip-v (lambda (v-val)
-                                            (if (even? v-val)
-                                                (strip-v (ash v-val -1))
-                                                v-val))))
-                          (let ((v-odd (strip-v v)))
-                            (if (> u v-odd)
-                                (let ((diff (- u v-odd)))
-                                  (if (= diff 0)
-                                      (ash u shift)
-                                      (loop v-odd (ash diff -1) shift)))
-                                (let ((diff (- v-odd u)))
-                                  (if (= diff 0)
-                                      (ash u shift)
-                                      (loop u (ash diff -1) shift)))))))))
-         (factor2 u0 v0 0))))))
+  (let ((u (abs a))
+        (v (abs b)))
+    (letrec ((loop (lambda (x y)
+                     (if (= y 0)
+                         x
+                         (loop y (remainder x y))))))
+      (loop u v))))
 
 (define (gcd . args)
   (cond
@@ -396,20 +373,24 @@
                            (loop (binary-- acc (car rest)) (cdr rest))))))
         (loop x args))))
 
-(define (number->string n)
-  (cond
-    ((flonum? n) (flonum->string n))
-    ((= n -1152921504606846976) "-1152921504606846976")
-
-    ((= n 0) "0")
-    ((< n 0) (string-append "-" (number->string (- 0 n))))
-    (else
-     (letrec ((loop (lambda (x acc)
-                      (if (= x 0)
-                          (list->string acc)
-                          (loop (quotient x 10)
-                                (cons (integer->char (+ 48 (remainder x 10))) acc))))))
-       (loop n '())))))
+(define (number->string n . opt-radix)
+  (let ((radix (if (null? opt-radix) 10 (car opt-radix))))
+    (cond
+      ((flonum? n) (flonum->string n))
+      ((and (= radix 10) (= n -1152921504606846976)) "-1152921504606846976")
+      ((= n 0) "0")
+      ((< n 0) (string-append "-" (number->string (- 0 n) radix)))
+      (else
+       (letrec ((digit->char (lambda (d)
+                               (if (< d 10)
+                                   (integer->char (+ 48 d))
+                                   (integer->char (+ 87 d)))))
+                (loop (lambda (x acc)
+                        (if (= x 0)
+                            (list->string acc)
+                            (loop (quotient x radix)
+                                  (cons (digit->char (remainder x radix)) acc))))))
+         (loop n '()))))))
 
 
 
@@ -484,16 +465,21 @@
   (if (eq? x y)
       #t
       (cond
-        ((and (flonum? x) (flonum? y))
-         (if (and (%nan? x) (%nan? y))
-             #t
-             (fl= x y)))
-        ((and (rational? x) (rational? y))
-         (and (= (numerator x) (numerator y))
-              (= (denominator x) (denominator y))))
-        ((and (complex? x) (complex? y))
-         (and (eqv? (real-part x) (real-part y))
-              (eqv? (imag-part x) (imag-part y))))
+        ((and (number? x) (number? y))
+         (if (or (and (exact? x) (inexact? y))
+                 (and (inexact? x) (exact? y)))
+             #f
+             (cond
+               ((and (integer? x) (integer? y)) (= x y))
+               ((and (flonum? x) (flonum? y))
+                (if (and (%nan? x) (%nan? y)) #t (fl= x y)))
+               ((and (rational? x) (rational? y))
+                (and (= (numerator x) (numerator y))
+                     (= (denominator x) (denominator y))))
+               ((and (complex? x) (complex? y))
+                (and (eqv? (real-part x) (real-part y))
+                     (eqv? (imag-part x) (imag-part y))))
+               (else #f))))
         (else #f))))
 
 (define (list? x)
@@ -897,19 +883,32 @@
       (list-tail (cdr lst) (- n 1))))
 
 ;; Arithmetic Predicates & Helpers
-(define (zero? x) (= x 0))
-(define (positive? x) (> x 0))
-(define (negative? x) (< x 0))
+(define (zero? x)
+  (if (%bignum? x) #f (= x 0)))
+
+(define (positive? x)
+  (if (%bignum? x)
+      (%bin= (%bignum-sign x) 1)
+      (> x 0)))
+
+(define (negative? x)
+  (if (%bignum? x)
+      (%bin= (%bignum-sign x) -1)
+      (< x 0)))
 
 (define (abs x)
-  (if (< x 0)
-      (- 0 x)
-      x))
+  (if (%bignum? x)
+      (%bignum-abs x)
+      (if (< x 0)
+          (- 0 x)
+          x)))
 
 (define (even? n)
-  (if (exact-integer? n)
-      (= (remainder n 2) 0)
-      (= (remainder (exact n) 2) 0)))
+  (if (%bignum? n)
+      (%bin= (%and (%bignum-ref n 0) 1) 0)
+      (if (exact-integer? n)
+          (= (remainder n 2) 0)
+          (= (remainder (exact n) 2) 0))))
 
 (define (odd? n) (not (even? n)))
 
@@ -1709,11 +1708,18 @@
                 (if (even? int-q) floor-x (fl+ floor-x 1.0))))))))
     (else (error "round: expects a real number" x))))
 
-(define (string->number str)
-  (let ((len (string-length str)))
+(define (string->number str . opt-radix)
+  (let ((radix (if (null? opt-radix) 10 (car opt-radix)))
+        (len (string-length str)))
     (if (= len 0)
         #f
-        (letrec ((parse-float (lambda (i acc power sign)
+        (letrec ((char->digit (lambda (c)
+                                (cond
+                                  ((and (>= c 48) (<= c 57)) (- c 48))
+                                  ((and (>= c 97) (<= c 122)) (+ 10 (- c 97)))
+                                  ((and (>= c 65) (<= c 90)) (+ 10 (- c 65)))
+                                  (else 999))))
+                 (parse-float (lambda (i acc power sign)
                                 (if (= i len)
                                     (* (/ acc power) sign)
                                     (let ((c (string-ref-int str i)))
@@ -1729,11 +1735,13 @@
                                        (parse-int (+ i 1) acc -1))
                                       ((and (= c 43) (= i 0))
                                        (parse-int (+ i 1) acc 1))
-                                      ((= c 46)
+                                      ((and (= c 46) (= radix 10))
                                        (parse-float (+ i 1) (integer->flonum acc) 1.0 (integer->flonum sign)))
-                                      ((and (>= c 48) (<= c 57))
-                                       (parse-int (+ i 1) (+ (* acc 10) (- c 48)) sign))
-                                      (else #f)))))))
+                                      (else
+                                       (let ((d (char->digit c)))
+                                         (if (< d radix)
+                                             (parse-int (+ i 1) (+ (* acc radix) d) sign)
+                                             #f)))))))))
           (parse-int 0 0 1)))))
 
 (define (exact-integer? x)

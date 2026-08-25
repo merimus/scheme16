@@ -269,6 +269,20 @@ def decode_value_inner(val, visited, depth):
                 return f"{decode_value_inner(real, visited.copy(), depth + 1)}{sign_str}{imag_str}i"
             except Exception:
                 return f"#<complex at 0x{payload_addr:x}>"
+        elif type_tag == 13: # TYPE_BIGNUM
+            try:
+                sign_bytes = inf.read_memory(payload_addr, 8)
+                sign = struct.unpack("<q", sign_bytes)[0]
+                n_limbs = (payload_size - 8) // 4
+                limbs_bytes = inf.read_memory(payload_addr + 8, n_limbs * 4)
+                limbs = struct.unpack(f"<{n_limbs}I", limbs_bytes)
+                val_int = 0
+                for i, limb in enumerate(limbs):
+                    val_int += limb * (2 ** (32 * i))
+                val_int *= sign
+                return str(val_int)
+            except Exception:
+                return f"#<bignum at 0x{payload_addr:x}>"
         else:
             return f"#<unknown-heap type={type_tag} size={payload_size} at 0x{payload_addr:x}>"
             

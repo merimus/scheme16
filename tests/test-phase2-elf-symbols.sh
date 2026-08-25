@@ -15,8 +15,8 @@ else
     exit 1
 fi
 
-# Verify g16 procedure symbols with size in bytes
-FUNC_COUNT=$(nm -S build/test-elf | grep -i " g16" | wc -l)
+# Verify procedure symbols with size in bytes
+FUNC_COUNT=$(nm -S build/test-elf | grep -E " g(16_)?[0-9]+" | wc -l)
 if [ "$FUNC_COUNT" -gt 0 ]; then
     echo "PASS: Found $FUNC_COUNT ELF @function procedure symbols"
 else

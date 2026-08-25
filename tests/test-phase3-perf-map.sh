@@ -3,8 +3,15 @@ set -e
 
 echo "--- Testing Phase 3 Linux perf JIT Map Generation ---"
 
-# Compile test-threads.scm using stage-dev or COMPILER override
-COMPILER_BIN="${COMPILER:-./build/stage-dev}"
+if [ -n "$COMPILER" ]; then
+    COMPILER_BIN="$COMPILER"
+elif [ -f "./build/stage3" ]; then
+    COMPILER_BIN="./build/stage3"
+elif [ -f "./build/stage-dev" ]; then
+    COMPILER_BIN="./build/stage-dev"
+else
+    COMPILER_BIN=".bin/scheme16"
+fi
 SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 "$COMPILER_BIN" tests/test-threads.scm > build/test-perf.s
 gcc -Wall -g -pthread -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/test-perf.s -o build/test-perf -ldl -lm
 

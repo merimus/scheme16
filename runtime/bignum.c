@@ -1,0 +1,632 @@
+#include "bignum.h"
+#include "primitives.h"
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+
+static inline int is_flonum(intptr_t val) {
+    if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) return 0;
+    uint64_t header = *(uint64_t*)((uint8_t*)(val - HEAP_PTR_TAG) - 8);
+    return (header & HEAP_TYPE_MASK) == TYPE_FLONUM;
+}
+
+static double to_double(intptr_t val) {
+    if ((val & 7) == 0) return (double)((int64_t)val >> 3);
+    if (is_flonum(val)) return *(double*)(val - HEAP_PTR_TAG);
+    if (is_bignum(val)) {
+        int64_t sign = bignum_sign(val);
+        uint32_t count = bignum_limb_count(val);
+        uint32_t* limbs = bignum_limbs(val);
+        double res = 0.0;
+        for (int i = (int)count - 1; i >= 0; i--) {
+            res = res * 4294967296.0 + (double)limbs[i];
+        }
+        return (sign < 0) ? -res : res;
+    }
+    return 0.0;
+}
+
+int is_bignum(intptr_t val) {
+    if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) return 0;
+    uint64_t header = *(uint64_t*)((uint8_t*)(val - HEAP_PTR_TAG) - 8);
+    return (header & HEAP_TYPE_MASK) == TYPE_BIGNUM;
+}
+
+uint32_t bignum_limb_count(intptr_t bn) {
+    uint64_t header = *(uint64_t*)((uint8_t*)(bn - HEAP_PTR_TAG) - 8);
+    uint64_t payload_size = GET_PAYLOAD_SIZE(header);
+    if (payload_size < 8) return 0;
+    return (uint32_t)((payload_size - 8) / 4);
+}
+
+uint32_t* bignum_limbs(intptr_t bn) {
+    return (uint32_t*)((uint8_t*)(bn - HEAP_PTR_TAG) + 8);
+}
+
+int64_t bignum_sign(intptr_t bn) {
+    return *(int64_t*)(bn - HEAP_PTR_TAG);
+}
+
+intptr_t allocate_bignum(int64_t sign, uint32_t n_limbs, uint64_t asid) {
+    if (n_limbs == 0) n_limbs = 1;
+    uint64_t payload_size = 8 + (uint64_t)n_limbs * 4;
+    uint64_t aligned_payload_size = (payload_size + 7) & ~7ULL;
+    uint64_t total_alloc = aligned_payload_size + 8;
+
+    uint8_t* free_ptr = r15;
+    if (free_ptr + total_alloc > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        if (free_ptr + total_alloc > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow allocating bignum after GC!\n");
+            exit(1);
+        }
+    }
+    *(uint64_t*)free_ptr = (payload_size << HEAP_TYPE_SHIFT) | TYPE_BIGNUM | (asid << 36);
+    uint8_t* payload = free_ptr + 8;
+    *(int64_t*)payload = sign;
+    memset(payload + 8, 0, aligned_payload_size - 8);
+    r15 = free_ptr + total_alloc;
+    return (intptr_t)payload | HEAP_PTR_TAG;
+}
+
+intptr_t bignum_normalize(intptr_t bn) {
+    if (!is_bignum(bn)) return bn;
+    uint32_t n = bignum_limb_count(bn);
+    uint32_t* limbs = bignum_limbs(bn);
+    while (n > 0 && limbs[n - 1] == 0) {
+        n--;
+    }
+    if (n == 0) {
+        return 0; // Fixnum 0
+    }
+    int64_t sign = bignum_sign(bn);
+    if (n == 1) {
+        int64_t val = (int64_t)limbs[0] * sign;
+        return (intptr_t)(val << 3);
+    }
+    if (n == 2) {
+        uint64_t mag = (uint64_t)limbs[0] | ((uint64_t)limbs[1] << 32);
+        if (sign > 0 && mag <= 0x0FFFFFFFFFFFFFFFULL) {
+            return (intptr_t)((int64_t)mag << 3);
+        }
+        if (sign < 0 && mag <= 0x1000000000000000ULL) {
+            return (intptr_t)(-(int64_t)mag << 3);
+        }
+    }
+    if (n == bignum_limb_count(bn)) {
+        return bn;
+    }
+    intptr_t trimmed = allocate_bignum(sign, n, 0);
+    uint32_t* dst = bignum_limbs(trimmed);
+    for (uint32_t i = 0; i < n; i++) {
+        dst[i] = limbs[i];
+    }
+    return trimmed;
+}
+
+intptr_t bignum_from_int64(int64_t val) {
+    if (val == 0) return 0;
+    int64_t sign = (val < 0) ? -1 : 1;
+    uint64_t mag = (val < 0) ? -(uint64_t)val : (uint64_t)val;
+    uint32_t limbs_buf[2];
+    limbs_buf[0] = (uint32_t)(mag & 0xFFFFFFFF);
+    limbs_buf[1] = (uint32_t)(mag >> 32);
+    uint32_t n = (limbs_buf[1] != 0) ? 2 : 1;
+    intptr_t bn = allocate_bignum(sign, n, 0);
+    uint32_t* dst = bignum_limbs(bn);
+    for (uint32_t i = 0; i < n; i++) dst[i] = limbs_buf[i];
+    return bn;
+}
+
+int64_t bignum_to_int64(intptr_t bn) {
+    if ((bn & HEAP_PTR_MASK) == 0) {
+        return bn >> 3;
+    }
+    if (!is_bignum(bn)) return 0;
+    uint32_t n = bignum_limb_count(bn);
+    uint32_t* limbs = bignum_limbs(bn);
+    uint64_t mag = 0;
+    if (n > 0) mag |= (uint64_t)limbs[0];
+    if (n > 1) mag |= ((uint64_t)limbs[1] << 32);
+    return (bignum_sign(bn) < 0) ? -(int64_t)mag : (int64_t)mag;
+}
+
+int is_integer(intptr_t val) {
+    return ((val & HEAP_PTR_MASK) == 0) || is_bignum(val);
+}
+
+intptr_t scheme_bignum_p(intptr_t x) {
+    return is_bignum(x) ? 0x6F : 0x2F;
+}
+
+intptr_t scheme_bignum_make(intptr_t sign_val, intptr_t limbs_val) {
+    int64_t sign = sign_val >> 3;
+    uint32_t n_limbs = (uint32_t)(limbs_val >> 3);
+    return allocate_bignum(sign, n_limbs, 0);
+}
+
+intptr_t scheme_bignum_ref(intptr_t bn, intptr_t idx_val) {
+    if (!is_bignum(bn)) {
+        fprintf(stderr, "Error: %%bignum-ref expects a bignum\n");
+        exit(1);
+    }
+    uint32_t idx = (uint32_t)(idx_val >> 3);
+    if (idx >= bignum_limb_count(bn)) {
+        fprintf(stderr, "Error: %%bignum-ref index out of bounds (idx %u, count %u)\n", idx, bignum_limb_count(bn));
+        exit(1);
+    }
+    uint32_t val = bignum_limbs(bn)[idx];
+    return (intptr_t)((int64_t)val << 3);
+}
+
+intptr_t scheme_bignum_set(intptr_t bn, intptr_t idx_val, intptr_t val_val) {
+    if (!is_bignum(bn)) {
+        fprintf(stderr, "Error: %%bignum-set! expects a bignum\n");
+        exit(1);
+    }
+    uint32_t idx = (uint32_t)(idx_val >> 3);
+    if (idx >= bignum_limb_count(bn)) {
+        fprintf(stderr, "Error: %%bignum-set! index out of bounds (idx %u, count %u)\n", idx, bignum_limb_count(bn));
+        exit(1);
+    }
+    uint32_t val = (uint32_t)((uint64_t)val_val >> 3);
+    bignum_limbs(bn)[idx] = val;
+    return 0;
+}
+
+intptr_t scheme_bignum_sign(intptr_t bn) {
+    if (!is_bignum(bn)) return 0;
+    return (intptr_t)(bignum_sign(bn) << 3);
+}
+
+intptr_t scheme_bignum_length(intptr_t bn) {
+    if (!is_bignum(bn)) return 0;
+    return (intptr_t)((int64_t)bignum_limb_count(bn) << 3);
+}
+
+intptr_t scheme_bignum_normalize(intptr_t bn) {
+    if (!is_bignum(bn)) return bn;
+    return bignum_normalize(bn);
+}
+
+void bignum_print(intptr_t bn) {
+    if (!is_bignum(bn)) return;
+    if (bignum_sign(bn) < 0) {
+        printf("-");
+    }
+    uint32_t n = bignum_limb_count(bn);
+    if (n == 0) {
+        printf("0");
+        return;
+    }
+    uint32_t* temp = (uint32_t*)malloc(n * sizeof(uint32_t));
+    uint32_t* src = bignum_limbs(bn);
+    for (uint32_t i = 0; i < n; i++) temp[i] = src[i];
+
+    uint32_t rems[1024];
+    int rem_count = 0;
+
+    uint32_t active_len = n;
+    while (active_len > 0) {
+        uint64_t rem = 0;
+        for (int i = (int)active_len - 1; i >= 0; i--) {
+            uint64_t cur = (rem << 32) | temp[i];
+            temp[i] = (uint32_t)(cur / 1000000000ULL);
+            rem = cur % 1000000000ULL;
+        }
+        rems[rem_count++] = (uint32_t)rem;
+        while (active_len > 0 && temp[active_len - 1] == 0) {
+            active_len--;
+        }
+    }
+    free(temp);
+
+    if (rem_count == 0) {
+        printf("0");
+        return;
+    }
+    printf("%u", rems[rem_count - 1]);
+    for (int i = rem_count - 2; i >= 0; i--) {
+        printf("%09u", rems[i]);
+    }
+}
+
+intptr_t scheme_bignum_abs(intptr_t bn) {
+    if (!is_bignum(bn)) return bn;
+    if (bignum_sign(bn) > 0) return bn;
+    uint32_t n = bignum_limb_count(bn);
+    uint32_t* src = bignum_limbs(bn);
+    intptr_t res = allocate_bignum(1, n, 0);
+    uint32_t* dst = bignum_limbs(res);
+    for (uint32_t i = 0; i < n; i++) dst[i] = src[i];
+    return res;
+}
+
+static int bignum_cmp(intptr_t x, intptr_t y) {
+    if (x == y) return 0;
+    if (is_flonum(x) || is_flonum(y)) {
+        double dx = to_double(x);
+        double dy = to_double(y);
+        return (dx < dy) ? -1 : ((dx > dy) ? 1 : 0);
+    }
+    int is_fx_x = ((x & 7) == 0);
+    int is_fx_y = ((y & 7) == 0);
+    if (is_fx_x && is_fx_y) {
+        int64_t vx = (int64_t)x;
+        int64_t vy = (int64_t)y;
+        return (vx < vy) ? -1 : ((vx > vy) ? 1 : 0);
+    }
+    int64_t sign_x = is_fx_x ? (((int64_t)x < 0) ? -1 : (((int64_t)x > 0) ? 1 : 0)) : (is_bignum(x) ? bignum_sign(x) : 0);
+    int64_t sign_y = is_fx_y ? (((int64_t)y < 0) ? -1 : (((int64_t)y > 0) ? 1 : 0)) : (is_bignum(y) ? bignum_sign(y) : 0);
+
+    if (sign_x != sign_y) {
+        return (sign_x < sign_y) ? -1 : 1;
+    }
+    if (sign_x == 0) return 0;
+
+    uint32_t limbs_x[1024];
+    uint32_t nx = 0;
+    if (is_fx_x) {
+        uint64_t abs_v = ((int64_t)x < 0) ? -(int64_t)(x >> 3) : (uint64_t)(x >> 3);
+        limbs_x[0] = (uint32_t)(abs_v & 0xFFFFFFFFULL);
+        limbs_x[1] = (uint32_t)(abs_v >> 32);
+        nx = limbs_x[1] ? 2 : (limbs_x[0] ? 1 : 0);
+    } else if (is_bignum(x)) {
+        uint32_t count = bignum_limb_count(x);
+        uint32_t* src = bignum_limbs(x);
+        for (uint32_t i = 0; i < count; i++) limbs_x[i] = src[i];
+        nx = count;
+        while (nx > 0 && limbs_x[nx - 1] == 0) nx--;
+    }
+
+    uint32_t limbs_y[1024];
+    uint32_t ny = 0;
+    if (is_fx_y) {
+        uint64_t abs_v = ((int64_t)y < 0) ? -(int64_t)(y >> 3) : (uint64_t)(y >> 3);
+        limbs_y[0] = (uint32_t)(abs_v & 0xFFFFFFFFULL);
+        limbs_y[1] = (uint32_t)(abs_v >> 32);
+        ny = limbs_y[1] ? 2 : (limbs_y[0] ? 1 : 0);
+    } else if (is_bignum(y)) {
+        uint32_t count = bignum_limb_count(y);
+        uint32_t* src = bignum_limbs(y);
+        for (uint32_t i = 0; i < count; i++) limbs_y[i] = src[i];
+        ny = count;
+        while (ny > 0 && limbs_y[ny - 1] == 0) ny--;
+    }
+
+    int mag_cmp = 0;
+    if (nx != ny) {
+        mag_cmp = (nx < ny) ? -1 : 1;
+    } else {
+        for (int i = (int)nx - 1; i >= 0; i--) {
+            if (limbs_x[i] != limbs_y[i]) {
+                mag_cmp = (limbs_x[i] < limbs_y[i]) ? -1 : 1;
+                break;
+            }
+        }
+    }
+
+    if (sign_x > 0) return mag_cmp;
+    return -mag_cmp;
+}
+
+intptr_t scheme_bin_eq(intptr_t x, intptr_t y) {
+    return (bignum_cmp(x, y) == 0) ? 0x6F : 0x2F;
+}
+
+intptr_t scheme_bin_lt(intptr_t x, intptr_t y) {
+    return (bignum_cmp(x, y) < 0) ? 0x6F : 0x2F;
+}
+
+intptr_t scheme_bin_gt(intptr_t x, intptr_t y) {
+    return (bignum_cmp(x, y) > 0) ? 0x6F : 0x2F;
+}
+
+intptr_t scheme_bin_le(intptr_t x, intptr_t y) {
+    return (bignum_cmp(x, y) <= 0) ? 0x6F : 0x2F;
+}
+
+intptr_t scheme_bin_ge(intptr_t x, intptr_t y) {
+    return (bignum_cmp(x, y) >= 0) ? 0x6F : 0x2F;
+}
+
+static uint32_t add_limbs(const uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb, uint32_t* res) {
+    uint32_t max_n = (na > nb) ? na : nb;
+    uint64_t carry = 0;
+    for (uint32_t i = 0; i < max_n; i++) {
+        uint64_t va = (i < na) ? a[i] : 0;
+        uint64_t vb = (i < nb) ? b[i] : 0;
+        uint64_t sum = va + vb + carry;
+        res[i] = (uint32_t)(sum & 0xFFFFFFFFULL);
+        carry = sum >> 32;
+    }
+    if (carry) {
+        res[max_n++] = (uint32_t)carry;
+    }
+    return max_n;
+}
+
+static uint32_t sub_limbs(const uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb, uint32_t* res) {
+    int64_t borrow = 0;
+    for (uint32_t i = 0; i < na; i++) {
+        int64_t va = a[i];
+        int64_t vb = (i < nb) ? b[i] : 0;
+        int64_t diff = va - vb - borrow;
+        if (diff < 0) {
+            diff += 0x100000000LL;
+            borrow = 1;
+        } else {
+            borrow = 0;
+        }
+        res[i] = (uint32_t)diff;
+    }
+    uint32_t n = na;
+    while (n > 0 && res[n - 1] == 0) {
+        n--;
+    }
+    return n;
+}
+
+static void extract_bignum_limbs(intptr_t val, int64_t* out_sign, uint32_t* out_limbs, uint32_t* out_n) {
+    if ((val & 7) == 0) {
+        int64_t v = (int64_t)val >> 3;
+        if (v == 0) {
+            *out_sign = 0;
+            *out_n = 0;
+        } else if (v < 0) {
+            *out_sign = -1;
+            uint64_t abs_v = (uint64_t)(-v);
+            out_limbs[0] = (uint32_t)(abs_v & 0xFFFFFFFFULL);
+            out_limbs[1] = (uint32_t)(abs_v >> 32);
+            *out_n = out_limbs[1] ? 2 : 1;
+        } else {
+            *out_sign = 1;
+            uint64_t abs_v = (uint64_t)v;
+            out_limbs[0] = (uint32_t)(abs_v & 0xFFFFFFFFULL);
+            out_limbs[1] = (uint32_t)(abs_v >> 32);
+            *out_n = out_limbs[1] ? 2 : 1;
+        }
+    } else if (is_bignum(val)) {
+        *out_sign = bignum_sign(val);
+        uint32_t count = bignum_limb_count(val);
+        uint32_t* src = bignum_limbs(val);
+        for (uint32_t i = 0; i < count; i++) out_limbs[i] = src[i];
+        uint32_t n = count;
+        while (n > 0 && out_limbs[n - 1] == 0) n--;
+        *out_n = n;
+        if (n == 0) *out_sign = 0;
+    } else {
+        fprintf(stderr, "Fatal: non-integer passed to bignum arithmetic (0x%lx)\n", (unsigned long)val);
+        exit(1);
+    }
+}
+
+static int cmp_mag(const uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb) {
+    if (na != nb) return (na < nb) ? -1 : 1;
+    for (int i = (int)na - 1; i >= 0; i--) {
+        if (a[i] != b[i]) return (a[i] < b[i]) ? -1 : 1;
+    }
+    return 0;
+}
+
+intptr_t scheme_bin_add(intptr_t x, intptr_t y) {
+    if (is_flonum(x) || is_flonum(y)) {
+        return allocate_flonum(to_double(x) + to_double(y), 0);
+    }
+    int64_t sx, sy;
+    uint32_t lx[1024], ly[1024], lres[1024];
+    uint32_t nx, ny, nres;
+    extract_bignum_limbs(x, &sx, lx, &nx);
+    extract_bignum_limbs(y, &sy, ly, &ny);
+
+    if (sx == 0) return y;
+    if (sy == 0) return x;
+
+    int64_t sres = 1;
+    if (sx == sy) {
+        sres = sx;
+        nres = add_limbs(lx, nx, ly, ny, lres);
+    } else {
+        int c = cmp_mag(lx, nx, ly, ny);
+        if (c == 0) return 0;
+        if (c > 0) {
+            sres = sx;
+            nres = sub_limbs(lx, nx, ly, ny, lres);
+        } else {
+            sres = sy;
+            nres = sub_limbs(ly, ny, lx, nx, lres);
+        }
+    }
+    intptr_t bn = allocate_bignum(sres, nres ? nres : 1, 0);
+    uint32_t* dst = bignum_limbs(bn);
+    for (uint32_t i = 0; i < nres; i++) dst[i] = lres[i];
+    if (nres == 0) dst[0] = 0;
+    return bignum_normalize(bn);
+}
+
+intptr_t scheme_bin_sub(intptr_t x, intptr_t y) {
+    if (is_flonum(x) || is_flonum(y)) {
+        return allocate_flonum(to_double(x) - to_double(y), 0);
+    }
+    int64_t sx, sy;
+    uint32_t lx[1024], ly[1024], lres[1024];
+    uint32_t nx, ny, nres;
+    extract_bignum_limbs(x, &sx, lx, &nx);
+    extract_bignum_limbs(y, &sy, ly, &ny);
+
+    sy = -sy;
+
+    if (sx == 0) {
+        if (sy == 0) return 0;
+        intptr_t bn = allocate_bignum(sy, ny ? ny : 1, 0);
+        uint32_t* dst = bignum_limbs(bn);
+        for (uint32_t i = 0; i < ny; i++) dst[i] = ly[i];
+        if (ny == 0) dst[0] = 0;
+        return bignum_normalize(bn);
+    }
+    if (sy == 0) return x;
+
+    int64_t sres = 1;
+    if (sx == sy) {
+        sres = sx;
+        nres = add_limbs(lx, nx, ly, ny, lres);
+    } else {
+        int c = cmp_mag(lx, nx, ly, ny);
+        if (c == 0) return 0;
+        if (c > 0) {
+            sres = sx;
+            nres = sub_limbs(lx, nx, ly, ny, lres);
+        } else {
+            sres = sy;
+            nres = sub_limbs(ly, ny, lx, nx, lres);
+        }
+    }
+    intptr_t bn = allocate_bignum(sres, nres ? nres : 1, 0);
+    uint32_t* dst = bignum_limbs(bn);
+    for (uint32_t i = 0; i < nres; i++) dst[i] = lres[i];
+    if (nres == 0) dst[0] = 0;
+    return bignum_normalize(bn);
+}
+
+static uint32_t mul_limbs(const uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb, uint32_t* res) {
+    for (uint32_t i = 0; i < na + nb; i++) res[i] = 0;
+    for (uint32_t i = 0; i < na; i++) {
+        uint64_t carry = 0;
+        for (uint32_t j = 0; j < nb; j++) {
+            uint64_t cur = (uint64_t)res[i + j] + (uint64_t)a[i] * (uint64_t)b[j] + carry;
+            res[i + j] = (uint32_t)(cur & 0xFFFFFFFFULL);
+            carry = cur >> 32;
+        }
+        res[i + nb] = (uint32_t)carry;
+    }
+    uint32_t n = na + nb;
+    while (n > 0 && res[n - 1] == 0) {
+        n--;
+    }
+    return n;
+}
+
+intptr_t scheme_bin_mul(intptr_t x, intptr_t y) {
+    if (is_flonum(x) || is_flonum(y)) {
+        return allocate_flonum(to_double(x) * to_double(y), 0);
+    }
+    int64_t sx, sy;
+    uint32_t lx[1024], ly[1024], lres[2048];
+    uint32_t nx, ny, nres;
+    extract_bignum_limbs(x, &sx, lx, &nx);
+    extract_bignum_limbs(y, &sy, ly, &ny);
+
+    if (sx == 0 || sy == 0) return 0;
+
+    int64_t sres = (sx == sy) ? 1 : -1;
+    nres = mul_limbs(lx, nx, ly, ny, lres);
+
+    intptr_t bn = allocate_bignum(sres, nres ? nres : 1, 0);
+    uint32_t* dst = bignum_limbs(bn);
+    for (uint32_t i = 0; i < nres; i++) dst[i] = lres[i];
+    if (nres == 0) dst[0] = 0;
+    return bignum_normalize(bn);
+}
+
+static void div_mod_limbs(const uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb,
+                          uint32_t* q, uint32_t* nq_out, uint32_t* r, uint32_t* nr_out) {
+    if (cmp_mag(a, na, b, nb) < 0) {
+        *nq_out = 0;
+        for (uint32_t i = 0; i < na; i++) r[i] = a[i];
+        *nr_out = na;
+        return;
+    }
+    for (uint32_t i = 0; i < na; i++) q[i] = 0;
+    uint32_t rem[1024];
+    uint32_t n_rem = 0;
+
+    int total_bits = (int)na * 32;
+    for (int idx = total_bits - 1; idx >= 0; idx--) {
+        uint32_t carry = 0;
+        for (uint32_t i = 0; i < n_rem; i++) {
+            uint32_t next_carry = rem[i] >> 31;
+            rem[i] = (rem[i] << 1) | carry;
+            carry = next_carry;
+        }
+        if (carry) {
+            rem[n_rem++] = carry;
+        }
+        int bit = (a[idx / 32] >> (idx % 32)) & 1;
+        if (n_rem == 0 && bit) {
+            rem[0] = bit;
+            n_rem = 1;
+        } else if (n_rem > 0) {
+            rem[0] |= bit;
+        }
+        if (cmp_mag(rem, n_rem, b, nb) >= 0) {
+            n_rem = sub_limbs(rem, n_rem, b, nb, rem);
+            q[idx / 32] |= (1U << (idx % 32));
+        }
+    }
+    uint32_t nq = na;
+    while (nq > 0 && q[nq - 1] == 0) nq--;
+    *nq_out = nq;
+
+    for (uint32_t i = 0; i < n_rem; i++) r[i] = rem[i];
+    *nr_out = n_rem;
+}
+
+intptr_t bignum_quotient(intptr_t x, intptr_t y) {
+    int64_t sx, sy;
+    uint32_t lx[1024], ly[1024], lq[1024], lr[1024];
+    uint32_t nx, ny, nq, nr;
+    extract_bignum_limbs(x, &sx, lx, &nx);
+    extract_bignum_limbs(y, &sy, ly, &ny);
+
+    if (sy == 0) {
+        fprintf(stderr, "Error: division by zero in quotient\n");
+        exit(1);
+    }
+    if (sx == 0) return 0;
+
+    div_mod_limbs(lx, nx, ly, ny, lq, &nq, lr, &nr);
+    if (nq == 0) return 0;
+
+    int64_t sq = (sx == sy) ? 1 : -1;
+    intptr_t bn = allocate_bignum(sq, nq, 0);
+    uint32_t* dst = bignum_limbs(bn);
+    for (uint32_t i = 0; i < nq; i++) dst[i] = lq[i];
+    return bignum_normalize(bn);
+}
+
+intptr_t bignum_remainder(intptr_t x, intptr_t y) {
+    int64_t sx, sy;
+    uint32_t lx[1024], ly[1024], lq[1024], lr[1024];
+    uint32_t nx, ny, nq, nr;
+    extract_bignum_limbs(x, &sx, lx, &nx);
+    extract_bignum_limbs(y, &sy, ly, &ny);
+
+    if (sy == 0) {
+        fprintf(stderr, "Error: division by zero in remainder\n");
+        exit(1);
+    }
+    if (sx == 0) return 0;
+
+    div_mod_limbs(lx, nx, ly, ny, lq, &nq, lr, &nr);
+    if (nr == 0) return 0;
+
+    intptr_t bn = allocate_bignum(sx, nr, 0);
+    uint32_t* dst = bignum_limbs(bn);
+    for (uint32_t i = 0; i < nr; i++) dst[i] = lr[i];
+    return bignum_normalize(bn);
+}
+
+intptr_t bignum_modulo(intptr_t x, intptr_t y) {
+    intptr_t rem = bignum_remainder(x, y);
+    if (rem == 0) return 0;
+
+    int64_t sx = (is_bignum(rem) ? bignum_sign(rem) : (((int64_t)rem < 0) ? -1 : 1));
+    int64_t sy = (is_bignum(y) ? bignum_sign(y) : (((int64_t)y < 0) ? -1 : 1));
+    if (sx != sy) {
+        return scheme_bin_add(rem, y);
+    }
+    return rem;
+}
+
+

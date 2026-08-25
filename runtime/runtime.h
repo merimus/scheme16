@@ -56,6 +56,7 @@ register uint8_t* r14 asm("r14");
 #define TYPE_THREAD        10
 #define TYPE_MUTEX         11
 #define TYPE_CONDVAR       12
+#define TYPE_BIGNUM        13
 #define TYPE_DOWNWARD_CONTINUATION 14
 
 typedef enum {

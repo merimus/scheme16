@@ -2,7 +2,7 @@
   (export type-top type-bot
           type-fixnum type-flonum type-boolean type-char type-null
           type-pair type-vector type-bytevector type-symbol type-string
-          type-procedure type-port type-eof
+          type-procedure type-port type-eof type-bignum type-integer
           type-union type-intersection type-difference
           type-subtype? type-equal? type-single? type-name
           type-of-literal
@@ -34,7 +34,7 @@
     ;; This set-based representation trivially supports union, intersection, and subtraction.
     
     (define all-primitive-types
-      '(fixnum flonum boolean char null pair vector bytevector symbol string procedure port eof))
+      '(fixnum flonum boolean char null pair vector bytevector symbol string procedure port eof bignum))
     
     (define type-top all-primitive-types)
     (define type-bot '())
@@ -52,6 +52,8 @@
     (define type-procedure '(procedure))
     (define type-port '(port))
     (define type-eof '(eof))
+    (define type-bignum '(bignum))
+    (define type-integer '(fixnum bignum))
     
     ;; 2. Lattice Operations
     
@@ -196,7 +198,7 @@
                       (pred-tag (car expr)))
                   (cons var-name
                         (cond
-                          ((eq? pred-tag 'IntegerP) type-fixnum)
+                          ((eq? pred-tag 'IntegerP) type-integer)
                           ((eq? pred-tag 'FlonumP) type-flonum)
                           ((eq? pred-tag 'BooleanP) type-boolean)
                           ((eq? pred-tag 'CharP) type-char)
@@ -425,8 +427,11 @@
                ((eq? tag 'LambdaRest)
                 type-procedure)
                
-               ((memq tag '(Plus Minus Times Quotient Remainder Modulo FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref))
+               ((memq tag '(FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref))
                 type-fixnum)
+
+               ((memq tag '(Plus Minus Times Quotient Remainder Modulo))
+                type-integer)
                
                ((memq tag '(FlPlus FlMinus FlTimes FlDiv IntegerToFlonum))
                 type-flonum)
@@ -478,20 +483,16 @@
                                (cond
                                  ((memq op-name '(+ - *))
                                   (let ((types (map (lambda (arg) (infer-types-expr arg env bindings)) operands)))
-                                    (let loop ((lst types) (all-fixnum? #t) (any-flonum? #f))
+                                    (let loop ((lst types) (any-flonum? #f))
                                       (cond
                                         ((null? lst)
-                                         (cond
-                                           (any-flonum? type-flonum)
-                                           (all-fixnum? type-fixnum)
-                                           (else type-top)))
+                                         (if any-flonum? type-flonum type-top))
                                         (else
                                          (let ((t (car lst)))
                                            (loop (cdr lst)
-                                                 (and all-fixnum? (type-equal? t type-fixnum))
                                                  (or any-flonum? (type-subtype? t type-flonum)))))))))
                                  ((memq op-name '(quotient remainder modulo))
-                                  type-fixnum)
+                                  type-top)
                                  ((memq op-name '(= < > <= >=))
                                   type-boolean)
                                  (else type-top))))))

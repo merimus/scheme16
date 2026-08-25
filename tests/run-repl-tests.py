@@ -40,7 +40,7 @@ def parse_test_cases():
 def clean_output(out_str):
     # Remove carriage returns and normalize stackmap RetAddr
     out_str = out_str.replace("\r\n", "\n").replace("\r", "\n").strip()
-    lines = [l for l in out_str.split("\n") if not l.strip().startswith("[GC]")]
+    lines = [l for l in out_str.split("\n") if not l.strip().startswith("[GC]") and "ROOT Pointer: #<procedure>" not in l]
     out_str = "\n".join(lines).strip()
     out_str = re.sub(r'RetAddr: 0x[0-9a-fA-F]+', 'RetAddr: 0xHEX', out_str)
     return out_str

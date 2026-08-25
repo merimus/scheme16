@@ -81,17 +81,19 @@
                                 (collect-proc-signatures val)))
                             bindings)
                   (collect-proc-signatures body)))
-               ((eq? tag 'SetVar)
-                (let ((var (cadr node))
-                      (val (caddr node)))
-                  (if (and (pair? val) (memq (car val) '(Lambda LambdaRest)))
-                      (let ((params (if (eq? (car val) 'Lambda)
-                                        (cadr val)
-                                        (append (cadr val) (list (caddr val))))))
-                        (hash-table-set! proc-params var params)
-                        (for-each (lambda (p) (hash-table-set! param-escapes p #f)) params))
-                      #f)
-                  (collect-proc-signatures val)))
+              ((eq? tag 'SetVar)
+               (let ((var (cadr node))
+                     (val (caddr node)))
+                 (if (and (pair? val) (memq (car val) '(Lambda LambdaRest)))
+                     (let ((params (if (eq? (car val) 'Lambda)
+                                       (cadr val)
+                                       (append (cadr val) (list (caddr val))))))
+                       (hash-table-set! proc-params var params)
+                       (for-each (lambda (p) (hash-table-set! param-escapes p #f)) params))
+                     #f)
+                 (collect-proc-signatures val)))
+              ((eq? tag 'Begin)
+               (for-each collect-proc-signatures (cadr node)))
               (else
                (for-each collect-proc-signatures (cdr node)))))))
 
@@ -159,6 +161,9 @@
                  (for-each (lambda (b) (scan-expr (cadr b) active-params #f)) bindings)
                  (scan-expr body active-params #f)))
 
+              ((eq? tag 'Begin)
+               (for-each (lambda (child) (scan-expr child active-params #f)) (cadr node)))
+
               (else
                (for-each (lambda (child) (scan-expr child active-params #f)) (cdr node)))))))
 
@@ -208,12 +213,22 @@
                          ((eq? tag 'Var)
                           (and (not in-op?) (eq? (cadr node) var)))
                          ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void)) #f)
+                         ((eq? tag 'Begin)
+                          (any (lambda (a) (rec a #f)) (cadr node)))
+                         ((or (eq? tag 'Let) (eq? tag 'Letrec) (eq? tag 'Program))
+                          (let ((bindings (cadr node))
+                                (body (caddr node)))
+                            (or (any (lambda (b) (rec (cadr b) #f)) bindings)
+                                (let ((vars (map car bindings)))
+                                  (if (memq var vars)
+                                      #f
+                                      (rec body #f))))))
                          ((memq tag '(Lambda LambdaRest))
                           (let ((vars (cadr node))
                                 (body (if (eq? tag 'Lambda) (caddr node) (cadddr node))))
                             (if (memq var (if (pair? vars) vars (list vars)))
                                 #f
-                                (rec body #f))))
+                                (contains-var? body var))))
                          (else
                           (any (lambda (a) (rec a #f)) (cdr node))))))))))
     (rec expr #f)))
@@ -251,6 +266,8 @@
 (define (count-nodes ast)
   (cond
     ((not (pair? ast)) 1)
+    ((eq? (car ast) 'Begin)
+     (+ 1 (fold + 0 (map count-nodes (cadr ast)))))
     (else
      (+ 1 (fold + 0 (map count-nodes (cdr ast)))))))
 
@@ -259,6 +276,8 @@
     ((not (pair? ast)) #f)
     ((eq? (car ast) 'Var)
      (eq? (cadr ast) name))
+    ((eq? (car ast) 'Begin)
+     (any (lambda (node) (contains-var? node name)) (cadr ast)))
     (else
      (any (lambda (node) (contains-var? node name)) (cdr ast)))))
 
@@ -387,6 +406,8 @@
                                         #f))
                                   #f)
                               (rec val)))
+                           ((eq? tag 'Begin)
+                            (for-each rec (cadr node)))
                            (else
                             (for-each rec (cdr node))))))))))
       (rec ast)
@@ -417,6 +438,8 @@
                                   (set! table (cons (list name val) table))
                                   #f)
                               (rec val)))
+                           ((eq? tag 'Begin)
+                            (for-each rec (cadr node)))
                            (else
                             (for-each rec (cdr node))))))))))
       (rec ast)
@@ -681,43 +704,17 @@
                         (t1 (infer-types-expr op1 type-env))
                         (t2 (infer-types-expr op2 type-env)))
                    (cond
-                     ((and (type-subtype? t1 type-fixnum)
-                           (type-subtype? t2 type-fixnum))
-                      (let ((spec (specialize-fixnum-op name op1 op2)))
-                        (if spec spec (list 'App op operands))))
                      ((and (or (type-subtype? t1 type-flonum)
                                (type-subtype? t2 type-flonum))
-                           (or (type-subtype? t1 type-fixnum) (type-subtype? t1 type-flonum))
-                           (or (type-subtype? t2 type-fixnum) (type-subtype? t2 type-flonum)))
-                      (let ((op1-fl (if (type-subtype? t1 type-fixnum) (list 'IntegerToFlonum op1) op1))
-                            (op2-fl (if (type-subtype? t2 type-fixnum) (list 'IntegerToFlonum op2) op2)))
+                           (or (type-subtype? t1 type-integer) (type-subtype? t1 type-flonum))
+                           (or (type-subtype? t2 type-integer) (type-subtype? t2 type-flonum)))
+                      (let ((op1-fl (if (type-subtype? t1 type-integer) (list 'IntegerToFlonum op1) op1))
+                            (op2-fl (if (type-subtype? t2 type-integer) (list 'IntegerToFlonum op2) op2)))
                         (let ((spec (specialize-flonum-op name op1-fl op2-fl)))
                           (if spec spec (list 'App op operands)))))
                      (else
-                      (if (or (is-operator? name '+)
-                              (is-operator? name '-)
-                              (is-operator? name '*)
-                              (is-operator? name '/)
-                              (is-operator? name '=)
-                              (is-operator? name '<)
-                              (is-operator? name '>)
-                              (is-operator? name '<=)
-                              (is-operator? name '>=))
-                          (let ((name-sym (cond
-                                            ((is-operator? name '+) 'binary-+)
-                                            ((is-operator? name '-) 'binary--)
-                                            ((is-operator? name '*) 'binary-*)
-                                            ((is-operator? name '/) 'binary-/)
-                                            ((is-operator? name '=) 'binary-=)
-                                            ((is-operator? name '<) 'binary-<)
-                                            ((is-operator? name '>) 'binary->)
-                                            ((is-operator? name '<=) 'binary-<=)
-                                            ((is-operator? name '>=) 'binary->=))))
-                            (if (lib-prefixed? name)
-                                (let ((bin-op (resolve-sibling-operator name name-sym)))
-                                  (simplify-rec `(App (Var ,bin-op) ,operands) type-env))
-                                (list 'App op operands)))
-                          (list 'App op operands))))))
+                      (let ((spec (specialize-fixnum-op name op1 op2)))
+                        (if spec spec (list 'App op operands)))))))
 
                 ;; Standard Library Math/Comparison Reduction (Arity folding)
                 ((and (pair? op) (eq? (car op) 'Var)
@@ -752,9 +749,7 @@
                       (cond
                         ((null? operands) (error "minus expects at least 1 argument"))
                         ((= (length operands) 1)
-                         (if (lib-prefixed? name)
-                             (simplify-rec `(App (Var ,(resolve-sibling-operator name 'binary--)) ((Int 0) ,(car operands))) type-env)
-                             (simplify-rec `(App ,op ((Int 0) ,(car operands))) type-env)))
+                         (simplify-rec `(App ,op ((Int 0) ,(car operands))) type-env))
                         ((= (length operands) 2) (list 'App op operands))
                         (else
                          (let ((first-two (list 'App op (list (car operands) (cadr operands)))))
@@ -763,9 +758,7 @@
                       (cond
                         ((null? operands) (error "div expects at least 1 argument"))
                         ((= (length operands) 1)
-                         (if (lib-prefixed? name)
-                             (simplify-rec `(App (Var ,(resolve-sibling-operator name 'binary-/)) ((Int 1) ,(car operands))) type-env)
-                             (simplify-rec `(App ,op ((Int 1) ,(car operands))) type-env)))
+                         (simplify-rec `(App ,op ((Int 1) ,(car operands))) type-env))
                         ((= (length operands) 2) (list 'App op operands))
                         (else
                          (let ((first-two (list 'App op (list (car operands) (cadr operands)))))

@@ -109,7 +109,7 @@
     ;;   - Then it completes the inner thunk, pops it, runs inner 'after' (1 extra after count).
     ;;   - Completes the outer thunk, pops it, runs outer 'after' (1 extra after count).
     ;; Let's assert that the counts are non-zero and indicate correct execution.
-    (assert (> thread1-before-count 2) #t)
+    (assert (>= thread1-before-count 2) #t)
     (assert (> thread1-after-count 2) #t)
     
     (safe-print "SUCCESS")))

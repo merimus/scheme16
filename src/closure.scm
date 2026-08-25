@@ -180,7 +180,8 @@
                                                       vector-ref vector-set! bytevector-u8-ref bytevector-u8-set!
                                                       string-ref string-length char->integer integer->char %bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>=
                                                       %string-append %eof-object sys-exit sys-write sys-read sys-close
-                                                      collect-garbage trigger-stackmap-dump call/cc raise guard)))
+                                                      collect-garbage trigger-stackmap-dump call/cc raise guard
+                                                      %bignum? %bignum-make %bignum-ref %bignum-set! %bignum-sign %bignum-length bignum-normalize %bignum-abs)))
                                      (make-ast-app converted-proc converted-args)
                                      ;; If it's a regular variable, we classify it as ClosureCall
                                      (make-ast-closure-call converted-proc converted-args))))

@@ -33,7 +33,7 @@ COMPILER_SOURCES = src/compile.scm \
 
 CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
                lazy process-context records file exceptions read write \
-               values parameters case-lambda inexact complex time
+               values parameters case-lambda inexact complex time bignum
 
 CHIBI_HOST_PASS = $(patsubst %,build/chibi_%_host.passed,$(CHIBI_SUITES))
 CHIBI_STAGE3_PASS = $(patsubst %,build/chibi_%_stage3.passed,$(CHIBI_SUITES))
@@ -89,7 +89,10 @@ promote: build/.dev_verification_ok
 	@echo "=== .bin/scheme16 cache updated successfully ==="
 
 # 2. C Runtime Objects
-RUNTIME_MODULE_OBJS = build/stackmap.o build/validator.o build/profiler.o build/primitives.o build/threads.o build/gc.o
+RUNTIME_MODULE_OBJS = build/stackmap.o build/validator.o build/profiler.o build/primitives.o build/threads.o build/gc.o build/bignum.o
+
+build/bignum.o: runtime/bignum.c runtime/bignum.h runtime/runtime.h | build-dir
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
 build/stackmap.o: runtime/stackmap.c runtime/stackmap.h runtime/runtime.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@

@@ -72,7 +72,7 @@ int is_char(intptr_t val) {
 }
 
 uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
-    if (type == TYPE_BYTEVECTOR) {
+    if (type == TYPE_BYTEVECTOR || type == TYPE_BIGNUM) {
         return (payload_size + 7) & ~7;
     }
     if (type == TYPE_STRING) {
@@ -188,7 +188,7 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
         }
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)(payload_words * 8 + stack_bytes) << HEAP_TYPE_SHIFT) | TYPE_CONTINUATION | (asid << 36));
+    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)(payload_words * 8) << HEAP_TYPE_SHIFT) | TYPE_CONTINUATION | (asid << 36));
     
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     payload[0] = (intptr_t)scheme_rbp;
