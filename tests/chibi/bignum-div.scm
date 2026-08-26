@@ -43,7 +43,16 @@
     ;; 5. Exact rational division / simplification
     (let ((r (/ (* max-fx 12) (* max-fx 18))))
       (assert-equal 2 (numerator r) "numerator of simplified bignum rational is 2")
-      (assert-equal 3 (denominator r) "denominator of simplified bignum rational is 3")))
+      (assert-equal 3 (denominator r) "denominator of simplified bignum rational is 3"))
+
+    ;; 6. Multi-limb division with large quotients and remainders
+    (let* ((x (expt 10 100))
+           (y (expt 10 40))
+           (rem 12345678901234567890)
+           (dividend (+ (* x y) rem)))
+      (assert-equal x (quotient dividend y) "quotient (10^100 * 10^40 + rem) / 10^40 = 10^100")
+      (assert-equal rem (remainder dividend y) "remainder (10^100 * 10^40 + rem) % 10^40 = rem")
+      (assert-equal y (quotient dividend x) "quotient (10^100 * 10^40 + rem) / 10^100 = 10^40")))
 
   (display "--- All Bignum Division & GCD/LCM Tests PASSED ---") (newline))
 

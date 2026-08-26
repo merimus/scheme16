@@ -47,7 +47,16 @@
   (set-cdr! (cdr cyclic-lst) cyclic-lst)
   (assert-equal "list? cyclic" #f (list? cyclic-lst)))
 
-;; 6. exact-integer-sqrt
+;; 6. exact-integer-sqrt and integer-length
+(assert-equal "integer-length 0" 0 (integer-length 0))
+(assert-equal "integer-length 1" 1 (integer-length 1))
+(assert-equal "integer-length 2" 2 (integer-length 2))
+(assert-equal "integer-length 7" 3 (integer-length 7))
+(assert-equal "integer-length 8" 4 (integer-length 8))
+(assert-equal "integer-length -8" 4 (integer-length -8))
+(assert-equal "integer-length (expt 2 60)" 61 (integer-length (expt 2 60)))
+(assert-equal "integer-length (expt 2 500)" 501 (integer-length (expt 2 500)))
+
 (call-with-values (lambda () (exact-integer-sqrt 0))
   (lambda (s r)
     (assert-equal "sqrt 0" '(0 . 0) (cons s r))))
@@ -60,6 +69,12 @@
 (call-with-values (lambda () (exact-integer-sqrt 1000000))
   (lambda (s r)
     (assert-equal "sqrt 1000000" '(1000 . 0) (cons s r))))
+(let* ((base (expt 10 100))
+       (val (+ (* base base) 12345)))
+  (call-with-values (lambda () (exact-integer-sqrt val))
+    (lambda (s r)
+      (assert-equal "sqrt (10^100)^2 + 12345: s" base s)
+      (assert-equal "sqrt (10^100)^2 + 12345: r" 12345 r))))
 
 ;; 7. apply (0 to 16 arguments)
 (assert-equal "apply 10 args" 55 (apply + '(1 2 3 4 5 6 7 8 9 10)))

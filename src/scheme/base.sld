@@ -24,7 +24,7 @@
     error-object? error-object-message error-object-irritants make-error-object
     dynamic-wind make-parameter
     sys-open sys-read sys-write sys-close
-    exact-integer? square truncate floor ceiling exact-integer-sqrt string-ci=? utf8->string string->utf8 apply
+    exact-integer? square truncate floor ceiling exact-integer-sqrt integer-length string-ci=? utf8->string string->utf8 apply
 
     ;; Derived Macros (standard syntax-rules templates)
     call/cc call-with-current-continuation call/dc call-with-downward-continuation

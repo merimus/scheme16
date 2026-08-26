@@ -10,7 +10,7 @@
 | `browse` | **13.7075s** |
 | `bv2string` | **11.0596s** |
 | `cat` | **34.7742s** |
-| `chudnovsky` | **ULIMITKILLED** |
+| `chudnovsky` | **2.7019s** |
 | `compiler` | **36.4202s** |
 | `conform` | **27.1269s** |
 | `cpstak` | **34.9948s** |

@@ -531,45 +531,124 @@ intptr_t scheme_bin_mul(intptr_t x, intptr_t y) {
 
 static void div_mod_limbs(const uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb,
                           uint32_t* q, uint32_t* nq_out, uint32_t* r, uint32_t* nr_out) {
-    if (cmp_mag(a, na, b, nb) < 0) {
+    while (na > 0 && a[na - 1] == 0) na--;
+    while (nb > 0 && b[nb - 1] == 0) nb--;
+    if (nb == 0) {
+        fprintf(stderr, "Error: division by zero in div_mod_limbs\n");
+        exit(1);
+    }
+    if (na < nb || cmp_mag(a, na, b, nb) < 0) {
         *nq_out = 0;
         for (uint32_t i = 0; i < na; i++) r[i] = a[i];
         *nr_out = na;
         return;
     }
-    for (uint32_t i = 0; i < na; i++) q[i] = 0;
-    uint32_t rem[1024];
-    uint32_t n_rem = 0;
+    if (nb == 1) {
+        uint64_t divisor = b[0];
+        uint64_t rem = 0;
+        for (int i = (int)na - 1; i >= 0; i--) {
+            uint64_t cur = (rem << 32) | a[i];
+            q[i] = (uint32_t)(cur / divisor);
+            rem = cur % divisor;
+        }
+        uint32_t nq = na;
+        while (nq > 0 && q[nq - 1] == 0) nq--;
+        *nq_out = nq;
+        if (rem == 0) {
+            *nr_out = 0;
+        } else {
+            r[0] = (uint32_t)rem;
+            *nr_out = 1;
+        }
+        return;
+    }
 
-    int total_bits = (int)na * 32;
-    for (int idx = total_bits - 1; idx >= 0; idx--) {
+    // Multi-limb division (Knuth Algorithm D)
+    int shift = __builtin_clz(b[nb - 1]);
+    uint32_t vn[1024];
+    uint32_t un[2048];
+    memset(un, 0, (na + 2) * sizeof(uint32_t));
+
+    // Shift b left by shift
+    if (shift == 0) {
+        for (uint32_t i = 0; i < nb; i++) vn[i] = b[i];
+    } else {
         uint32_t carry = 0;
-        for (uint32_t i = 0; i < n_rem; i++) {
-            uint32_t next_carry = rem[i] >> 31;
-            rem[i] = (rem[i] << 1) | carry;
-            carry = next_carry;
-        }
-        if (carry) {
-            rem[n_rem++] = carry;
-        }
-        int bit = (a[idx / 32] >> (idx % 32)) & 1;
-        if (n_rem == 0 && bit) {
-            rem[0] = bit;
-            n_rem = 1;
-        } else if (n_rem > 0) {
-            rem[0] |= bit;
-        }
-        if (cmp_mag(rem, n_rem, b, nb) >= 0) {
-            n_rem = sub_limbs(rem, n_rem, b, nb, rem);
-            q[idx / 32] |= (1U << (idx % 32));
+        for (uint32_t i = 0; i < nb; i++) {
+            vn[i] = (b[i] << shift) | carry;
+            carry = b[i] >> (32 - shift);
         }
     }
-    uint32_t nq = na;
+
+    // Shift a left by shift
+    if (shift == 0) {
+        for (uint32_t i = 0; i < na; i++) un[i] = a[i];
+        un[na] = 0;
+    } else {
+        uint32_t carry = 0;
+        for (uint32_t i = 0; i < na; i++) {
+            un[i] = (a[i] << shift) | carry;
+            carry = a[i] >> (32 - shift);
+        }
+        un[na] = carry;
+    }
+
+    uint32_t m = na - nb;
+    for (int j = (int)m; j >= 0; j--) {
+        uint64_t num = ((uint64_t)un[j + nb] << 32) | un[j + nb - 1];
+        uint64_t v_top = vn[nb - 1];
+        uint64_t q_hat = num / v_top;
+        uint64_t r_hat = num % v_top;
+
+        while (q_hat >= 0x100000000ULL || (q_hat * vn[nb - 2] > ((r_hat << 32) | un[j + nb - 2]))) {
+            q_hat--;
+            r_hat += v_top;
+            if (r_hat >= 0x100000000ULL) break;
+        }
+
+        // Multiply and subtract: un[j..j+nb] -= q_hat * vn[0..nb-1]
+        uint64_t borrow = 0;
+        for (uint32_t i = 0; i < nb; i++) {
+            uint64_t p = q_hat * (uint64_t)vn[i] + borrow;
+            uint32_t p_low = (uint32_t)p;
+            borrow = p >> 32;
+            if (un[j + i] < p_low) {
+                borrow++;
+            }
+            un[j + i] -= p_low;
+        }
+        if (un[j + nb] < borrow) {
+            un[j + nb] -= (uint32_t)borrow;
+            // Add back
+            q_hat--;
+            uint64_t carry = 0;
+            for (uint32_t i = 0; i < nb; i++) {
+                uint64_t sum = (uint64_t)un[j + i] + (uint64_t)vn[i] + carry;
+                un[j + i] = (uint32_t)sum;
+                carry = sum >> 32;
+            }
+            un[j + nb] += (uint32_t)carry;
+        } else {
+            un[j + nb] -= (uint32_t)borrow;
+        }
+        q[j] = (uint32_t)q_hat;
+    }
+
+    uint32_t nq = m + 1;
     while (nq > 0 && q[nq - 1] == 0) nq--;
     *nq_out = nq;
 
-    for (uint32_t i = 0; i < n_rem; i++) r[i] = rem[i];
-    *nr_out = n_rem;
+    // Unnormalize remainder
+    if (shift == 0) {
+        for (uint32_t i = 0; i < nb; i++) r[i] = un[i];
+    } else {
+        for (uint32_t i = 0; i < nb; i++) {
+            r[i] = (un[i] >> shift) | (un[i + 1] << (32 - shift));
+        }
+    }
+    uint32_t nr = nb;
+    while (nr > 0 && r[nr - 1] == 0) nr--;
+    *nr_out = nr;
 }
 
 intptr_t bignum_quotient(intptr_t x, intptr_t y) {
