@@ -117,8 +117,13 @@ intptr_t forward(intptr_t val) {
     
     // Copy header + payload (up to alloc_size) to Old Gen
     uint8_t* target_addr = old_gen_active_free;
-    for (uint64_t i = 0; i < total_object_size; i++) {
-        target_addr[i] = ((uint8_t*)old_hdr_ptr)[i];
+    if (__builtin_expect(total_object_size == 24, 1)) {
+        uint64_t* dst64 = (uint64_t*)target_addr;
+        dst64[0] = old_hdr_ptr[0];
+        dst64[1] = old_hdr_ptr[1];
+        dst64[2] = old_hdr_ptr[2];
+    } else {
+        memcpy(target_addr, old_hdr_ptr, total_object_size);
     }
     old_gen_active_free += total_object_size;
     if (gc_debug == 1) {
@@ -710,7 +715,11 @@ void scheme_collect_garbage_internal() {
                     fprintf(stderr, "[GC] Thread %p: %.0f%% of %s moved to old gen\n", t, percent_moved, nursery_str);
                 }
                 
-                if (percent_moved > 30.0) {
+                uint64_t max_allowed_nursery = 64ULL * 1024 * 1024;
+                if (old_gen_size / 8 < max_allowed_nursery) {
+                    max_allowed_nursery = old_gen_size / 8;
+                }
+                if (percent_moved > 30.0 && nursery_sz * 2 <= max_allowed_nursery) {
                     t->consecutive_high_promotions++;
                     if (t->consecutive_high_promotions >= 2) {
                         uint64_t new_nursery_size = nursery_sz * 2;
