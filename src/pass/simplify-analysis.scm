@@ -712,9 +712,12 @@
                             (op2-fl (if (type-subtype? t2 type-integer) (list 'IntegerToFlonum op2) op2)))
                         (let ((spec (specialize-flonum-op name op1-fl op2-fl)))
                           (if spec spec (list 'App op operands)))))
-                     (else
+                     ((and (type-subtype? t1 type-integer)
+                           (type-subtype? t2 type-integer))
                       (let ((spec (specialize-fixnum-op name op1 op2)))
-                        (if spec spec (list 'App op operands)))))))
+                        (if spec spec (list 'App op operands))))
+                     (else
+                      (list 'App op operands)))))
 
                 ;; Standard Library Math/Comparison Reduction (Arity folding)
                 ((and (pair? op) (eq? (car op) 'Var)

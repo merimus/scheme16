@@ -128,6 +128,10 @@
 (assert-equal (- 5.0) -5.0 "unary - on flonum")
 (assert-equal (exact (round 0.0)) 0 "exact round 0.0 is 0")
 (assert-equal (exact (round 255.0)) 255 "exact round 255.0 is 255")
+(assert-equal (number->string (make-rectangular 1.5 2.5)) "1.5+2.5i" "number->string on complex")
+(assert-equal (number->string (make-rectangular 1.5 -2.5)) "1.5-2.5i" "number->string on complex negative imag")
+(assert-equal (real-part (* (make-rectangular 1.0 2.0) (make-rectangular 3.0 4.0))) -5.0 "complex * real part")
+(assert-equal (imag-part (* (make-rectangular 1.0 2.0) (make-rectangular 3.0 4.0))) 10.0 "complex * imag part")
 
 (newline)
 (display "Summary: ")

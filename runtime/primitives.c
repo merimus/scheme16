@@ -571,6 +571,27 @@ intptr_t scheme_flonum_p(intptr_t x) {
 }
 
 intptr_t scheme_integer_to_flonum(intptr_t x) {
+    if ((x & 7) == 0) {
+        long val = x >> 3;
+        return allocate_flonum((double)val, 0);
+    }
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = *(uint64_t*)((uint8_t*)(x - HEAP_PTR_TAG) - 8);
+        uint8_t type = (header & HEAP_TYPE_MASK);
+        if (type == TYPE_FLONUM) {
+            return x;
+        }
+        if (type == TYPE_BIGNUM) {
+            int64_t sign = bignum_sign(x);
+            uint32_t count = bignum_limb_count(x);
+            uint32_t* limbs = bignum_limbs(x);
+            double res = 0.0;
+            for (int i = (int)count - 1; i >= 0; i--) {
+                res = res * 4294967296.0 + (double)limbs[i];
+            }
+            return allocate_flonum((sign < 0) ? -res : res, 0);
+        }
+    }
     long val = x >> 3;
     return allocate_flonum((double)val, 0);
 }

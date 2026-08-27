@@ -377,10 +377,10 @@
   (let ((radix (if (null? opt-radix) 10 (car opt-radix))))
     (cond
       ((flonum? n) (flonum->string n))
-      ((and (= radix 10) (= n -1152921504606846976)) "-1152921504606846976")
-      ((= n 0) "0")
-      ((< n 0) (string-append "-" (number->string (- 0 n) radix)))
-      (else
+      ((and (integer? n) (and (= radix 10) (= n -1152921504606846976))) "-1152921504606846976")
+      ((and (integer? n) (= n 0)) "0")
+      ((and (integer? n) (< n 0)) (string-append "-" (number->string (- 0 n) radix)))
+      ((integer? n)
        (letrec ((digit->char (lambda (d)
                                (if (< d 10)
                                    (integer->char (+ 48 d))
@@ -390,7 +390,21 @@
                             (list->string acc)
                             (loop (quotient x radix)
                                   (cons (digit->char (remainder x radix)) acc))))))
-         (loop n '()))))))
+         (loop n '())))
+      ((and (%heap-ptr? n) (%bin= (heap-object-type n) 8))
+       (string-append (number->string (numerator n) radix) "/" (number->string (denominator n) radix)))
+      ((and (%heap-ptr? n) (%bin= (heap-object-type n) 9))
+       (let ((r (real-part n))
+             (i (imag-part n)))
+         (string-append (number->string r radix)
+                        (if (or (and (integer? i) (>= i 0))
+                                (and (flonum? i) (fl>= i 0.0)))
+                            "+"
+                            "")
+                        (number->string i radix)
+                        "i")))
+      (else
+       (error "number->string expects a number" n)))))
 
 
 
@@ -1103,6 +1117,22 @@
          ((integer? x) (display (number->string x) p))
          ((symbol? x) (display (symbol->string x) p))
          ((flonum? x) (display (flonum->string x) p))
+         ((rational? x)
+          (begin
+            (display (numerator x) p)
+            (write-char (integer->char 47) p)
+            (display (denominator x) p)))
+         ((complex? x)
+          (let ((r (real-part x))
+                (i (imag-part x)))
+            (begin
+              (display r p)
+              (if (or (and (integer? i) (>= i 0))
+                      (and (flonum? i) (fl>= i 0.0)))
+                  (write-char (integer->char 43) p)
+                  (void))
+              (display i p)
+              (write-char (integer->char 105) p))))
          ((eof-object? x) (begin
                             (write-char (integer->char 35) p)
                             (write-char (integer->char 60) p)
