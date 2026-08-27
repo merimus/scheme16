@@ -36,9 +36,21 @@ volatile int old_gen_resize_pending = 0;
 uint64_t gc_cycle_count = 0;
 volatile int gc_debug = -1;
 
-void scheme_remembered_set_overflow(void) {
-    fprintf(stderr, "Fatal: Remembered set overflow! capacity = %ld\n", (long)remembered_set_capacity);
-    exit(1);
+void scheme_remembered_set_overflow(intptr_t* slot) {
+    intptr_t new_cap = remembered_set_capacity * 2;
+    if (new_cap < 1048576) new_cap = 1048576;
+    intptr_t** new_set = (intptr_t**)realloc(remembered_set, new_cap * sizeof(intptr_t*));
+    if (!new_set) {
+        fprintf(stderr, "Fatal: Out of memory growing remembered set to %ld entries\n", (long)new_cap);
+        exit(1);
+    }
+    remembered_set = new_set;
+    remembered_set_capacity = new_cap;
+    thread_t* self = current_thread_descriptor;
+    if (self) {
+        self->remembered_set_base = remembered_set;
+    }
+    remembered_set[remembered_set_count++] = slot;
 }
 
 int is_in_nursery(void* ptr) {

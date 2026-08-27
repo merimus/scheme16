@@ -244,6 +244,7 @@
              
              ;; Overflow handler
              (list 'label label-overflow)
+             (list 'movq slot-reg '%rdi)
              '(movq %rsp %r12)
              '(andq (imm -16) %rsp)
              '(call "scheme_remembered_set_overflow")

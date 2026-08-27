@@ -468,8 +468,14 @@
          res))
 
     (define (emit-anf-app-args-setup-lir args tail? env si ctx)
-      (let ((arg-count (length args)))
-        (if tail?
+      (let* ((arg-count (length args))
+             (caller-stack-args (if (and (codegen-context-current-proc ctx)
+                                         (pair? (cdr (codegen-context-current-proc ctx))))
+                                    (cadr (codegen-context-current-proc ctx))
+                                    0))
+             (callee-stack-args (max 0 (- arg-count 6)))
+             (safe-tail? (and tail? (<= callee-stack-args caller-stack-args))))
+        (if safe-tail?
             (let* ((temp-si si)
                    (excess-eval
                     (let loop ((idx 6) (current-si temp-si) (acc '()))
@@ -536,25 +542,20 @@
                                                 (or (eq? (car val-expr) 'Lambda)
                                                     (eq? (car val-expr) 'LambdaRest)
                                                     (eq? (car val-expr) 'MakeClosure)))
-                                           (let* ((l-fvs (remove-duplicates
-                                                          (cond
-                                                            ((eq? (car val-expr) 'Lambda)
-                                                             (cadddr val-expr))
-                                                            ((eq? (car val-expr) 'LambdaRest)
-                                                             (car (cddddr val-expr)))
-                                                            ((eq? (car val-expr) 'MakeClosure)
-                                                             (map cadr (caddr val-expr)))
-                                                            (else '()))))
-                                                   (filtered-fvs (filter (lambda (fv)
-                                                                           (let ((b (assq fv letrec-env)))
-                                                                             (not (and b (memq (cadr b) '(local-proc static-link-proc global-proc))))))
-                                                                         l-fvs)))
+                                           (let* ((l-fvs (cond
+                                                           ((eq? (car val-expr) 'Lambda)
+                                                            (cadddr val-expr))
+                                                           ((eq? (car val-expr) 'LambdaRest)
+                                                            (car (cddddr val-expr)))
+                                                           ((eq? (car val-expr) 'MakeClosure)
+                                                            (map cadr (caddr val-expr)))
+                                                           (else '()))))
                                              (letrec ((find-idx (lambda (fvs idx)
                                                                   (cond
                                                                     ((null? fvs) #f)
                                                                     ((eq? (car fvs) new-var) idx)
                                                                     (else (find-idx (cdr fvs) (+ idx 1)))))))
-                                               (let ((fv-idx (find-idx filtered-fvs 0)))
+                                               (let ((fv-idx (find-idx l-fvs 0)))
                                                  (if fv-idx
                                                      (let ((fv-stack-offset (caddr (assq new-var letrec-env)))
                                                            (var-stack-offset (caddr (assq var letrec-env))))

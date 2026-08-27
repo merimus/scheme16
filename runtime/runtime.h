@@ -150,7 +150,7 @@ int is_heap_ptr(intptr_t val);
 int is_char(intptr_t val);
 void register_thread(thread_t* t);
 void deregister_thread(thread_t* t);
-void scheme_remembered_set_overflow(void);
+void scheme_remembered_set_overflow(intptr_t* slot);
 void print_value(intptr_t val);
 intptr_t call_scheme_procedure(intptr_t proc_val);
 

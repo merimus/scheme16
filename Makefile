@@ -11,25 +11,7 @@ COMPILER_OLD_GEN_SIZE ?= 2147483648
 COMPILER_MAX_OLD_GEN_SIZE ?= 8589934592
 COMPILER_NURSERY_SIZE ?= 536870912
 
-COMPILER_SOURCES = src/compile.scm \
-                   src/parse.scm \
-                   src/box-convert.scm \
-                   src/pass-manager.scm \
-                   src/simplify.scm \
-                   src/type-inference.scm \
-                   src/anf.scm \
-                   src/analysis.scm \
-                   src/codegen.scm \
-                   src/macro.scm \
-                   src/scheme16/library.scm \
-                   src/codegen/dsl.scm \
-                   src/codegen/stackmap.scm \
-                    src/codegen/lir.scm \
-                    src/closure.scm \
-                    src/contify.scm \
-                    src/codegen/ast-lir.scm \
-                    src/scheme/base.scm \
-                    src/scheme/base.sld
+COMPILER_SOURCES := $(shell find src -type f \( -name "*.scm" -o -name "*.sld" \))
 
 CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
                lazy process-context records file exceptions read write \

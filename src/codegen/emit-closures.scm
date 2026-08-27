@@ -128,6 +128,12 @@
   (match expr
     (('ClosureCall closure-expr args)
      (let* ((arg-count (length args))
+            (caller-stack-args (if (and (codegen-context-current-proc ctx)
+                                        (pair? (cdr (codegen-context-current-proc ctx))))
+                                   (cadr (codegen-context-current-proc ctx))
+                                   0))
+            (callee-stack-args (max 0 (- arg-count 6)))
+            (effective-tail? (and tail? (<= callee-stack-args caller-stack-args)))
             (label-continuation (gensym))
             (label-ret (gensym))
             (label-err (gensym))
@@ -138,7 +144,7 @@
             (arg-count-for-stackmap (if (> arg-count 6) (- arg-count 6) 0)))
        (let ((a1 (expr->lir closure-expr env si ctx #f))
              (a2 (list '(movq %rax %r10)))
-             (a3 (emit-anf-app-args-setup-lir args tail? env si ctx))
+             (a3 (emit-anf-app-args-setup-lir args effective-tail? env si ctx))
              (a4 (append
                    (list '(movq %r10 %rax)
                          '(andq (imm 7) %rax)
@@ -150,7 +156,7 @@
                          (list 'je label-continuation)
                          '(cmpq (imm 14) %rax)
                          (list 'je label-continuation))
-                   (if tail?
+                   (if effective-tail?
                        (list (list 'movq (list 'imm (* arg-count 8)) '%rax)
                              '(movq %rbp %rsp)
                              '(popq %rbp)
@@ -179,17 +185,22 @@
   (match expr
     (('App proc args)
      (let* ((arg-count (length args))
+            (caller-stack-args (if (and (codegen-context-current-proc ctx)
+                                        (pair? (cdr (codegen-context-current-proc ctx))))
+                                   (cadr (codegen-context-current-proc ctx))
+                                   0))
+            (callee-stack-args (max 0 (- arg-count 6)))
             (label-continuation (gensym))
             (label-done (gensym))
             (label-ret (gensym))
             (label-err (gensym))
             (current-frame-size-in-words-box (codegen-context-frame-size ctx))
             (stackmaps-box (codegen-context-stackmaps ctx))
-            (tail? (if (and tail? (eq? (car proc) 'Var))
-                       (let ((b (assq (cadr proc) env)))
-                         (if (and b (eq? (cadr b) 'local-proc))
-                             #f
-                             tail?))
+            (tail? (if (or (> callee-stack-args caller-stack-args)
+                           (and tail? (eq? (car proc) 'Var)
+                                (let ((b (assq (cadr proc) env)))
+                                  (and b (eq? (cadr b) 'local-proc)))))
+                       #f
                        tail?)))
        (cond
          ((and (eq? (car proc) 'Var)

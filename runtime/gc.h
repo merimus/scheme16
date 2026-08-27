@@ -35,7 +35,7 @@ extern volatile int old_gen_resize_pending;
 extern uint64_t gc_cycle_count;
 extern volatile int gc_debug;
 
-void scheme_remembered_set_overflow(void);
+void scheme_remembered_set_overflow(intptr_t* slot);
 
 // Helper & forwarding functions
 int is_in_nursery(void* ptr);

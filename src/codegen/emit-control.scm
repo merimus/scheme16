@@ -7,6 +7,8 @@
             (unboxed (car partitioned))
             (boxed (cdr partitioned))
             (sorted-bindings (append boxed unboxed))
+            (frame-size-box (codegen-context-frame-size ctx))
+            (saved-unboxed (cadr frame-size-box))
             (env-res (construct-letrec-env-lir sorted-bindings env si expr ctx))
             (let-env (car env-res))
             (next-si (cadr env-res))
@@ -14,9 +16,11 @@
        (let loop ((bs sorted-bindings) (current-si si) (acc '()))
          (match bs
            ('()
-            (append acc
-                    (expr->lir body let-env next-si ctx tail?)
-                    (emit-clear-slots-lir si (quotient (- si next-si) 8))))
+            (let ((body-lir (expr->lir body let-env next-si ctx tail?)))
+              (set-car! (cdr frame-size-box) saved-unboxed)
+              (append acc
+                      body-lir
+                      (emit-clear-slots-lir si (quotient (- si next-si) 8)))))
            (((var val) . rest-bs)
             (if (optimized-lambda? val)
                 (let ((lbl (caddr (assq var let-env))))
@@ -47,15 +51,19 @@
             (unboxed (car partitioned))
             (boxed (cdr partitioned))
             (sorted-bindings (append boxed unboxed))
+            (frame-size-box (codegen-context-frame-size ctx))
+            (saved-unboxed (cadr frame-size-box))
             (env-res (construct-letrec-env-lir sorted-bindings env si expr ctx))
             (letrec-env (car env-res))
             (next-si (cadr env-res))
             (optimized (caddr env-res)))
        (letrec ((loop (lambda (bs evaluated-bindings current-si acc)
                         (if (null? bs)
-                            (append acc
-                                    (expr->lir body letrec-env next-si ctx tail?)
-                                    (emit-clear-slots-lir si (quotient (- si next-si) 8)))
+                            (let ((body-lir (expr->lir body letrec-env next-si ctx tail?)))
+                              (set-car! (cdr frame-size-box) saved-unboxed)
+                              (append acc
+                                      body-lir
+                                      (emit-clear-slots-lir si (quotient (- si next-si) 8))))
                             (let* ((b (car bs))
                                    (var (car b))
                                    (val-expr (cadr b)))
@@ -76,7 +84,7 @@
                                     val-expr letrec-env next-si ctx lbl)
                                    (loop (cdr bs) evaluated-bindings current-si acc)))
                                 (else
-                                 (let ((val-lir (expr->lir val-expr letrec-env current-si ctx #f))
+                                 (let ((val-lir (expr->lir val-expr letrec-env next-si ctx #f))
                                        (store-lir (cond
                                                     ((variable-unboxed-fixnum? var)
                                                      (list (list 'comment (string-append "store unboxed letrec fixnum var '" (symbol->string var) "' to stack slot " (number->string current-si)))
