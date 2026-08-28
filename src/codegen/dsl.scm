@@ -57,24 +57,36 @@
             (display "$" port)
             (display-tagged-int (cadr op) port))
            ((eq? (car op) 'offset)
-            (display (cadr op) port)
-            (display "(" port)
-            (display (caddr op) port)
-            (if (not (null? (cdddr op)))
-                (begin
-                  (display "," port)
-                  (display (car (cdddr op)) port)
-                  (if (not (null? (cdr (cdddr op))))
-                      (begin
-                        (display "," port)
-                        (display (cadr (cdddr op)) port))
-                      #f))
-                #f)
-            (display ")" port))
+            (let ((args (cdr op)))
+              (cond
+                ((null? args) (display "0" port))
+                ((null? (cdr args))
+                 (display (car args) port))
+                ((null? (cddr args))
+                 (display (car args) port)
+                 (display "(" port)
+                 (display (cadr args) port)
+                 (display ")" port))
+                ((null? (cdddr args))
+                 (display (car args) port)
+                 (display "(" port)
+                 (display (cadr args) port)
+                 (display "," port)
+                 (display (caddr args) port)
+                 (display ")" port))
+                (else
+                 (display (car args) port)
+                 (display "(" port)
+                 (display (cadr args) port)
+                 (display "," port)
+                 (display (caddr args) port)
+                 (display "," port)
+                 (display (car (cdddr args)) port)
+                 (display ")" port)))))
            (else
             (error "Unknown operand list structure" op))))
         (else
-         (error "Invalid operand type" op))))
+         (error "Invalid operand type" (list 'op op)))))
 
     (define (get-imm-val op)
       (cond
@@ -174,10 +186,10 @@
                                    (lambda (op reg)
                                      (cond
                                        ((eq? op reg) #t)
-                                       ((and (list? op) (not (null? op)))
-                                        (cond
-                                          ((eq? (car op) 'offset) (eq? (caddr op) reg))
-                                          (else #f)))
+                                       ((and (pair? op) (eq? (car op) 'offset))
+                                        (and (pair? (cdr op))
+                                             (pair? (cddr op))
+                                             (eq? (caddr op) reg)))
                                        (else #f))))
                                  (check-reg
                                    (lambda (reg)

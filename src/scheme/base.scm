@@ -1423,17 +1423,22 @@
          (bv (make-bytevector k c)))
     (%bytevector-slice->string bv 0 k)))
 
+(define (string-copy! to at from . opt-args)
+  (let* ((from-len (string-length from))
+         (start (if (null? opt-args) 0 (car opt-args)))
+         (end (if (or (null? opt-args) (null? (cdr opt-args))) from-len (cadr opt-args))))
+    (%bytevector-copy! to at from start end)))
+
 (define (string-append . args)
-  (let ((p (open-output-string)))
-    (letrec ((loop (lambda (lst)
-                     (if (null? lst)
-                         (let ((res (get-output-string p)))
-                           (close-port p)
-                           res)
-                         (begin
-                           (write-string (car lst) p)
-                           (loop (cdr lst)))))))
-      (loop args))))
+  (cond
+    ((null? args) "")
+    ((null? (cdr args)) (car args))
+    ((null? (cddr args)) (%string-append (car args) (cadr args)))
+    (else
+     (let loop ((curr (car args)) (rest (cdr args)))
+       (if (null? rest)
+           curr
+           (loop (%string-append curr (car rest)) (cdr rest)))))))
 
 (define (string-ref-int str idx)
   (string-ref-int str idx))

@@ -166,8 +166,8 @@
               (let ((sites-assembly-data
                      (map (lambda (site)
                             (let ((id (car site))
-                                  (proc-sym (cadr site))
-                                  (type-sym (cddr site)))
+                                  (proc-sym (if (and (pair? (cdr site)) (symbol? (cadr site))) (cadr site) 'scheme_entry))
+                                  (type-sym (if (symbol? (cddr site)) (cddr site) 'unknown)))
                               ;; Register strings
                               (let ((proc-lbl (letrec ((loop (lambda (lst)
                                                                (cond

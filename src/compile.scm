@@ -175,7 +175,16 @@
               (let ((wrapped `(letrec ((+ (lambda (a b) (%bin+ a b)))
                                        (- (lambda (a b) (%bin- a b)))
                                        (* (lambda (a b) (%bin* a b)))
-                                       (string-append (lambda (a b) (%string-append a b)))
+                                       (string-append (lambda args
+                                                         (cond
+                                                           ((null? args) "")
+                                                           ((null? (cdr args)) (car args))
+                                                           ((null? (cddr args)) (%string-append (car args) (cadr args)))
+                                                           (else
+                                                            (let loop ((curr (car args)) (rest (cdr args)))
+                                                              (if (null? rest)
+                                                                  curr
+                                                                  (loop (%string-append curr (car rest)) (cdr rest))))))))
                                        (= (lambda (a b) (%bin= a b)))
                                        (< (lambda (a b) (%bin< a b)))
                                        (> (lambda (a b) (%bin> a b)))
@@ -390,23 +399,9 @@
                                        (port-write-pos (lambda (p) (port-field-ref p 8)))
                                        (set-port-write-pos! (lambda (p val) (port-field-set! p 8 val)))
                                        (bytevector-copy! (lambda (to at from start end)
-                                                           (letrec ((loop (lambda (i)
-                                                                            (if (< i end)
-                                                                                (begin
-                                                                                  (bytevector-u8-set! to (+ at (- i start)) (bytevector-u8-ref from i))
-                                                                                  (loop (+ i 1)))
-                                                                                (void)))))
-                                                             (loop start))))
+                                                           (%bytevector-copy! to at from start end)))
                                        (bytevector-slice->string (lambda (bv start end)
-                                                                   (letrec ((loop (lambda (s e)
-                                                                                    (let ((len (- e s)))
-                                                                                      (cond
-                                                                                        ((<= len 0) "")
-                                                                                        ((= len 1) (code->string (bytevector-u8-ref bv s)))
-                                                                                        (else
-                                                                                         (let ((mid (+ s (quotient len 2))))
-                                                                                           (%string-append (loop s mid) (loop mid e)))))))))
-                                                                     (loop start end))))
+                                                                   (%bytevector-slice->string bv start end)))
                                        (open-input-string (lambda (str)
                                                             (make-port -1 #t #f "<string-input-port>" str 0 (string-length str) #f 0)))
                                        (open-output-string (lambda ()

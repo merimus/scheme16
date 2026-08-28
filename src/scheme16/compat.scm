@@ -1,6 +1,7 @@
 (define-library (scheme16 compat)
   (export string-ref-int code->string read-file gensym flonum? flonum->string flonum->integer
           %and %or %xor %not %ashift %bytevector-slice->string %symbol-hash
+          %string-append-multi %bytevector-copy!
           get-symbol-lineage register-symbol-lineage!
           fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=)
   (import (scheme base)
@@ -67,6 +68,12 @@
             (register-symbol-lineage! sym (car opt-prefix))
             #f)
         sym))
+
+    (define (%string-append-multi lst)
+      (apply string-append lst))
+
+    (define (%bytevector-copy! to at from start end)
+      (bytevector-copy! to at from start end))
 
     (define (%bytevector-slice->string bv start end)
       (letrec ((loop (lambda (s e)

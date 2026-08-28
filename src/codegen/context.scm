@@ -48,8 +48,11 @@
       (parent-cell codegen-context-parent-cell codegen-context-parent-cell-set!))
 
     (define (get-allocation-site-id type ctx)
-      (let ((proc-label (car (codegen-context-current-proc ctx)))
-            (sites-box (codegen-context-allocation-sites ctx)))
+      (let* ((curr (codegen-context-current-proc ctx))
+             (proc-label (if (and (pair? curr) (symbol? (car curr)))
+                             (car curr)
+                             'scheme_entry))
+             (sites-box (codegen-context-allocation-sites ctx)))
         (let ((sites (car sites-box)))
           (letrec ((loop (lambda (lst)
                            (cond

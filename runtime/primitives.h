@@ -14,8 +14,12 @@ void scheme_arity_error(intptr_t expected, intptr_t got);
 
 // String & Memory Primitives
 intptr_t scheme_string_append(intptr_t str1_val, intptr_t str2_val);
+intptr_t scheme_string_append_safepoint(intptr_t* str1_slot, intptr_t* str2_slot);
+intptr_t scheme_string_append_multi(intptr_t list_val);
+intptr_t scheme_bytevector_copy_bytes(intptr_t to_val, intptr_t at_val, intptr_t from_val, intptr_t start_val, intptr_t end_val);
 intptr_t scheme_code_to_string(intptr_t code_val);
 intptr_t scheme_bytevector_slice_to_string(intptr_t bv_val, intptr_t start_val, intptr_t end_val);
+intptr_t scheme_bytevector_slice_to_string_safepoint(intptr_t* bv_slot, intptr_t start_val, intptr_t end_val);
 intptr_t scheme_make_vector(intptr_t size, intptr_t init_val, uint64_t asid);
 intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, intptr_t asid);
 intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val, uint64_t asid);
