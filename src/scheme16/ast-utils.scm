@@ -61,10 +61,14 @@
           make-ast-make-closure ast-make-closure? ast-make-closure-label ast-make-closure-env-args
           make-ast-closure-call ast-closure-call? ast-closure-call-proc ast-closure-call-args
           make-ast-var ast-var? ast-var-name
-          parse-location-string)
+          parse-location-string
+          count-setvars
+          collect-mutated-vars
+          collect-captured-vars)
   (import (scheme base)
           (scheme list)
           (scheme cxr)
+          (srfi 1)
           (srfi 69))
   (begin
     (define (parse-location-string loc-str)
@@ -295,4 +299,95 @@
     (define (make-ast-var name) (list 'Var name))
     (define (ast-var? node) (and (pair? node) (eq? (car node) 'Var)))
     (define (ast-var-name node) (cadr node))
+
+    ;; --- Mutated & SetVar Analysis ---
+    (define (count-setvars ast)
+      (let ((counts '()))
+        (letrec ((add-count! (lambda (var)
+                               (let ((pair (assq var counts)))
+                                 (if pair
+                                     (set-cdr! pair (+ (cdr pair) 1))
+                                     (set! counts (cons (cons var 1) counts))))))
+                 (rec (lambda (node)
+                        (cond
+                          ((not (pair? node)) #f)
+                          (else
+                           (let ((tag (car node)))
+                             (cond
+                               ((or (eq? tag 'Lit) (eq? tag 'Quote) (eq? tag 'LitSym) (eq? tag 'LitStr)) #f)
+                               ((eq? tag 'SetVar)
+                                (add-count! (cadr node))
+                                (rec (caddr node)))
+                               ((eq? tag 'Let)
+                                (for-each (lambda (b) (rec (cadr b))) (cadr node))
+                                (rec (caddr node)))
+                               ((eq? tag 'Letrec)
+                                (for-each (lambda (b) (rec (cadr b))) (cadr node))
+                                (rec (caddr node)))
+                               ((eq? tag 'Lambda)
+                                (rec (caddr node)))
+                               ((eq? tag 'LambdaRest)
+                                (rec (cadddr node)))
+                               ((eq? tag 'App)
+                                (rec (cadr node))
+                                (for-each rec (caddr node)))
+                               (else
+                                (rec (car node))
+                                (rec (cdr node))))))))))
+          (rec ast)
+          counts)))
+
+    (define (collect-mutated-vars ast . opt-globals)
+      (let* ((globals (if (null? opt-globals) '() (car opt-globals)))
+             (init-globals (if (and (pair? ast) (eq? (car ast) 'Program))
+                               (filter (lambda (b)
+                                         (and (pair? (cadr b))
+                                              (not (eq? (car (cadr b)) 'Void))))
+                                       (cadr ast))
+                               '()))
+             (init-global-names (map car init-globals))
+             (counts (count-setvars ast)))
+        (let loop ((entries counts) (mutated '()))
+          (if (null? entries)
+              mutated
+              (let* ((entry (car entries))
+                     (var (car entry))
+                     (count (cdr entry))
+                     (is-global? (memq var globals))
+                     (has-init? (memq var init-global-names)))
+                (if (or (and is-global? (if has-init? (> count 0) (> count 1)))
+                        (and (not is-global?) (> count 0)))
+                    (loop (cdr entries) (cons var mutated))
+                    (loop (cdr entries) mutated)))))))
+
+    ;; --- Free Variable Capture Analysis ---
+    (define (collect-captured-vars ast)
+      (let ((captured '()))
+        (define (rec node)
+          (cond
+            ((not (pair? node)) #f)
+            ((symbol? (car node))
+             (let ((tag (car node)))
+               (cond
+                 ((memq tag '(Lambda LambdaRest))
+                  (set! captured (append (lambda-free-vars node) captured))
+                  (rec (caddr node)))
+                 ((eq? tag 'MakeClosure)
+                  (let ((fv-syms (map cadr (caddr node))))
+                    (set! captured (append fv-syms captured))))
+                 ((eq? tag 'Program)
+                  (for-each (lambda (b) (rec (cadr b))) (cadr node))
+                  (rec (caddr node))
+                  (for-each rec (cadddr node)))
+                 ((eq? tag 'LambdaLabel)
+                  (rec (ast-lambda-label-body node)))
+                 ((eq? tag 'LambdaRestLabel)
+                  (rec (ast-lambda-rest-label-body node)))
+                 (else
+                  (for-each rec (cdr node))))))
+            (else
+             (rec (car node))
+             (rec (cdr node)))))
+        (rec ast)
+        (remove-duplicates captured)))
   ))

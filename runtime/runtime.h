@@ -59,6 +59,14 @@ register uint8_t* r14 asm("r14");
 #define TYPE_BIGNUM        13
 #define TYPE_DOWNWARD_CONTINUATION 14
 
+// Scheme immediate values
+#define SCHEME_FALSE_VAL   ((intptr_t)0x2F) // 47:  #f
+#define SCHEME_TRUE_VAL    ((intptr_t)0x6F) // 111: #t
+#define SCHEME_NIL_VAL     ((intptr_t)0x13) // 19:  '()
+#define SCHEME_VOID_VAL    ((intptr_t)0x4F) // 79:  #<void>
+#define SCHEME_EOF_VAL     ((intptr_t)0x3F) // 63:  #<eof>
+#define SCHEME_FLONUM_HDR  ((uint64_t)134)  // (8 << 4) | TYPE_FLONUM = 128 + 6 = 134
+
 typedef enum {
     THREAD_RUNNING,
     THREAD_SUSPEND_PENDING,
@@ -98,6 +106,12 @@ typedef struct {
     intptr_t c_saved_r12;
     intptr_t c_saved_r13;
 } thread_t;
+
+_Static_assert(offsetof(thread_t, last_scheme_rbp) == 96, "thread_t.last_scheme_rbp offset must be 96");
+_Static_assert(offsetof(thread_t, saved_rbx) == 128, "thread_t.saved_rbx offset must be 128");
+_Static_assert(offsetof(thread_t, saved_r12) == 136, "thread_t.saved_r12 offset must be 136");
+_Static_assert(offsetof(thread_t, saved_r13) == 144, "thread_t.saved_r13 offset must be 144");
+_Static_assert(offsetof(thread_t, blocking_c_call_return_address) == 152, "thread_t.blocking_c_call_return_address offset must be 152");
 
 typedef struct symbol_entry {
     const char* name;

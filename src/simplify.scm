@@ -7,6 +7,7 @@
           (srfi 1)
           (srfi 69)
           (scheme16 compat)
+          (scheme16 ast-utils)
           (scheme process-context)
           (type-inference))
   (begin

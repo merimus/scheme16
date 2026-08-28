@@ -1,5 +1,6 @@
 #include "runtime.h"
 #include "threads.h"
+#include "gc.h"
 #include "stackmap.h"
 #include "validator.h"
 
@@ -12,13 +13,6 @@ sem_t suspend_ack_sem;
 pthread_mutex_t resume_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t resume_cond = PTHREAD_COND_INITIALIZER;
 volatile int gc_in_progress = 0;
-
-static void refresh_nursery_registers(thread_t* self) {
-    if (self == current_thread_descriptor) {
-        r15 = self->nursery_free;
-        r14 = nursery_end_effective;
-    }
-}
 
 void register_thread(thread_t* t) {
     scheme_enter_blocking_call();
@@ -310,10 +304,14 @@ intptr_t scheme_thread_make(intptr_t thunk, uint64_t asid) {
     }
     
     thread_t* t = calloc(1, sizeof(thread_t));
+    if (!t) {
+        fprintf(stderr, "Fatal: Out of memory in thread allocation!\n");
+        exit(1);
+    }
     t->sys_thread = 0;
     t->state = THREAD_SUSPENDED;
     t->thunk = thunk;
-    t->result = 47;
+    t->result = SCHEME_FALSE_VAL;
     t->stack_bottom = NULL;
     t->saved_rbp = NULL;
     t->saved_rsp = NULL;
@@ -322,8 +320,8 @@ intptr_t scheme_thread_make(intptr_t thunk, uint64_t asid) {
     t->saved_r12 = 0;
     t->saved_r13 = 0;
     t->blocking_c_call_return_address = NULL;
-    t->exception_handler = 47; // #f
-    t->active_wind_handlers = 19; // '()
+    t->exception_handler = SCHEME_FALSE_VAL;
+    t->active_wind_handlers = SCHEME_NIL_VAL;
     t->last_seen_gc_cycle = gc_cycle_count;
     
     register_thread(t);
@@ -347,7 +345,7 @@ intptr_t scheme_thread_start(intptr_t thread_obj) {
 
 intptr_t scheme_thread_yield() {
     sched_yield();
-    return 79;
+    return SCHEME_VOID_VAL;
 }
 
 intptr_t scheme_thread_join(intptr_t thread_obj) {
@@ -381,6 +379,10 @@ intptr_t scheme_mutex_make(uint64_t asid) {
     }
     
     pthread_mutex_t* m = malloc(sizeof(pthread_mutex_t));
+    if (!m) {
+        fprintf(stderr, "Fatal: Out of memory in mutex allocation!\n");
+        exit(1);
+    }
     pthread_mutex_init(m, NULL);
     
     *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_MUTEX | (asid << 36);
@@ -395,17 +397,21 @@ intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
     scheme_enter_blocking_call();
     pthread_mutex_lock(m);
     scheme_exit_blocking_call();
-    return 111;
+    return SCHEME_TRUE_VAL;
 }
 
 intptr_t scheme_mutex_unlock(intptr_t mutex_obj) {
     pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
     pthread_mutex_unlock(m);
-    return 111;
+    return SCHEME_TRUE_VAL;
 }
 
 intptr_t scheme_sys_condvar_make(uint64_t asid) {
     pthread_cond_t* cv = malloc(sizeof(pthread_cond_t));
+    if (!cv) {
+        fprintf(stderr, "Fatal: Out of memory in condvar allocation!\n");
+        exit(1);
+    }
     pthread_cond_init(cv, NULL);
     
     uint8_t* free_ptr = r15;
@@ -426,17 +432,17 @@ intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
     scheme_enter_blocking_call();
     pthread_cond_wait(cv, m);
     scheme_exit_blocking_call();
-    return 111;
+    return SCHEME_TRUE_VAL;
 }
 
 intptr_t scheme_sys_condvar_signal(intptr_t cond_obj) {
     pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
     pthread_cond_signal(cv);
-    return 111;
+    return SCHEME_TRUE_VAL;
 }
 
 intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj) {
     pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
     pthread_cond_broadcast(cv);
-    return 111;
+    return SCHEME_TRUE_VAL;
 }

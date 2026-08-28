@@ -83,36 +83,6 @@
                    sites-box
                    parent-lowered-mappings-box)))
         
-        (define (collect-captured-vars ast)
-          (let ((captured '()))
-            (define (rec node)
-              (cond
-                ((not (pair? node)) #f)
-                ((symbol? (car node))
-                 (let ((tag (car node)))
-                   (cond
-                     ((memq tag '(Lambda LambdaRest))
-                      (set! captured (append (lambda-free-vars node) captured))
-                      (rec (caddr node)))
-                     ((eq? tag 'MakeClosure)
-                      (let ((fv-syms (map cadr (caddr node))))
-                        (set! captured (append fv-syms captured))))
-                     ((eq? tag 'Program)
-                      (for-each (lambda (b) (rec (cadr b))) (cadr node))
-                      (rec (caddr node))
-                      (for-each rec (cadddr node)))
-                     ((eq? tag 'LambdaLabel)
-                      (rec (list-ref node 4)))
-                     ((eq? tag 'LambdaRestLabel)
-                      (rec (list-ref node 5)))
-                     (else
-                      (for-each rec (cdr node))))))
-                (else
-                 (rec (car node))
-                 (rec (cdr node)))))
-            (rec ast)
-            (remove-duplicates captured)))
-
         (define (emit-escaped-string-payload val)
           (let ((len (string-length val)))
             (letrec ((loop (lambda (i)

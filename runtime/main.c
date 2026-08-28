@@ -78,26 +78,6 @@ int main(int argc, char** argv) {
     prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
 #endif
     atexit(dump_heap_allocation_profile);
-    if (offsetof(thread_t, last_scheme_rbp) != 96) {
-        fprintf(stderr, "Fatal: thread_t offset of last_scheme_rbp is not 96, got %ld\n", offsetof(thread_t, last_scheme_rbp));
-        exit(1);
-    }
-    if (offsetof(thread_t, saved_rbx) != 128) {
-        fprintf(stderr, "Fatal: thread_t offset of saved_rbx is not 128, got %ld\n", offsetof(thread_t, saved_rbx));
-        exit(1);
-    }
-    if (offsetof(thread_t, saved_r12) != 136) {
-        fprintf(stderr, "Fatal: thread_t offset of saved_r12 is not 136, got %ld\n", offsetof(thread_t, saved_r12));
-        exit(1);
-    }
-    if (offsetof(thread_t, saved_r13) != 144) {
-        fprintf(stderr, "Fatal: thread_t offset of saved_r13 is not 144, got %ld\n", offsetof(thread_t, saved_r13));
-        exit(1);
-    }
-    if (offsetof(thread_t, blocking_c_call_return_address) != 152) {
-        fprintf(stderr, "Fatal: thread_t offset of blocking_c_call_return_address is not 152, got %ld\n", offsetof(thread_t, blocking_c_call_return_address));
-        exit(1);
-    }
     setbuf(stdout, NULL);
     global_argc = argc;
     global_argv = argv;
@@ -328,8 +308,10 @@ int main(int argc, char** argv) {
     }
 
     intptr_t val = safe_call_scheme_entry(scheme_entry, nursery_start, nursery_end_effective);
-    fprintf(stderr, "=== SCHEME ENTRY RETURNED: %ld (0x%lx) ===\n", (long)val, (unsigned long)val);
-    if (val != 79) {
+    if (getenv("SCHEME16_VERBOSE") && strcmp(getenv("SCHEME16_VERBOSE"), "1") == 0) {
+        fprintf(stderr, "=== SCHEME ENTRY RETURNED: %ld (0x%lx) ===\n", (long)val, (unsigned long)val);
+    }
+    if (val != SCHEME_VOID_VAL) {
         print_value(val);
         printf("\n");
     }

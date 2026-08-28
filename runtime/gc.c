@@ -158,7 +158,7 @@ void scheme_push_exception_handler(intptr_t handler) {
 
 void scheme_pop_exception_handler(void) {
     thread_t* self = current_thread_descriptor;
-    if (self->exception_handler != 47) { // not #f
+    if (self->exception_handler != SCHEME_FALSE_VAL) { // not #f
         intptr_t* payload = (intptr_t*)(self->exception_handler - 1);
         self->exception_handler = payload[1]; // cdr
     }
@@ -166,7 +166,7 @@ void scheme_pop_exception_handler(void) {
 
 intptr_t scheme_get_current_handler(void) {
     thread_t* self = current_thread_descriptor;
-    if (self->exception_handler == 47) return 47; // #f
+    if (self->exception_handler == SCHEME_FALSE_VAL) return SCHEME_FALSE_VAL; // #f
     intptr_t* payload = (intptr_t*)(self->exception_handler - 1);
     return payload[0]; // car
 }
@@ -445,7 +445,8 @@ static void format_bytes(char* buf, size_t buf_size, uint64_t bytes) {
     }
 }
 
-static void refresh_nursery_registers(thread_t* self) {
+void refresh_nursery_registers(thread_t* self) {
+    if (!self) return;
     nursery_start = self->nursery_start;
     nursery_end = self->nursery_end;
     uint64_t safety_margin = (nursery_end - nursery_start) / 8;
@@ -453,8 +454,10 @@ static void refresh_nursery_registers(thread_t* self) {
         safety_margin = 8 * 1024 * 1024;
     }
     nursery_end_effective = nursery_end - safety_margin;
-    asm volatile("movq %0, %%r15" : : "r"(nursery_start) : "memory");
-    asm volatile("movq %0, %%r14" : : "r"(nursery_end_effective) : "memory");
+    if (self == current_thread_descriptor) {
+        r15 = self->nursery_free;
+        r14 = nursery_end_effective;
+    }
 }
 
 void scheme_collect_garbage_internal() {
@@ -952,8 +955,8 @@ void scheme_collect_garbage_major() {
 }
 
 intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
-    int is_major = (type != get_symbol("minor") && type != 47);
-    int is_debug = (debug_val == 111);
+    int is_major = (type != get_symbol("minor") && type != SCHEME_FALSE_VAL);
+    int is_debug = (debug_val == SCHEME_TRUE_VAL);
     
     if (is_debug) {
         fprintf(stderr, "[GC-DEBUG] Manual GC Triggered: Type=%s, Debug=True\n", is_major ? "MAJOR" : "MINOR");
@@ -1024,5 +1027,5 @@ intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
         fprintf(stderr, "[GC-DEBUG] After GC: Nursery Used: %lu/%lu B, Old Gen Used: %lu/%lu B\n", 
                 (unsigned long)nursery_used, (unsigned long)nursery_size, (unsigned long)old_gen_used, (unsigned long)old_gen_total);
     }
-    return 19;
+    return SCHEME_VOID_VAL;
 }

@@ -1,41 +1,5 @@
 ;;; Alpha conversion and scope canonicalization pass
 
-(define (count-setvars ast)
-  (let ((counts '()))
-    (letrec ((add-count! (lambda (var)
-                           (let ((pair (assq var counts)))
-                             (if pair
-                                 (set-cdr! pair (+ (cdr pair) 1))
-                                 (set! counts (cons (cons var 1) counts))))))
-             (rec (lambda (node)
-                    (cond
-                      ((not (pair? node)) #f)
-                      (else
-                       (let ((tag (car node)))
-                         (cond
-                           ((or (eq? tag 'Lit) (eq? tag 'Quote) (eq? tag 'LitSym) (eq? tag 'LitStr)) #f)
-                           ((eq? tag 'SetVar)
-                            (add-count! (cadr node))
-                            (rec (caddr node)))
-                           ((eq? tag 'Let)
-                            (for-each (lambda (b) (rec (cadr b))) (cadr node))
-                            (rec (caddr node)))
-                           ((eq? tag 'Letrec)
-                            (for-each (lambda (b) (rec (cadr b))) (cadr node))
-                            (rec (caddr node)))
-                           ((eq? tag 'Lambda)
-                            (rec (caddr node)))
-                           ((eq? tag 'LambdaRest)
-                            (rec (cadddr node)))
-                           ((eq? tag 'App)
-                            (rec (cadr node))
-                            (for-each rec (caddr node)))
-                           (else
-                            (rec (car node))
-                            (rec (cdr node))))))))))
-      (rec ast)
-      counts)))
-
 (define (alpha-convert ast rename-map)
   (cond
     ((not (pair? ast)) ast)
@@ -105,26 +69,3 @@
                 (alpha-convert (cadddr ast) rename-map)))
          (else
           (cons tag (map (lambda (x) (alpha-convert x rename-map)) (cdr ast)))))))))
-
-(define (collect-mutated-vars ast . opt-globals)
-  (let* ((globals (if (null? opt-globals) '() (car opt-globals)))
-         (init-globals (if (and (pair? ast) (eq? (car ast) 'Program))
-                           (filter (lambda (b)
-                                     (and (pair? (cadr b))
-                                          (not (eq? (car (cadr b)) 'Void))))
-                                   (cadr ast))
-                           '()))
-         (init-global-names (map car init-globals))
-         (counts (count-setvars ast)))
-    (let loop ((entries counts) (mutated '()))
-      (if (null? entries)
-          mutated
-          (let* ((entry (car entries))
-                 (var (car entry))
-                 (count (cdr entry))
-                 (is-global? (memq var globals))
-                 (has-init? (memq var init-global-names)))
-            (if (or (and is-global? (if has-init? (> count 0) (> count 1)))
-                    (and (not is-global?) (> count 0)))
-                (loop (cdr entries) (cons var mutated))
-                (loop (cdr entries) mutated)))))))

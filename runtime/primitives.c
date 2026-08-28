@@ -26,6 +26,10 @@ static void initialize_symbol_hash_table(void) {
         uint32_t raw_hash = djb2_hash(symbol_names[i]);
         uint32_t h = raw_hash & (HASH_TABLE_SIZE - 1);
         symbol_entry_t* entry = malloc(sizeof(symbol_entry_t));
+        if (!entry) {
+            fprintf(stderr, "Fatal: Out of memory in initialize_symbol_hash_table!\n");
+            exit(1);
+        }
         entry->name = symbol_names[i];
         entry->hash = raw_hash;
         entry->symbol_val = (intptr_t)((i << 8) | 0x1F);
@@ -61,11 +65,19 @@ intptr_t get_symbol(const char* name) {
         exit(1);
     }
     char* name_copy = strdup(name);
+    if (!name_copy) {
+        fprintf(stderr, "Fatal: Out of memory in strdup in get_symbol!\n");
+        exit(1);
+    }
     dynamic_symbols[dynamic_symbols_count] = name_copy;
     intptr_t val = (intptr_t)(((static_symbol_count + dynamic_symbols_count) << 8) | 0x1F);
     dynamic_symbols_count++;
     
     symbol_entry_t* entry = malloc(sizeof(symbol_entry_t));
+    if (!entry) {
+        fprintf(stderr, "Fatal: Out of memory in malloc in get_symbol!\n");
+        exit(1);
+    }
     entry->name = name_copy;
     entry->hash = raw_hash;
     entry->symbol_val = val;
@@ -244,7 +256,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     long words = payload_bytes / 8;
     for (long i = 0; i < words; i++) {
-        payload[i] = 47; // #f
+        payload[i] = SCHEME_FALSE_VAL;
     }
 
     return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
@@ -609,7 +621,7 @@ intptr_t scheme_flonum_to_integer(intptr_t x) {
 }
 
 intptr_t scheme_command_line(void) {
-    intptr_t head = 19; // '()
+    intptr_t head = SCHEME_NIL_VAL;
     for (int i = global_argc - 1; i >= 0; i--) {
         intptr_t str_val = allocate_string(global_argv[i]);
         head = allocate_pair(str_val, head);
@@ -621,7 +633,7 @@ intptr_t scheme_get_environment_variable(intptr_t key_string_ptr) {
     char* key = (char*)(key_string_ptr & ~7);
     char* val = getenv(key);
     if (val == NULL) {
-        return 47; // #f
+        return SCHEME_FALSE_VAL;
     }
     return allocate_string(val);
 }
@@ -629,17 +641,17 @@ intptr_t scheme_get_environment_variable(intptr_t key_string_ptr) {
 intptr_t scheme_file_exists(intptr_t filename_ptr) {
     char* filename = (char*)(filename_ptr & ~7);
     if (access(filename, F_OK) == 0) {
-        return 111; // #t
+        return SCHEME_TRUE_VAL;
     }
-    return 47; // #f
+    return SCHEME_FALSE_VAL;
 }
 
 intptr_t scheme_delete_file(intptr_t filename_ptr) {
     char* filename = (char*)(filename_ptr & ~7);
     if (unlink(filename) == 0) {
-        return 111; // #t
+        return SCHEME_TRUE_VAL;
     }
-    return 47; // #f
+    return SCHEME_FALSE_VAL;
 }
 
 intptr_t scheme_gensym(void) {
@@ -740,13 +752,13 @@ intptr_t scheme_string_set_int(intptr_t str, intptr_t k, intptr_t char_code) {
         exit(1);
     }
     s[index] = val;
-    return 19; // void
+    return SCHEME_VOID_VAL;
 }
 
 intptr_t scheme_write_char_int(intptr_t code) {
     char c = (char)(code >> 3);
     putchar(c);
-    return 47; // #f
+    return SCHEME_FALSE_VAL;
 }
 
 intptr_t scheme_sys_open(intptr_t path_str, intptr_t flags, intptr_t mode) {
@@ -840,17 +852,17 @@ intptr_t scheme_sys_close(intptr_t fd_val) {
 }
 
 intptr_t scheme_string_equal(intptr_t s1, intptr_t s2) {
-    if (s1 == s2) return 111; // #t
-    if ((s1 & 7) != 1 || (s2 & 7) != 1) return 47; // #f
+    if (s1 == s2) return SCHEME_TRUE_VAL;
+    if ((s1 & 7) != 1 || (s2 & 7) != 1) return SCHEME_FALSE_VAL;
     uint64_t* h1 = (uint64_t*)((uint8_t*)(s1 - 1) - 8);
     uint64_t* h2 = (uint64_t*)((uint8_t*)(s2 - 1) - 8);
-    if ((*h1 & 15) != 2 || (*h2 & 15) != 2) return 47; // not strings
-    if (*h1 != *h2) return 47; // different lengths/types
+    if ((*h1 & 15) != 2 || (*h2 & 15) != 2) return SCHEME_FALSE_VAL;
+    if (*h1 != *h2) return SCHEME_FALSE_VAL;
     uint64_t len = *h1 >> 4;
     char* str1 = (char*)(s1 - 1);
     char* str2 = (char*)(s2 - 1);
-    if (memcmp(str1, str2, len) == 0) return 111; // #t
-    return 47; // #f
+    if (memcmp(str1, str2, len) == 0) return SCHEME_TRUE_VAL;
+    return SCHEME_FALSE_VAL;
 }
 
 void scheme_display(intptr_t val) {
@@ -858,14 +870,16 @@ void scheme_display(intptr_t val) {
 }
 
 void print_value(intptr_t val) {
-    if (val == 0x2F) {
+    if (val == SCHEME_FALSE_VAL) {
         printf("#f");
-    } else if (val == 0x6F) {
+    } else if (val == SCHEME_TRUE_VAL) {
         printf("#t");
-    } else if (val == 0x13) {
+    } else if (val == SCHEME_NIL_VAL) {
         printf("()");
-    } else if (val == 63) {
+    } else if (val == SCHEME_EOF_VAL) {
         printf("#<eof>");
+    } else if (val == SCHEME_VOID_VAL) {
+        printf("#<void>");
     } else if (is_char(val)) {
         intptr_t c = val >> 3;
         if (c == '\n') {

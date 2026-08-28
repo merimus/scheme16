@@ -29,36 +29,6 @@
         BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
         ShiftLeft ShiftRight))
 
-    (define (collect-captured-vars ast)
-      (let ((captured '()))
-        (define (rec node)
-          (cond
-            ((not (pair? node)) #f)
-            ((symbol? (car node))
-             (let ((tag (car node)))
-               (cond
-                 ((memq tag '(Lambda LambdaRest))
-                  (set! captured (append (lambda-free-vars node) captured))
-                  (rec (caddr node)))
-                 ((eq? tag 'MakeClosure)
-                  (let ((fv-syms (map cadr (caddr node))))
-                    (set! captured (append fv-syms captured))))
-                 ((eq? tag 'Program)
-                  (for-each (lambda (b) (rec (cadr b))) (cadr node))
-                  (rec (caddr node))
-                  (for-each rec (cadddr node)))
-                 ((eq? tag 'LambdaLabel)
-                  (rec (ast-lambda-label-body node)))
-                 ((eq? tag 'LambdaRestLabel)
-                  (rec (ast-lambda-rest-label-body node)))
-                 (else
-                  (for-each rec (cdr node))))))
-            (else
-             (rec (car node))
-             (rec (cdr node)))))
-        (rec ast)
-        (remove-duplicates captured)))
-
     (define (variable-escapes? var)
       (hash-table-ref/default global-captured-vars-ht var #f))
 

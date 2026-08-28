@@ -58,10 +58,13 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
 
     // 3. Header Integrity Check
     if (valid) {
+        extern char __executable_start[];
+        extern char _end[];
+        int in_static = (ptr >= (uint8_t*)__executable_start && ptr < (uint8_t*)_end);
         uint64_t* hdr_ptr = (uint64_t*)(ptr - 8);
         uint64_t header = *hdr_ptr;
 
-        if (header & (1ULL << 63)) { // Forwarding pointer
+        if (!in_static && (header & (1ULL << 63))) { // Forwarding pointer (only for dynamic heap objects)
             intptr_t f_val = (intptr_t)(header & ~(1ULL << 63));
             if ((f_val & HEAP_PTR_MASK) != HEAP_PTR_TAG) {
                 fprintf(stderr, "GC ERROR: Bad forwarding tag 0x%lx in header at %p for pointer 0x%lx (%s)\n", (unsigned long)f_val, hdr_ptr, (unsigned long)val, context_msg);

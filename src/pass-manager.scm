@@ -21,15 +21,10 @@
       (let* ((level (if (null? opt-level-override) (get-opt-level) (car opt-level-override)))
              (boxed (stats-time-pass "Pass 5a: box-convert" (lambda () (box-convert ast)))))
         (cond
-          ((= level 0) boxed)
-          ((= level 1)
+          ((<= level 0) boxed)
+          (else
            (let* ((simplified (stats-time-pass "Pass 5b: simplify-ast" (lambda () (simplify-ast boxed))))
                   (contified (stats-time-pass "Pass 5c: contify-ast" (lambda () (contify-ast simplified)))))
-             contified))
-          ((>= level 2)
-           (let* ((simplified (stats-time-pass "Pass 5b: simplify-ast" (lambda () (simplify-ast boxed))))
-                  (contified (stats-time-pass "Pass 5c: contify-ast" (lambda () (contify-ast simplified)))))
-             contified))
-          (else boxed))))
+             contified)))))
   )
 )
