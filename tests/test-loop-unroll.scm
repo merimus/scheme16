@@ -1,0 +1,50 @@
+;; Unit tests for Loop Unrolling
+(import (scheme base)
+        (scheme write)
+        (loop-unroll))
+
+(define (assert-equal? name expected actual)
+  (if (equal? expected actual)
+      (begin
+        (display "PASS: ")
+        (display name)
+        (newline))
+      (begin
+        (display "FAIL: ")
+        (display name)
+        (display " - expected: ")
+        (write expected)
+        (display ", got: ")
+        (write actual)
+        (newline)
+        (error 'test-failure name))))
+
+;; Test 1: Unroll 3-iteration constant loop
+;; Input: (Letrec ((loop (JoinLabel loop_lbl (i acc)
+;;                        (If (Less (Var i) (Int 3))
+;;                            (Jump (Var loop_lbl) ((Plus (Var i) (Int 1)) (Plus (Var acc) (Var i))))
+;;                            (Var acc)))))
+;;          (Jump (Var loop_lbl) ((Int 0) (Int 0))))
+(let* ((ast '(Letrec ((loop (JoinLabel loop_lbl (i acc)
+                              (If (Less (Var i) (Int 3))
+                                  (Jump (Var loop_lbl) ((Plus (Var i) (Int 1)) (Plus (Var acc) (Var i))))
+                                  (Var acc)))))
+               (Jump (Var loop_lbl) ((Int 0) (Int 0)))))
+       (result (loop-unroll-ast ast)))
+  (assert-equal? "loop-unrolled-no-jump" #f (unrolled-has-jump? result 'loop_lbl)))
+
+;; Test 2: Do NOT unroll large or variable trip count loop
+;; Input: (Letrec ((loop (JoinLabel loop_lbl (i acc)
+;;                        (If (Less (Var i) (Int 1000))
+;;                            (Jump (Var loop_lbl) ((Plus (Var i) (Int 1)) (Plus (Var acc) (Var i))))
+;;                            (Var acc)))))
+;;          (Jump (Var loop_lbl) ((Int 0) (Int 0))))
+(let* ((ast '(Letrec ((loop (JoinLabel loop_lbl (i acc)
+                              (If (Less (Var i) (Int 1000))
+                                  (Jump (Var loop_lbl) ((Plus (Var i) (Int 1)) (Plus (Var acc) (Var i))))
+                                  (Var acc)))))
+               (Jump (Var loop_lbl) ((Int 0) (Int 0)))))
+       (result (loop-unroll-ast ast)))
+  (assert-equal? "large-loop-preserved" #t (unrolled-has-jump? result 'loop_lbl)))
+
+(display "All loop unrolling tests passed!\n")

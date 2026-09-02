@@ -287,22 +287,24 @@
                             (%bytevector-copy! cur-buf pos str start end)
                             (set-port-write-pos! port (+ pos count))
                             (void))))
-                      ;; File port buffer write & flush
-                      (letrec ((loop (lambda (i pos buf-ref)
-                                       (if (< i end)
-                                           (let ((code (string-ref-int str i)))
-                                             (if (>= pos (bytevector-length buf-ref))
-                                                 (begin
-                                                   (sys-write fd buf-ref 0 (bytevector-length buf-ref))
-                                                   (bytevector-u8-set! buf-ref 0 code)
-                                                   (loop (+ i 1) 1 buf-ref))
-                                                 (begin
-                                                   (bytevector-u8-set! buf-ref pos code)
-                                                   (loop (+ i 1) (+ pos 1) buf-ref))))
-                                           (begin
-                                             (set-port-write-pos! port pos)
-                                             (void))))))
-                        (loop start (port-write-pos port) buf)))
+                      ;; File port buffer write & flush (bulk chunk copy)
+                      (let ((cap (bytevector-length buf)))
+                        (letrec ((loop (lambda (i pos)
+                                         (if (< i end)
+                                             (let* ((avail (- cap pos))
+                                                    (needed (- end i))
+                                                    (chunk (if (< needed avail) needed avail)))
+                                               (%bytevector-copy! buf pos str i (+ i chunk))
+                                               (let ((new-pos (+ pos chunk)))
+                                                 (if (= new-pos cap)
+                                                     (begin
+                                                       (sys-write fd buf 0 cap)
+                                                       (loop (+ i chunk) 0))
+                                                     (loop (+ i chunk) new-pos))))
+                                             (begin
+                                               (set-port-write-pos! port pos)
+                                               (void))))))
+                          (loop start (port-write-pos port)))))
                   ;; Unbuffered write
                   (if (< fd 0)
                       (let* ((init-cap (max 1024 (+ count 16)))

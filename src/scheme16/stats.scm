@@ -7,12 +7,16 @@
           stats-increment-fused-branch!
           stats-increment-dynamic-closure!
           stats-increment-static-closure!
+          stats-increment-sra-scalar!
+          stats-increment-licm-hoisted!
           stats-get-contified
           stats-get-unboxed-flonum-ops
           stats-get-boxed-flonum-ops
           stats-get-fused-branches
           stats-get-dynamic-closures
           stats-get-static-closures
+          stats-get-sra-scalars
+          stats-get-licm-hoisted
           stats-record-pass-time!
           stats-time-pass
           stats-reset!
@@ -28,6 +32,8 @@
     (define fused-branches-box (list 0))
     (define dynamic-closures-box (list 0))
     (define static-closures-box (list 0))
+    (define sra-scalars-box (list 0))
+    (define licm-hoisted-box (list 0))
     (define pass-times-box (list '()))
 
     (define (stats-enabled?) (car enabled-box))
@@ -45,6 +51,10 @@
       (set-car! dynamic-closures-box (+ (car dynamic-closures-box) 1)))
     (define (stats-increment-static-closure!)
       (set-car! static-closures-box (+ (car static-closures-box) 1)))
+    (define (stats-increment-sra-scalar!)
+      (set-car! sra-scalars-box (+ (car sra-scalars-box) 1)))
+    (define (stats-increment-licm-hoisted!)
+      (set-car! licm-hoisted-box (+ (car licm-hoisted-box) 1)))
 
     (define (stats-record-pass-time! name duration-sec)
       (let ((cell (assoc name (car pass-times-box))))
@@ -71,6 +81,8 @@
     (define (stats-get-fused-branches) (car fused-branches-box))
     (define (stats-get-dynamic-closures) (car dynamic-closures-box))
     (define (stats-get-static-closures) (car static-closures-box))
+    (define (stats-get-sra-scalars) (car sra-scalars-box))
+    (define (stats-get-licm-hoisted) (car licm-hoisted-box))
 
     (define (stats-reset!)
       (set-car! contified-box 0)
@@ -79,6 +91,8 @@
       (set-car! fused-branches-box 0)
       (set-car! dynamic-closures-box 0)
       (set-car! static-closures-box 0)
+      (set-car! sra-scalars-box 0)
+      (set-car! licm-hoisted-box 0)
       (set-car! pass-times-box '()))
 
     (define (stats-dump)
@@ -92,6 +106,8 @@
         (display "Fused Comparison Branches:     " err) (display (stats-get-fused-branches) err) (newline err)
         (display "Static Closures Hoisted:       " err) (display (stats-get-static-closures) err) (newline err)
         (display "Dynamic Closures Allocated:    " err) (display (stats-get-dynamic-closures) err) (newline err)
+        (display "Scalar-Replaced Aggregates:    " err) (display (stats-get-sra-scalars) err) (newline err)
+        (display "Loop-Invariant Hoisted Exprs:  " err) (display (stats-get-licm-hoisted) err) (newline err)
         (display "--------------------------------------------------\n" err)
         (display "             INDIVIDUAL PASS TIMINGS\n" err)
         (display "--------------------------------------------------\n" err)

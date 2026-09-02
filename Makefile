@@ -217,6 +217,11 @@ test-all: build/.verification_ok \
       build/dynamic_wind_threads.passed \
       build/match_tests.passed \
       build/srfi143_tests.passed \
+      build/escape_origins_tests.passed \
+      build/escape_solver_tests.passed \
+      build/sra_tests.passed \
+      build/licm_tests.passed \
+      build/loop_unroll_tests.passed \
       build/contify_tests.passed \
       build/desugar_tests.passed \
       build/primitives_tests.passed \
@@ -272,7 +277,7 @@ build/test-dynamic-wind-threads: build/test-dynamic-wind-threads.s build/runtime
 
 build/dynamic_wind_threads.passed: build/test-dynamic-wind-threads
 	@echo "--- Running Dynamic Wind & Exception Threading Tests ---"
-	SCHEME16_NURSERY_SIZE=67108864 SCHEME16_OLD_GEN_SIZE=536870912 $< < /dev/null > build/dynamic_wind_threads_run.log 2>&1
+	$< < /dev/null > build/dynamic_wind_threads_run.log 2>&1
 	@echo "PASS: Dynamic wind and exception threading tests"
 	@touch $@
 
@@ -326,6 +331,31 @@ build/register_pressure_edges.passed: build/test-register-pressure-edges
 	@echo "--- Running Register Pressure Edge Cases Stress Test ---"
 	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 $< < /dev/null
 	@echo "PASS: Register pressure edge cases tests"
+	@touch $@
+
+build/escape_origins_tests.passed: tests/test-escape-origins.scm src/escape-analysis.scm | build-dir
+	@echo "--- Running Escape Origins Unit Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
+build/escape_solver_tests.passed: tests/test-escape-solver.scm src/escape-analysis.scm | build-dir
+	@echo "--- Running Escape Solver Unit Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
+build/sra_tests.passed: tests/test-scalar-replacement.scm src/scalar-replacement.scm src/escape-analysis.scm | build-dir
+	@echo "--- Running Scalar Replacement (SRA) Unit Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
+build/licm_tests.passed: tests/test-licm.scm src/licm.scm | build-dir
+	@echo "--- Running LICM Unit Tests ---"
+	$(GOSH) -Isrc $<
+	@touch $@
+
+build/loop_unroll_tests.passed: tests/test-loop-unroll.scm src/loop-unroll.scm | build-dir
+	@echo "--- Running Loop Unroll Unit Tests ---"
+	$(GOSH) -Isrc $<
 	@touch $@
 
 build/contify_tests.passed: tests/test-contify.scm src/contify.scm | build-dir

@@ -486,7 +486,7 @@ intptr_t scheme_current_jiffy(void) {
         return 0;
     }
     int64_t jiffies = (int64_t)ts.tv_sec * 1000000 + (int64_t)ts.tv_nsec / 1000;
-    return (jiffies << 4);
+    return (jiffies << 3);
 }
 
 intptr_t scheme_quotient(intptr_t x, intptr_t y) {
@@ -744,7 +744,7 @@ intptr_t scheme_finite_p(intptr_t x) {
 }
 
 intptr_t scheme_flonum_p(intptr_t x) {
-    if ((x & 7) == 1) {
+    if ((x & 7) == 1 && (uintptr_t)x > 0x1000) {
         uint8_t* ptr = (uint8_t*)(x - 1);
         uint64_t header = *(uint64_t*)(ptr - 8);
         if ((header & 15) == 6) {

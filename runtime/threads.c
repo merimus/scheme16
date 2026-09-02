@@ -79,6 +79,14 @@ __attribute__((noinline)) void check_gc_pending() {
     if (!self) return;
     
     pthread_mutex_lock(&resume_mutex);
+    if (!__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
+        gc_pending = 0;
+        if (self->state == THREAD_SUSPEND_PENDING) {
+            self->state = THREAD_RUNNING;
+        }
+        pthread_mutex_unlock(&resume_mutex);
+        return;
+    }
     if (gc_pending || self->state == THREAD_SUSPEND_PENDING) {
         gc_pending = 0;
         self->state = THREAD_SUSPENDED;

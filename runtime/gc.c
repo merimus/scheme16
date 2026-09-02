@@ -384,10 +384,13 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
     void** curr = (void**)callee_frame[0];
     
     while (curr != NULL) {
-        void* saved_rbp = NULL;
-        if (((uintptr_t)curr & 7) == 0 && (uintptr_t)curr > 0x1000) {
-            saved_rbp = curr[0];
+        if (((uintptr_t)curr & 7) != 0 || (uintptr_t)curr < 0x1000) {
+            break;
         }
+        if (curr == (void**)t->stack_bottom) {
+            break;
+        }
+        void* saved_rbp = curr[0];
         if (gc_verbose == 1) {
             fprintf(stderr, "[GC Stack Walk Debug] curr=%p, saved_rbp=%p, ret_addr=%p\n", curr, saved_rbp, callee_frame[1]);
             fflush(stderr);
@@ -419,11 +422,14 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) {
             }
         }
         
-        if (curr[0] == t->stack_bottom) {
+        if (saved_rbp == t->stack_bottom || saved_rbp == NULL) {
+            break;
+        }
+        if (((uintptr_t)saved_rbp & 7) != 0 || (uintptr_t)saved_rbp < 0x1000) {
             break;
         }
         callee_frame = curr;
-        curr = (void**)curr[0];
+        curr = (void**)saved_rbp;
     }
 }
 

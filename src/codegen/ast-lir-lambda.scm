@@ -469,7 +469,7 @@
                                                    (+ 16 (* (- idx 6) 8))))
                                          (loop (cdr as) (+ idx 1))))))
                (env-binding (list env-var 'stack -8))
-               (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (eq? (cadr b) 'global))) env))
+               (globals (filter (lambda (b) (and (pair? b) (pair? (cdr b)) (memq (cadr b) '(global global-proc)))) env))
                (lambda-env (cons env-binding (cons (cons '*chain-root* 'local) (append arg-bindings globals)))))
           (let ((new-parent-cell (list #f)))
             (set-car! lambdas-to-emit-box

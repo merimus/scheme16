@@ -113,7 +113,10 @@
         (let* ((raw-main-lir (ast->lir ast '() -16 ctx))
                (main-lir (lower-symbolic-lir raw-main-lir -16 parent-lowered-mappings-box global-lowered-mappings-box (collect-captured-vars ast) '() variable-unboxed?))
                (main-assembly (lir->assembly main-lir ctx)))
-          (set! main-word-count (calculate-frame-size-from-lir main-lir -16))
+          (let ((calc (calculate-frame-size-from-lir main-lir -16)))
+            (let ((w (max (car frame-size-box) calc main-word-count)))
+              (set! main-word-count (if (= (remainder w 2) 0) w (+ w 1)))
+              (set-car! frame-size-box main-word-count)))
           
           ;; 2. Loop to compile all lambda procedures registered during ast->lir translations
           (let ((debug-proc-labels-box (cons '() '())))
