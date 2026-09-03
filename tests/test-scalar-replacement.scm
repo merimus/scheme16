@@ -66,4 +66,50 @@
   (assert-equal? "sra-vector-no-vectorref" #f (pair-contains-tag? result 'VectorRef))
   (assert-equal? "sra-vector-no-vectorlength" #f (pair-contains-tag? result 'VectorLength)))
 
+;; Test 6: Pair used as a whole argument is preserved
+;; Input: (let ((p (Cons (Int 1) (Int 2)))) (App (Var foo) ((Var p))))
+(let* ((ast '(Let ((p (Cons (Int 1) (Int 2))))
+               (App (Var foo) ((Var p)))))
+       (result (scalar-replace-ast ast)))
+  (assert-equal? "sra-whole-pair-arg-preserved" #t (pair-contains-tag? result 'Cons)))
+
+;; Test 7: Pair used in Eq comparison is preserved
+;; Input: (let ((p1 (Cons (Int 1) (Int 2)))) (let ((p2 (Cons (Int 3) (Int 4)))) (Eq (Var p1) (Var p2))))
+(let* ((ast '(Let ((p1 (Cons (Int 1) (Int 2))))
+               (Let ((p2 (Cons (Int 3) (Int 4))))
+                 (Eq (Var p1) (Var p2)))))
+       (result (scalar-replace-ast ast)))
+  (assert-equal? "sra-eq-pair-preserved" #t (pair-contains-tag? result 'Cons)))
+
+;; Test 8: Vector with dynamic index is preserved
+;; Input: (let ((v (MakeVector (Int 3) (Int 42)))) (VectorRef (Var v) (Var i)))
+(let* ((ast '(Let ((v (MakeVector (Int 3) (Int 42))))
+               (VectorRef (Var v) (Var i))))
+       (result (scalar-replace-ast ast)))
+  (assert-equal? "sra-dynamic-vector-preserved" #t (pair-contains-tag? result 'MakeVector)))
+
+;; Test 9: Pair captured by Lambda (even via Car/Cdr) is preserved because it escapes into closure
+;; Input: (let ((p (Cons (Int 1) (Int 2)))) (Lambda () (Car (Var p))))
+(let* ((ast '(Let ((p (Cons (Int 1) (Int 2))))
+               (Lambda () (Car (Var p)))))
+       (result (scalar-replace-ast ast)))
+  (assert-equal? "sra-closure-captured-pair-preserved" #t (pair-contains-tag? result 'Cons)))
+
+;; Test 10: Vector captured by Lambda is preserved because it escapes into closure
+;; Input: (let ((v (MakeVector (Int 3) (Int 42)))) (Lambda () (VectorRef (Var v) (Int 0))))
+(let* ((ast '(Let ((v (MakeVector (Int 3) (Int 42))))
+               (Lambda () (VectorRef (Var v) (Int 0)))))
+       (result (scalar-replace-ast ast)))
+  (assert-equal? "sra-closure-captured-vector-preserved" #t (pair-contains-tag? result 'MakeVector)))
+
+;; Test 11: Pair in Lambda where variable is shadowed by parameter does NOT prevent SRA of outer pair
+;; Input: (let ((p (Cons (Int 1) (Int 2)))) (Begin ((Lambda (p) (Car (Var p))) (Car (Var p)))))
+(let* ((ast '(Let ((p (Cons (Int 1) (Int 2))))
+               (Begin ((Lambda (p) (Car (Var p)))
+                       (Car (Var p))))))
+       (result (scalar-replace-ast ast)))
+  (assert-equal? "sra-shadowed-lambda-param-allows-sra" #f (pair-contains-tag? result 'Cons)))
+
 (display "All scalar replacement unit tests passed!\n")
+
+

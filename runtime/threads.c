@@ -117,6 +117,10 @@ __attribute__((noinline)) void scheme_enter_blocking_call() {
     thread_t* self = current_thread_descriptor;
     if (!self) return;
     
+    if (self->blocking_call_depth++ > 0) {
+        return;
+    }
+    
     // Capture register context for GC stack walking
     void* rbp_val;
     void* rsp_val;
@@ -150,11 +154,18 @@ __attribute__((noinline)) void scheme_exit_blocking_call() {
     thread_t* self = current_thread_descriptor;
     if (!self) return;
     
+    if (--self->blocking_call_depth > 0) {
+        return;
+    }
+    
     pthread_mutex_lock(&resume_mutex);
     while (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
         thread_state_t expected = THREAD_SUSPEND_PENDING;
         if (__atomic_compare_exchange_n(&self->state, &expected, THREAD_BLOCKED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
             sem_post(&suspend_ack_sem);
+        } else {
+            expected = THREAD_RUNNING;
+            __atomic_compare_exchange_n(&self->state, &expected, THREAD_BLOCKED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
         }
         pthread_cond_wait(&resume_cond, &resume_mutex);
     }
@@ -358,9 +369,7 @@ intptr_t scheme_thread_yield() {
 
 intptr_t scheme_thread_join(intptr_t thread_obj) {
     thread_t* t = *(thread_t**)(thread_obj - 1);
-    scheme_enter_blocking_call();
     pthread_join(t->sys_thread, NULL);
-    scheme_exit_blocking_call();
     intptr_t res = t->result;
     
     if (t->nursery_start) {
@@ -402,9 +411,7 @@ intptr_t scheme_mutex_make(uint64_t asid) {
 
 intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
     pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
-    scheme_enter_blocking_call();
     pthread_mutex_lock(m);
-    scheme_exit_blocking_call();
     return SCHEME_TRUE_VAL;
 }
 
@@ -437,9 +444,7 @@ intptr_t scheme_sys_condvar_make(uint64_t asid) {
 intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
     pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
     pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
-    scheme_enter_blocking_call();
     pthread_cond_wait(cv, m);
-    scheme_exit_blocking_call();
     return SCHEME_TRUE_VAL;
 }
 

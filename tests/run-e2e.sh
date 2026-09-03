@@ -215,7 +215,7 @@ run_test_case() {
             return 1
         fi
     else
-        if ! SCHEME16_NO_PARAMETER_INFERENCE=1 gosh -Isrc src/compile.scm < "$scm_file" > "$s_file" 2> "$log_file"; then
+        if ! gosh -Isrc src/compile.scm < "$scm_file" > "$s_file" 2> "$log_file"; then
             local err_msg
             err_msg=$(cat "$log_file")
             {

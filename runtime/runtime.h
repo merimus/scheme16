@@ -105,6 +105,7 @@ typedef struct {
     intptr_t c_saved_rbx;
     intptr_t c_saved_r12;
     intptr_t c_saved_r13;
+    int blocking_call_depth;
 } thread_t;
 
 _Static_assert(offsetof(thread_t, last_scheme_rbp) == 96, "thread_t.last_scheme_rbp offset must be 96");

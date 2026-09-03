@@ -15,11 +15,11 @@
     (define (get-opt-level)
       (let ((env-val (get-environment-variable "SCHEME16_OPT_LEVEL")))
         (cond
-          ((not env-val) 1)
+          ((not env-val) 2)
           ((string=? env-val "0") 0)
           ((string=? env-val "1") 1)
           ((string=? env-val "2") 2)
-          (else 1))))
+          (else 2))))
 
     (define (optimize-ast ast . opt-level-override)
       (let* ((level (if (null? opt-level-override) (get-opt-level) (car opt-level-override)))

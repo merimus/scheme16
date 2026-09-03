@@ -65,4 +65,58 @@
   ;; (Plus (Var i) (Int 1)) depends on i, so no hoisting should happen
   (assert-equal? "licm-variant-not-hoisted" #f (loop-has-hoisted-invariant? result)))
 
+;; Test 4: Do NOT hoist expressions from inside an inner Lambda body out to loop preheader
+(let* ((ast '(Letrec ((loop (JoinLabel loop_lbl (i)
+                              (Let ((f (Lambda (x) (Plus (Var x) (Int 10)))))
+                                (Jump (Var loop_lbl) ((Plus (Var i) (Int 1))))))))
+               (Jump (Var loop_lbl) ((Int 0)))))
+       (result (licm-ast ast)))
+  ;; (Plus (Var x) (Int 10)) must not be hoisted out of the Lambda
+  (assert-equal? "licm-lambda-body-not-hoisted" #f (loop-has-hoisted-invariant? result)))
+
+;; Test 5: Do NOT hoist pure operators containing App calls
+(let* ((ast '(Letrec ((loop (JoinLabel loop_lbl (i)
+                              (If (Eq (App (Var foo) ((Var x))) (LitSym imm))
+                                  (Jump (Var loop_lbl) ((Plus (Var i) (Int 1))))
+                                  (Var i)))))
+               (Jump (Var loop_lbl) ((Int 0)))))
+       (result (licm-ast ast)))
+  (assert-equal? "licm-app-not-hoisted" #f (loop-has-hoisted-invariant? result)))
+
+;; Test 6: Do NOT hoist expressions using variables defined inside Begin
+(let* ((ast '(Letrec ((loop (JoinLabel loop_lbl (i)
+                              (Begin
+                                ((Let ((local_val (Plus (Var i) (Int 1))))
+                                   (If (Equal (Plus (Var local_val) (Int 10)) (Int 20))
+                                       (Jump (Var loop_lbl) ((Var local_val)))
+                                       (Var i))))))))
+               (Jump (Var loop_lbl) ((Int 0)))))
+       (result (licm-ast ast)))
+  (assert-equal? "licm-begin-defined-var-not-hoisted" #f (loop-has-hoisted-invariant? result)))
+
+;; Test 7: Do NOT hoist expression with global variable that is mutated
+(let* ((ast '(Program ((s (Void)))
+               (Begin
+                 ((SetVar s (LitStr "abcdef"))
+                  (SetVar s (LitStr "abcdefabcdef"))
+                  (Letrec ((loop (JoinLabel loop_lbl (i)
+                                   (If (Less (Var i) (StringLength (Var s)))
+                                       (Jump (Var loop_lbl) ((Plus (Var i) (Int 1))))
+                                       (Var i)))))
+                    (Jump (Var loop_lbl) ((Int 0))))))))
+       (result (licm-ast ast)))
+  (assert-equal? "licm-mutated-global-not-hoisted" #f (loop-has-hoisted-invariant? result)))
+
+;; Test 8: Hoist expression with immutable global variable
+(let* ((ast '(Program ((s (LitStr "abcdef")))
+               (Letrec ((loop (JoinLabel loop_lbl (i)
+                                (If (Less (Var i) (StringLength (Var s)))
+                                    (Jump (Var loop_lbl) ((Plus (Var i) (Int 1))))
+                                    (Var i)))))
+                 (Jump (Var loop_lbl) ((Int 0))))))
+       (result (licm-ast ast)))
+  (assert-equal? "licm-immutable-global-hoisted" #t (loop-has-hoisted-invariant? result)))
+
 (display "All LICM unit tests passed!\n")
+
+

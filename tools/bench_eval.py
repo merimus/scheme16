@@ -196,7 +196,7 @@ def run_evaluation(out_file, base_file):
         print(prep_err)
         sys.exit(1)
 
-    self_comp_cmd = "SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage-dev src/compile.scm > /dev/null"
+    self_comp_cmd = "SCHEME16_OLD_GEN_SIZE=1073741824 SCHEME16_NURSERY_SIZE=268435456 ./build/stage-dev src/compile.scm > /dev/null"
     duration, code, stdout, stderr = run_command(self_comp_cmd)
     if code != 0:
         print("ERROR: Self-compilation check failed!")

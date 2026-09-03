@@ -8,15 +8,45 @@
           (srfi 1)
           (srfi 69)
           (scheme16 stats)
+          (scheme16 ast-utils)
           (scheme16 compat))
   (begin
 
     (define (pure-operator? tag)
-      (memq tag '(Plus Minus Times Div FlPlus FlMinus FlTimes FlDiv
+      (memq tag '(Plus Minus Times FlPlus FlMinus FlTimes
                   Equal Less Greater LessEqual GreaterEqual
                   FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual
                   Eq VectorLength BytevectorLength StringLength
                   Char->Integer Integer->Char)))
+
+    (define (ast-children node)
+      (if (not (pair? node))
+          '()
+          (case (car node)
+            ((Program)
+             (append (map cadr (cadr node)) (list (caddr node))))
+            ((Begin)
+             (if (and (pair? (cdr node)) (pair? (cadr node)) (not (symbol? (caadr node))))
+                 (cadr node)
+                 (cdr node)))
+            ((Let Letrec)
+             (append (map cadr (cadr node)) (list (caddr node))))
+            ((Lambda)
+             (list (caddr node)))
+            ((LambdaRest)
+             (list (cadddr node)))
+            ((JoinLabel)
+             (list (cadddr node)))
+            ((App Jump)
+             (cons (cadr node) (caddr node)))
+            ((If)
+             (list (cadr node) (caddr node) (cadddr node)))
+            ((SetVar)
+             (list (caddr node)))
+            (else
+             (if (memq (car node) '(Int Flonum Bool Char LitStr LitSym LitBytevector LitVector Null Void Var))
+                 '()
+                 (cdr node))))))
 
     (define (extract-free-vars node)
       (let ((vars '()))
@@ -24,7 +54,7 @@
                          (when (pair? n)
                            (if (eq? (car n) 'Var)
                                (set! vars (cons (cadr n) vars))
-                               (for-each walk (cdr n)))))))
+                               (for-each walk (ast-children n)))))))
           (walk node)
           (reverse vars))))
 
@@ -35,18 +65,37 @@
             (let ((tag (car n)))
               (case tag
                 ((Let Letrec)
-                 (let ((bindings (cadr n))
-                       (body (caddr node)))
-                   (for-each (lambda (b) (set! vars (cons (car b) vars))) bindings)
-                   (for-each (lambda (b) (walk (cadr b))) bindings)
-                   (walk (caddr n))))
+                 (for-each (lambda (b) (set! vars (cons (car b) vars))) (cadr n)))
+                ((Lambda)
+                 (let ((params (cadr n)))
+                   (for-each (lambda (p) (set! vars (cons p vars)))
+                             (if (pair? params) params (if (null? params) '() (list params))))))
+                ((LambdaRest)
+                 (let ((params (cadr n))
+                       (rest (caddr n)))
+                   (for-each (lambda (p) (set! vars (cons p vars))) params)
+                   (set! vars (cons rest vars))))
+                ((JoinLabel)
+                 (let ((params (caddr n)))
+                   (for-each (lambda (p) (set! vars (cons p vars))) params)))
                 ((SetVar)
-                 (set! vars (cons (cadr n) vars))
-                 (walk (caddr n)))
-                (else
-                 (for-each walk (cdr n)))))))
+                 (set! vars (cons (cadr n) vars))))
+              (for-each walk (ast-children n)))))
         (walk node)
         vars))
+
+    (define (pure-invariant-expr? n loop-defined mutated-vars)
+      (cond
+        ((not (pair? n)) #f)
+        ((memq (car n) '(Int Flonum Bool Char LitStr LitSym LitBytevector LitVector Null Void))
+         #t)
+        ((eq? (car n) 'Var)
+         (let ((v (cadr n)))
+           (and (not (memq v loop-defined))
+                (not (memq v mutated-vars)))))
+        ((pure-operator? (car n))
+         (every (lambda (child) (pure-invariant-expr? child loop-defined mutated-vars)) (cdr n)))
+        (else #f)))
 
     (define (loop-has-hoisted-invariant? ast)
       (if (not (pair? ast))
@@ -68,17 +117,20 @@
 
     ;; Transform AST by hoisting loop invariants
     (define (licm-ast ast)
+      (let* ((globals (if (and (pair? ast) (eq? (car ast) 'Program))
+                          (map (lambda (x) (car x)) (cadr ast))
+                          '()))
+             (mutated-vars (collect-mutated-vars ast globals)))
 
-      (define (transform-loop-body body loop-params)
-        (let* ((loop-defined (append loop-params (collect-loop-defined-vars body)))
-               (hoisted '()))
+        (define (transform-loop-body body loop-params)
+          (let* ((loop-defined (append loop-params (collect-loop-defined-vars body)))
+                 (hoisted '()))
 
-          (define (invariant? expr)
-            (and (pair? expr)
-                 (pure-operator? (car expr))
-                 (let ((fvs (extract-free-vars expr)))
-                   (and (pair? fvs)
-                        (every (lambda (v) (not (memq v loop-defined))) fvs)))))
+            (define (invariant? expr)
+              (and (pair? expr)
+                   (pure-operator? (car expr))
+                   (pure-invariant-expr? expr loop-defined mutated-vars)
+                   (pair? (extract-free-vars expr))))
 
           (define (rewrite-expr n)
             (if (not (pair? n))
@@ -91,6 +143,10 @@
                      (let ((inv-var (gensym "licm")))
                        (set! hoisted (cons (list inv-var n) hoisted))
                        (list 'Var inv-var)))
+
+                    ((memq tag '(Lambda LambdaRest Letrec))
+                     ;; Do not hoist from inside lambda bodies or nested letrecs out to this loop's pre-header
+                     (walk-ast n))
 
                     ((eq? tag 'App)
                      (list 'App (rewrite-expr (cadr n)) (map rewrite-expr (caddr n))))
@@ -109,18 +165,16 @@
                            (map (lambda (b) (list (car b) (rewrite-expr (cadr b)))) (cadr n))
                            (rewrite-expr (caddr n))))
 
-                    ((eq? tag 'Begin)
-                     (let ((exprs (if (list? (cadr n)) (cadr n) (cdr n))))
-                       (cons 'Begin (list (map rewrite-expr exprs)))))
+                    ((eq? tag 'SetVar)
+                     (list 'SetVar (cadr n) (rewrite-expr (caddr n))))
 
-                    ((eq? tag 'JoinLabel)
-                     (let ((lbl (cadr n))
-                           (params (caddr n))
-                           (inner-body (cadddr n)))
-                       (let-values (((opt-body inner-hoisted)
-                                     (transform-loop-body inner-body params)))
-                         (set! hoisted (append hoisted inner-hoisted))
-                         (list 'JoinLabel lbl params opt-body))))
+                    ((eq? tag 'Begin)
+                     (let* ((wrapped? (and (pair? (cdr n)) (pair? (cadr n)) (not (symbol? (caadr n)))))
+                            (exprs (if wrapped? (cadr n) (cdr n)))
+                            (new-exprs (map rewrite-expr exprs)))
+                       (if wrapped?
+                           (list 'Begin new-exprs)
+                           (cons 'Begin new-exprs))))
 
                     (else
                      (cons tag (map rewrite-expr (cdr n))))))))
@@ -133,6 +187,13 @@
             node
             (let ((tag (car node)))
               (case tag
+                ((Program)
+                 (let ((bindings (cadr node))
+                       (body (caddr node)))
+                   (list 'Program
+                         (map (lambda (b) (list (car b) (walk-ast (cadr b)))) bindings)
+                         (walk-ast body))))
+
                 ((Letrec)
                  (let ((bindings (cadr node))
                        (body (caddr node)))
@@ -142,7 +203,8 @@
                                       (eq? (car (cadr b)) 'JoinLabel)))
                                bindings)))
                      (if has-join?
-                         (let* ((all-hoisted '())
+                         (let* ((letrec-bound (map car bindings))
+                                (all-hoisted '())
                                 (new-bindings
                                  (map (lambda (b)
                                         (let ((var (car b))
@@ -152,7 +214,7 @@
                                                     (params (caddr val))
                                                     (lbody (cadddr val)))
                                                 (let-values (((opt-lbody hoisted)
-                                                              (transform-loop-body lbody params)))
+                                                              (transform-loop-body lbody (append params letrec-bound))))
                                                   (set! all-hoisted (append all-hoisted hoisted))
                                                   (list var (list 'JoinLabel lbl params opt-lbody))))
                                               (list var (walk-ast val)))))
@@ -165,13 +227,14 @@
                                (map (lambda (b) (list (car b) (walk-ast (cadr b)))) bindings)
                                (walk-ast body))))))
 
+                ((Lambda)
+                 (list 'Lambda (cadr node) (walk-ast (caddr node))))
+
+                ((LambdaRest)
+                 (list 'LambdaRest (cadr node) (caddr node) (walk-ast (cadddr node))))
+
                 ((JoinLabel)
-                 (let ((lbl (cadr node))
-                       (params (caddr node))
-                       (body (cadddr node)))
-                   (let-values (((opt-body hoisted)
-                                 (transform-loop-body body params)))
-                     (list 'JoinLabel lbl params (walk-ast opt-body)))))
+                 (list 'JoinLabel (cadr node) (caddr node) (walk-ast (cadddr node))))
 
                 ((App)
                  (list 'App (walk-ast (cadr node)) (map walk-ast (caddr node))))
@@ -187,7 +250,18 @@
                        (map (lambda (b) (list (car b) (walk-ast (cadr b)))) (cadr node))
                        (walk-ast (caddr node))))
 
+                ((SetVar)
+                 (list 'SetVar (cadr node) (walk-ast (caddr node))))
+
+                ((Begin)
+                 (let* ((wrapped? (and (pair? (cdr node)) (pair? (cadr node)) (not (symbol? (caadr node)))))
+                        (exprs (if wrapped? (cadr node) (cdr node)))
+                        (new-exprs (map walk-ast exprs)))
+                   (if wrapped?
+                       (list 'Begin new-exprs)
+                       (cons 'Begin new-exprs))))
+
                 (else
                  (cons tag (map walk-ast (cdr node))))))))
 
-      (walk-ast ast))))
+      (walk-ast ast)))))
