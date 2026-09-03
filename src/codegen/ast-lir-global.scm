@@ -17,12 +17,15 @@
 
     (define safe-point-free-tags
       '(Plus Minus Times Divide Quotient Remainder Modulo
-        Eq Lt Gt Le Ge
+        Eq Lt Gt Le Ge Equal Less Greater LessEqual GreaterEqual
         IntegerP SymbolP BooleanP CharP NullP
         Car Cdr SetCar SetCdr
         VectorRef VectorSet
         BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
-        ShiftLeft ShiftRight))
+        ShiftLeft ShiftRight
+        FlPlus FlMinus FlTimes FlDiv
+        FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual
+        IntegerToFlonum))
 
     (define arithmetic-operators
       '(Plus Minus Times Divide Quotient Remainder Modulo
@@ -39,10 +42,43 @@
              (and t (type-equal? t type-fixnum)))))
 
     (define (variable-unboxed-flonum? var)
-      (and unboxing-enabled?
-           (not (variable-escapes? var))
+      (and (not (variable-escapes? var))
            (let ((t (hash-table-ref/default global-var-types-ht var #f)))
              (and t (type-equal? t type-flonum)))))
+
+    (define (flonum-ast-expr? expr)
+      (if (not (pair? expr))
+          #f
+          (let ((tag (car expr)))
+            (cond
+              ((eq? tag 'Flonum) #t)
+              ((memq tag '(FlPlus FlMinus FlTimes FlDiv IntegerToFlonum Sqrt Sin Cos Tan Asin Acos Atan Exp Log))
+               #t)
+              ((eq? tag 'Let)
+               (flonum-ast-expr? (caddr expr)))
+              ((eq? tag 'If)
+               (and (flonum-ast-expr? (caddr expr))
+                    (flonum-ast-expr? (cadddr expr))))
+              ((eq? tag 'Var)
+               (variable-unboxed-flonum? (cadr expr)))
+              (else #f)))))
+
+    (define (flonum-atomic-expr? expr)
+      (if (not (pair? expr))
+          #t
+          (let ((tag (car expr)))
+            (or (eq? tag 'Flonum)
+                (eq? tag 'Var)
+                (eq? tag 'Int)))))
+
+    (define (let-unboxed-flonum-var? b)
+      (and (not (variable-escapes? (car b)))
+           (or (variable-unboxed-flonum? (car b))
+               (flonum-ast-expr? (cadr b)))))
+
+    (define (let-unboxed-var? b)
+      (or (variable-unboxed-fixnum? (car b))
+          (let-unboxed-flonum-var? b)))
 
     (define (variable-unboxed? var)
       (or (variable-unboxed-fixnum? var)

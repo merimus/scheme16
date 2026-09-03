@@ -51,9 +51,13 @@ build/stage-dev.s: $(COMPILER_SOURCES) | .bin/scheme16 build-dir
 build/stage-dev: build/runtime.o build/stage-dev.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
 
-dev-test: build/stage-dev
+dev-test: build/stage-dev build/runtime_standalone.o
 	@echo "--- Running Fast Dev E2E Test Suite ---"
 	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) COMPILER=./build/stage-dev ./tests/run-e2e.sh
+	@echo "--- Running Flonum Unboxing Unit & Stress Tests ---"
+	./build/stage-dev tests/test-flonum-unboxing.scm > build/test-flonum-unboxing.s
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie build/runtime_standalone.o build/test-flonum-unboxing.s -o build/test-flonum-unboxing -ldl -lm
+	./build/test-flonum-unboxing
 
 build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
 	SCHEME16_NO_PARAMETER_INFERENCE=1 SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@
