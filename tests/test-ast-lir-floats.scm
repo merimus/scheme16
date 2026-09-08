@@ -9,14 +9,17 @@
   (let* ((ctx (make-codegen-context
                (list '())        ;; lambdas
                (list '())        ;; stackmaps
-               (list 6)          ;; frame-size
+               (list 6 0 0)      ;; frame-size
                (list '())        ;; closure-metadata
                (list #f)         ;; current-proc
                (lambda (x) 456)  ;; asid-generator
                (list '())        ;; strings-list
                (list '())        ;; flonums-list
                (list '())        ;; symbols-list
-               (list '())))     ;; allocation-sites
+               (list '())        ;; globals-list
+               (list '())        ;; static-closures-list
+               (list '())        ;; allocation-sites
+               (list #f)))       ;; parent-cell
          (ast-str '(LitStr "hello world"))
          (ast-fl '(Flonum 3.14159))
          (ast-add '(FlPlus (Var x) (Var y)))

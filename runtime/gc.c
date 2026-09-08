@@ -90,7 +90,7 @@ uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
     if (type == TYPE_STRING) {
         return ((payload_size + 1) + 7) & ~7;
     }
-    return payload_size;
+    return (payload_size + 7) & ~7;
 }
 
 intptr_t forward(intptr_t val) {
@@ -229,7 +229,7 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
 intptr_t scheme_capture_downward_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr, uint64_t asid) {
     uint8_t* free_ptr = r15;
     thread_t* self = current_thread_descriptor;
-    int payload_words = 5;
+    int payload_words = 8;
     int total_bytes = (payload_words + 1) * 8;
     
     if (free_ptr + total_bytes > r14) {
@@ -249,6 +249,9 @@ intptr_t scheme_capture_downward_continuation(intptr_t* scheme_rbp, intptr_t* sc
     payload[2] = ret_addr;
     payload[3] = (intptr_t)scheme_stack_bottom;
     payload[4] = self->exception_handler;
+    payload[5] = self->saved_rbx;
+    payload[6] = self->saved_r12;
+    payload[7] = self->saved_r13;
     
     r15 = free_ptr + total_bytes;
     return (intptr_t)payload | HEAP_PTR_TAG;
@@ -273,28 +276,29 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
         }
         
         self->exception_handler = payload[4];
+        in_c_runtime = 0;
 
         register intptr_t* r_rsp asm("r8") = scheme_rsp;
         register intptr_t* r_rbp asm("r9") = scheme_rbp;
         register intptr_t r_val asm("rax") = val;
         register intptr_t r_ret asm("rdx") = ret_addr;
+        register intptr_t r_rbx asm("rbx") = payload[5];
+        register intptr_t r_r12 asm("r12") = payload[6];
+        register intptr_t r_r13 asm("r13") = payload[7];
         asm volatile (
             "movq %0, %%rsp\n\t"
             "movq %1, %%rbp\n\t"
             "jmp *%3\n\t"
             :
-            : "r"(r_rsp), "r"(r_rbp), "r"(r_val), "r"(r_ret)
+            : "r"(r_rsp), "r"(r_rbp), "r"(r_val), "r"(r_ret), "r"(r_rbx), "r"(r_r12), "r"(r_r13)
             : "memory"
         );
     } else {
         intptr_t stack_bytes = payload[2];
         intptr_t ret_addr = payload[3];
         
-        self->saved_rbx = payload[5];
-        self->saved_r12 = payload[6];
-        self->saved_r13 = payload[7];
-        
         self->exception_handler = payload[8];
+        in_c_runtime = 0;
         
         void* stack_src = &payload[9];
         intptr_t stack_words = stack_bytes >> 3;
@@ -305,6 +309,9 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
         register intptr_t* r_rbp asm("r9") = scheme_rbp;
         register intptr_t r_val asm("rax") = val;
         register intptr_t r_ret asm("rdx") = ret_addr;
+        register intptr_t r_rbx asm("rbx") = payload[5];
+        register intptr_t r_r12 asm("r12") = payload[6];
+        register intptr_t r_r13 asm("r13") = payload[7];
         asm volatile (
             "movq %3, %%rsp\n\t"
             "cld\n\t"
@@ -313,7 +320,7 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
             "movq %4, %%rbp\n\t"
             "jmp *%6\n\t"
             :
-            : "r"(r_src), "r"(r_dst), "r"(r_words), "r"(r_rsp), "r"(r_rbp), "r"(r_val), "r"(r_ret)
+            : "r"(r_src), "r"(r_dst), "r"(r_words), "r"(r_rsp), "r"(r_rbp), "r"(r_val), "r"(r_ret), "r"(r_rbx), "r"(r_r12), "r"(r_r13)
             : "memory"
         );
     }
@@ -327,6 +334,8 @@ intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_s
         "movq %%rbx, 208(%%r11)\n\t"
         "movq %%r12, 216(%%r11)\n\t"
         "movq %%r13, 224(%%r11)\n\t"
+        "xorq %%rbx, %%rbx\n\t"
+        "xorq %%r12, %%r12\n\t"
         "call *%3\n\t"
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
@@ -356,6 +365,8 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
         "movq %%rbx, 208(%%r11)\n\t"
         "movq %%r12, 216(%%r11)\n\t"
         "movq %%r13, 224(%%r11)\n\t"
+        "xorq %%rbx, %%rbx\n\t"
+        "xorq %%r12, %%r12\n\t"
         "call *%2\n\t"
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
@@ -373,7 +384,7 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
 void trace_stack_for_thread(thread_t* t, void* rbp_val) {
     void* fake_frame[2];
     void** callee_frame;
-    if (t->state == THREAD_BLOCKED && t->blocking_c_call_return_address) {
+    if (t->blocking_c_call_return_address) {
         fake_frame[0] = t->last_scheme_rbp;
         fake_frame[1] = t->blocking_c_call_return_address;
         callee_frame = fake_frame;
@@ -533,18 +544,11 @@ void scheme_collect_garbage_internal() {
                 }
             }
         }
-        if (is_valid_heap_ptr(t->saved_rbx)) {
-            validate_heap_pointer(t->saved_rbx, "saved_rbx root during GC", &t->saved_rbx);
-            t->saved_rbx = forward(t->saved_rbx);
-        }
-        if (is_valid_heap_ptr(t->saved_r12)) {
-            validate_heap_pointer(t->saved_r12, "saved_r12 root during GC", &t->saved_r12);
-            t->saved_r12 = forward(t->saved_r12);
-        }
-        if (is_valid_heap_ptr(t->saved_r13)) {
-            validate_heap_pointer(t->saved_r13, "saved_r13 root during GC", &t->saved_r13);
-            t->saved_r13 = forward(t->saved_r13);
-        }
+        // Do not scan t->saved_rbx/r12/r13 as heap roots:
+        // register-allocated variables never span calls or safepoints (they are spilled
+        // to stack slots with precise stackmaps), and stale pointers in saved registers
+        // cause false root promotion and memory corruption.
+
         if (t->stack_bottom == NULL) {
             continue;
         }
@@ -639,11 +643,9 @@ void scheme_collect_garbage_internal() {
                 }
             }
         } else if (type == TYPE_CONTINUATION) {
-            for (int j = 5; j < 9; j++) {
-                if (is_heap_ptr(payload[j])) {
-                    validate_heap_pointer(payload[j], "continuation saved register/handler during GC", &payload[j]);
-                    payload[j] = forward(payload[j]);
-                }
+            if (is_heap_ptr(payload[8])) {
+                validate_heap_pointer(payload[8], "continuation handler during GC", &payload[8]);
+                payload[8] = forward(payload[8]);
             }
             intptr_t* scheme_rbp = (intptr_t*)payload[0];
             intptr_t* scheme_rsp = (intptr_t*)payload[1];
@@ -665,7 +667,7 @@ void scheme_collect_garbage_internal() {
                 
                 stackmap_entry_t* sm = get_stackmap_entry(curr_ret_addr);
                 if (sm != NULL) {
-                    for (uint64_t j = 0; j < sm->frame_size_in_words; j++) {
+                    for (uint64_t j = 0; j < sm->local_count; j++) {
                         intptr_t* slot_ptr = (intptr_t*)curr_copied - 1 - j;
                         intptr_t val = *slot_ptr;
                         if (is_heap_ptr(val)) {
@@ -686,6 +688,11 @@ void scheme_collect_garbage_internal() {
                 callee_copied = curr_copied;
                 curr_ret_addr = next_ret_addr;
                 w_curr = (void**)curr_copied[0];
+            }
+        } else if (type == TYPE_DOWNWARD_CONTINUATION) {
+            if (is_heap_ptr(payload[4])) {
+                validate_heap_pointer(payload[4], "downward continuation exception handler during GC", &payload[4]);
+                payload[4] = forward(payload[4]);
             }
         } else if (type == TYPE_VECTOR) {
             uint64_t element_count = payload_size / 8;

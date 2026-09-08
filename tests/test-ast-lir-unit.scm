@@ -10,14 +10,17 @@
   (let* ((ctx (make-codegen-context
                (list '())        ;; lambdas
                (list '())        ;; stackmaps
-               (list 6)          ;; frame-size
+               (list 6 0 0)      ;; frame-size
                (list '())        ;; closure-metadata
                (list #f)         ;; current-proc
                (lambda (x) 0)    ;; asid-generator
                (list '())        ;; strings-list
                (list '())        ;; flonums-list
                (list '())        ;; symbols-list
-               (list '())))     ;; allocation-sites
+               (list '())        ;; globals-list
+               (list '())        ;; static-closures-list
+               (list '())        ;; allocation-sites
+               (list #f)))       ;; parent-cell
          (ast1 '(Plus (Int 5) (Int 10)))
          (ast2 '(Let ((x (Int 42))) (Plus (Var x) (Int 1))))
          (ast3 '(If (Less (Int 5) (Int 10)) (Int 1) (Int 2)))

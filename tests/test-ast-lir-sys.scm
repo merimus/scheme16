@@ -9,14 +9,17 @@
   (let* ((ctx (make-codegen-context
                (list '())        ;; lambdas
                (list '())        ;; stackmaps
-               (list 20)          ;; frame-size
+               (list 20 0 0)     ;; frame-size
                (list '())        ;; closure-metadata
                (list #f)         ;; current-proc
                (lambda (x) 123)  ;; asid-generator
                (list '())        ;; strings-list
                (list '())        ;; flonums-list
                (list '())        ;; symbols-list
-               (list '())))     ;; allocation-sites
+               (list '())        ;; globals-list
+               (list '())        ;; static-closures-list
+               (list '())        ;; allocation-sites
+               (list #f)))       ;; parent-cell
          (ast-open '(SysOpen (Var path) (Int 1) (Int 666)))
          (ast-read '(SysRead (Var fd) (Var buf) (Int 100) (Int 0)))
          (ast-write '(SysWrite (Var fd) (Var buf) (Int 100) (Int 0)))

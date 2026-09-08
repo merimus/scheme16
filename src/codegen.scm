@@ -111,12 +111,14 @@
 
         ;; 1. Generate LIR for the top-level main program S-expression
         (let* ((raw-main-lir (ast->lir ast '() -16 ctx))
-               (main-lir (lower-symbolic-lir raw-main-lir -16 parent-lowered-mappings-box global-lowered-mappings-box (collect-captured-vars ast) '() variable-unboxed?))
+               (main-lir (lower-symbolic-lir raw-main-lir -16 parent-lowered-mappings-box global-lowered-mappings-box (collect-captured-vars ast) '() variable-unboxed? '()))
+               (calc (calculate-frame-size-from-lir main-lir -16))
+               (w (max (car frame-size-box) (+ calc 1) main-word-count))
+               (even-w (if (= (remainder w 2) 0) w (+ w 1)))
+               (_ (begin
+                    (set! main-word-count even-w)
+                    (set-car! frame-size-box main-word-count)))
                (main-assembly (lir->assembly main-lir ctx)))
-          (let ((calc (calculate-frame-size-from-lir main-lir -16)))
-            (let ((w (max (car frame-size-box) calc main-word-count)))
-              (set! main-word-count (if (= (remainder w 2) 0) w (+ w 1)))
-              (set-car! frame-size-box main-word-count)))
           
           ;; 2. Loop to compile all lambda procedures registered during ast->lir translations
           (let ((debug-proc-labels-box (cons '() '())))
@@ -208,16 +210,16 @@
                 
                 ;; Write main procedure entry
                 (display "scheme_entry:\n" port)
-                (let ((total-frame-size (* (+ main-word-count 1) 8)))
+                (let ((total-frame-size (* main-word-count 8)))
                   (emit-instructions (list '(pushq %rbp)
                                            '(movq %rsp %rbp)
                                            (list 'subq (list 'imm total-frame-size) '%rsp)
                                            (list 'movq '%r13 (list 'offset (- 0 total-frame-size) '%rbp))
                                            '(movq %rbp %r13)) port))
-                ;; Initialize all main frame slots to void (19)
+                ;; Initialize all main frame slots to void (19) except the last slot reserved for %r13
                 (let ((init-insts
                        (let loop ((i 1) (acc '()))
-                         (if (<= i main-word-count)
+                         (if (< i main-word-count)
                              (loop (+ i 1)
                                    (cons (list 'movq '(imm 19) (list 'offset (* i -8) '%rbp))
                                          acc))
@@ -233,7 +235,7 @@
                 (emit-instructions main-assembly port)
                 
                 ;; Print main procedure epilogue
-                (emit-instructions (list (list 'movq (list 'offset (- 0 (* (+ main-word-count 1) 8)) '%rbp) '%r13)
+                (emit-instructions (list (list 'movq (list 'offset (- 0 (* main-word-count 8)) '%rbp) '%r13)
                                          '(movq %rbp %rsp)
                                          '(popq %rbp)
                                          '(ret)
@@ -328,10 +330,12 @@
                 (for-each (lambda (pair)
                             (let ((lbl (cdr pair)))
                               (emit-instructions (list (list 'leaq (list 'offset lbl '%rip) '%rdi)) port)
-                              (emit-instructions (list '(movq %rsp %r12)
+                              (emit-instructions (list '(movq %rsp %r11)
+                                                       '(subq (imm 8) %rsp)
                                                        '(andq (imm -16) %rsp)
+                                                       '(movq %r11 (offset 0 %rsp))
                                                        '(call "get_symbol")
-                                                       '(movq %r12 %rsp)) port)
+                                                       '(movq (offset 0 %rsp) %rsp)) port)
                               (emit-instructions (list (list 'movq '%rax (list 'offset (string-append (symbol->string lbl) "_slot") '%rip))) port)))
                           (car symbols-box))
                 (emit-instructions (list '(movq %rbp %rsp)
