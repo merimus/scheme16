@@ -37,7 +37,23 @@
               acc))))
 
 
-    (define (fixnum-expr? expr param-names)
+    (define (find-let-binding-expr var ast)
+      (let loop ((x ast))
+        (cond
+          ((not (pair? x)) #f)
+          ((eq? (car x) 'Let)
+           (let ((b (assq var (cadr x))))
+             (if b
+                 (cadr b)
+                 (or (loop (cadr x)) (loop (caddr x))))))
+          (else
+           (let loop-list ((lst x))
+             (if (null? lst)
+                 #f
+                 (let ((res (and (pair? (car lst)) (loop (car lst)))))
+                   (if res res (loop-list (cdr lst))))))))))
+
+    (define (fixnum-expr? expr param-names letrec-ast)
       (cond
         ((not (pair? expr)) #f)
         (else
@@ -48,14 +64,17 @@
              ((eq? tag 'Bool) #t)
              ((eq? tag 'Null) #t)
              ((eq? tag 'Void) #t)
-             ((eq? tag 'Var) (memq (cadr expr) param-names))
+             ((eq? tag 'Var)
+              (or (memq (cadr expr) param-names)
+                  (let ((val (find-let-binding-expr (cadr expr) letrec-ast)))
+                    (and val (not (eq? val expr)) (fixnum-expr? val param-names letrec-ast)))))
              ((memq tag arithmetic-operators)
               #t)
              ((eq? tag 'If)
-               (and (fixnum-expr? (caddr expr) param-names)
-                    (fixnum-expr? (cadddr expr) param-names)))
+               (and (fixnum-expr? (caddr expr) param-names letrec-ast)
+                    (fixnum-expr? (cadddr expr) param-names letrec-ast)))
              ((eq? tag 'Let)
-              (fixnum-expr? (caddr expr) param-names))
+              (fixnum-expr? (caddr expr) param-names letrec-ast))
              (else #f))))))
 
     (define (collect-calls-to label ast)
@@ -78,11 +97,11 @@
                   (let* ((c (car cs))
                          (args (caddr c))
                          (arg (and (< idx (length args)) (list-ref args idx))))
-                    (if (and arg (fixnum-expr? arg params))
+                    (if (and arg (fixnum-expr? arg params letrec-ast))
                         (loop-calls (cdr cs))
                         #f)))))))
 
-    (define (flonum-expr? expr param-names)
+    (define (flonum-expr? expr param-names letrec-ast)
       (cond
         ((not (pair? expr)) #f)
         (else
@@ -91,14 +110,16 @@
              ((eq? tag 'Flonum) #t)
              ((eq? tag 'Var)
               (or (memq (cadr expr) param-names)
-                  (variable-unboxed-flonum? (cadr expr))))
+                  (variable-unboxed-flonum? (cadr expr))
+                  (let ((val (find-let-binding-expr (cadr expr) letrec-ast)))
+                    (and val (not (eq? val expr)) (flonum-expr? val param-names letrec-ast)))))
              ((memq tag '(FlPlus FlMinus FlTimes FlDiv IntegerToFlonum Sqrt Sin Cos Tan Asin Acos Atan Exp Log))
               #t)
              ((eq? tag 'If)
-              (and (flonum-expr? (caddr expr) param-names)
-                   (flonum-expr? (cadddr expr) param-names)))
+              (and (flonum-expr? (caddr expr) param-names letrec-ast)
+                   (flonum-expr? (cadddr expr) param-names letrec-ast)))
              ((eq? tag 'Let)
-              (flonum-expr? (caddr expr) param-names))
+              (flonum-expr? (caddr expr) param-names letrec-ast))
              (else #f))))))
 
     (define (is-flonum-param? idx params label letrec-ast)
@@ -111,7 +132,7 @@
                   (let* ((c (car cs))
                          (args (caddr c))
                          (arg (and (< idx (length args)) (list-ref args idx))))
-                    (if (and arg (flonum-expr? arg params))
+                    (if (and arg (flonum-expr? arg params letrec-ast))
                         (loop-calls (cdr cs))
                         #f)))))))
 
@@ -122,6 +143,9 @@
           ((and (memq (car x) '(FlPlus FlMinus FlTimes FlDiv FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual))
                 (or (and (pair? (cadr x)) (eq? (car (cadr x)) 'Var) (eq? (cadr (cadr x)) param))
                     (and (pair? (caddr x)) (eq? (car (caddr x)) 'Var) (eq? (cadr (caddr x)) param))))
+           #t)
+          ((and (memq (car x) '(Sqrt Sin Cos Tan Asin Acos Atan Exp Log))
+                (pair? (cadr x)) (eq? (car (cadr x)) 'Var) (eq? (cadr (cadr x)) param))
            #t)
           (else
            (or (loop (car x))
