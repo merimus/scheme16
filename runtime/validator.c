@@ -2,7 +2,7 @@
 #include "validator.h"
 #include "stackmap.h"
 
-int is_valid_heap_address(uint8_t* ptr) {
+int is_valid_heap_address(uint8_t* ptr) REQUIRES(thread_table_mutex) {
     extern char __executable_start[];
     extern char _end[];
     int in_nursery = 0;
@@ -23,14 +23,14 @@ int is_valid_heap_address(uint8_t* ptr) {
     return (in_nursery || in_old_gen_active || in_old_gen_inactive || in_static_segment);
 }
 
-int is_valid_heap_ptr(intptr_t val) {
+int is_valid_heap_ptr(intptr_t val) REQUIRES(thread_table_mutex) {
     if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) return 0;
     uint8_t* ptr = (uint8_t*)(val - HEAP_PTR_TAG);
     if (((uintptr_t)ptr & 7) != 0) return 0;
     return is_valid_heap_address(ptr);
 }
 
-int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr) {
+int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr) REQUIRES(thread_table_mutex) {
     if (gc_validate == -1) {
         gc_validate = getenv("SCHEME16_GC_VALIDATE") ? 1 : 0;
     }

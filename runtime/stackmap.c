@@ -12,20 +12,24 @@ static int compare_stackmap_ptrs(const void* a, const void* b) {
     return 0;
 }
 
-static inline void init_stackmap_index_if_needed(void) {
-    if (__builtin_expect(!sorted_stackmap_ptrs, 0)) {
-        uint64_t map_count = scheme_stackmaps[0];
-        if (map_count > 0) {
-            stackmap_entry_t* entries = (stackmap_entry_t*)&scheme_stackmaps[1];
-            stackmap_entry_t** ptrs = (stackmap_entry_t**)malloc(map_count * sizeof(stackmap_entry_t*));
-            for (uint64_t i = 0; i < map_count; i++) {
-                ptrs[i] = &entries[i];
-            }
-            qsort(ptrs, map_count, sizeof(stackmap_entry_t*), compare_stackmap_ptrs);
-            sorted_stackmap_count = map_count;
-            sorted_stackmap_ptrs = ptrs;
+static pthread_once_t stackmap_init_once = PTHREAD_ONCE_INIT;
+
+static void do_init_stackmap_index(void) {
+    uint64_t map_count = scheme_stackmaps[0];
+    if (map_count > 0) {
+        stackmap_entry_t* entries = (stackmap_entry_t*)&scheme_stackmaps[1];
+        stackmap_entry_t** ptrs = (stackmap_entry_t**)malloc(map_count * sizeof(stackmap_entry_t*));
+        for (uint64_t i = 0; i < map_count; i++) {
+            ptrs[i] = &entries[i];
         }
+        qsort(ptrs, map_count, sizeof(stackmap_entry_t*), compare_stackmap_ptrs);
+        sorted_stackmap_count = map_count;
+        sorted_stackmap_ptrs = ptrs;
     }
+}
+
+static inline void init_stackmap_index_if_needed(void) {
+    pthread_once(&stackmap_init_once, do_init_stackmap_index);
 }
 
 #define SM_CACHE_SIZE 64
@@ -184,7 +188,7 @@ void scheme_trigger_stackmap_dump_explicit(void* rbp_val, void* rsp_val) {
     printf("--- Stackmap Dump End ---\n\n");
 }
 
-__attribute__((noinline, optimize("O0")))
+SCHEME_OPTNONE
 void scheme_trigger_stackmap_dump() {
     void* rbp_val;
     void* rsp_val;

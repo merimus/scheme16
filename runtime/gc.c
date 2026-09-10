@@ -53,7 +53,7 @@ void scheme_remembered_set_overflow(intptr_t* slot) {
     remembered_set[remembered_set_count++] = slot;
 }
 
-int is_in_nursery(void* ptr) {
+int is_in_nursery(void* ptr) REQUIRES(thread_table_mutex) {
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
         if (t && t->nursery_start && (uint8_t*)ptr >= t->nursery_start && (uint8_t*)ptr < t->nursery_end) {
@@ -63,7 +63,7 @@ int is_in_nursery(void* ptr) {
     return 0;
 }
 
-int should_forward(void* ptr) {
+int should_forward(void* ptr) REQUIRES(thread_table_mutex) {
     if (is_in_nursery(ptr)) {
         return 1;
     }
@@ -93,7 +93,7 @@ uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size) {
     return (payload_size + 7) & ~7;
 }
 
-intptr_t forward(intptr_t val) {
+intptr_t forward(intptr_t val) REQUIRES(thread_table_mutex) {
     if (!is_heap_ptr(val)) return val;
     validate_heap_pointer(val, "forwarding val", NULL);
     
@@ -381,7 +381,7 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
     return res;
 }
 
-void trace_stack_for_thread(thread_t* t, void* rbp_val) {
+void trace_stack_for_thread(thread_t* t, void* rbp_val) REQUIRES(thread_table_mutex) {
     void* fake_frame[2];
     void** callee_frame;
     if (t->blocking_c_call_return_address) {
@@ -480,11 +480,6 @@ void refresh_nursery_registers(thread_t* self) {
 void scheme_collect_garbage_internal() {
     uint8_t* initial_old_gen_active_free = old_gen_active_free;
     gc_cycle_count++;
-    for (int i = 0; i < active_thread_count; i++) {
-        if (active_threads[i]) {
-            active_threads[i]->bytes_promoted_this_cycle = 0;
-        }
-    }
     if (gc_verbose == -1) {
         gc_verbose = getenv("SCHEME16_GC_VERBOSE") ? 1 : 0;
     }
@@ -500,6 +495,12 @@ void scheme_collect_garbage_internal() {
     }
 
     suspend_all_threads();
+
+    for (int i = 0; i < active_thread_count; i++) {
+        if (active_threads[i]) {
+            active_threads[i]->bytes_promoted_this_cycle = 0;
+        }
+    }
 
     if (gc_verbose == 1) {
         fprintf(stderr, "[GC Thread Table] active_thread_count=%d\n", active_thread_count);
@@ -816,7 +817,7 @@ void scheme_collect_garbage_internal() {
 void scheme_collect_garbage() {
     thread_t* self = current_thread_descriptor;
     if (self) {
-        pthread_mutex_lock(&resume_mutex);
+        scheme_rt_mutex_lock(&resume_mutex);
         if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
             self->state = THREAD_SUSPENDED;
             
@@ -830,23 +831,23 @@ void scheme_collect_garbage() {
             sem_post(&suspend_ack_sem);
             
             while (self->state == THREAD_SUSPENDED) {
-                pthread_cond_wait(&resume_cond, &resume_mutex);
+                scheme_rt_cond_wait(&resume_cond, &resume_mutex);
             }
-            pthread_mutex_unlock(&resume_mutex);
+            scheme_rt_mutex_unlock(&resume_mutex);
             
             refresh_nursery_registers(self);
             self->last_seen_gc_cycle = gc_cycle_count;
             return;
         }
-        pthread_mutex_unlock(&resume_mutex);
+        scheme_rt_mutex_unlock(&resume_mutex);
     }
 
     uint64_t total_nursery_size = 0;
-    pthread_mutex_lock(&thread_table_mutex);
+    scheme_rt_mutex_lock(&thread_table_mutex);
     for (int i = 0; i < active_thread_count; i++) {
         total_nursery_size += (active_threads[i]->nursery_end - active_threads[i]->nursery_start);
     }
-    pthread_mutex_unlock(&thread_table_mutex);
+    scheme_rt_mutex_unlock(&thread_table_mutex);
 
     if ((uint64_t)(old_gen_active_end - old_gen_active_free) < total_nursery_size || old_gen_resize_pending) {
         if (old_gen_resize_pending) {
@@ -874,13 +875,13 @@ void scheme_collect_garbage_major() {
     
     uint64_t occupied = old_gen_active_free - old_gen_active_start;
     uint64_t total_nursery_size = 0;
-    pthread_mutex_lock(&thread_table_mutex);
+    scheme_rt_mutex_lock(&thread_table_mutex);
     for (int i = 0; i < active_thread_count; i++) {
         if (active_threads[i] && active_threads[i]->initialized) {
             total_nursery_size += (active_threads[i]->nursery_end - active_threads[i]->nursery_start);
         }
     }
-    pthread_mutex_unlock(&thread_table_mutex);
+    scheme_rt_mutex_unlock(&thread_table_mutex);
 
     if (occupied + total_nursery_size > old_gen_size) {
         old_gen_resize_pending = 1;

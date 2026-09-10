@@ -4,13 +4,13 @@
 #include "runtime.h"
 
 // Thread table & Mutexes
-extern thread_t* active_threads[MAX_THREADS];
-extern int active_thread_count;
+extern thread_t* active_threads[MAX_THREADS] GUARDED_BY(thread_table_mutex);
+extern int active_thread_count GUARDED_BY(thread_table_mutex);
 extern thread_t main_thread;
-extern pthread_mutex_t thread_table_mutex;
+extern scheme_rt_mutex_t thread_table_mutex;
 
 extern sem_t suspend_ack_sem;
-extern pthread_mutex_t resume_mutex;
+extern scheme_rt_mutex_t resume_mutex;
 extern pthread_cond_t resume_cond;
 extern volatile int gc_in_progress;
 
@@ -25,8 +25,8 @@ void check_gc_pending(void);
 
 void scheme_enter_blocking_call(void);
 void scheme_exit_blocking_call(void);
-void suspend_all_threads(void);
-void resume_all_threads(void);
+void suspend_all_threads(void) ACQUIRES(thread_table_mutex);
+void resume_all_threads(void) RELEASES(thread_table_mutex);
 
 // Thread Primitives
 void* scheme_thread_entry(void* arg);

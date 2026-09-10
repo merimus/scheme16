@@ -5,6 +5,7 @@
 
 GOSH = gosh
 CC = gcc
+CLANG ?= clang-19
 CFLAGS = -Wall -gdwarf-5 -g -pthread
 
 COMPILER_OLD_GEN_SIZE ?= 2147483648
@@ -20,7 +21,7 @@ CHIBI_SUITES = primitive derived equivalence numeric vectors-strings char \
 CHIBI_HOST_PASS = $(patsubst %,build/chibi_%_host.passed,$(CHIBI_SUITES))
 CHIBI_STAGE3_PASS = $(patsubst %,build/chibi_%_stage3.passed,$(CHIBI_SUITES))
 
-.PHONY: all dev dev-test promote bootstrap test test-all clean clean-all benchmark chibi-tests stage3_compiler_bin bench-eval bench-update
+.PHONY: all dev dev-test promote bootstrap test test-all clean clean-all benchmark chibi-tests stage3_compiler_bin bench-eval bench-update check-thread-safety
 .SECONDARY: build/stage-dev build/stage-dev.s build/stage-dev2.s build/stage1 build/stage1.s build/stage2 build/stage2.s build/stage3 build/stage3.s
 .PRECIOUS: build/stage-dev build/stage-dev.s build/stage-dev2.s build/stage1 build/stage1.s build/stage2 build/stage2.s build/stage3 build/stage3.s
 
@@ -51,7 +52,7 @@ build/stage-dev.s: $(COMPILER_SOURCES) | .bin/scheme16 build-dir
 build/stage-dev: build/runtime.o build/stage-dev.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
 
-dev-test: build/stage-dev build/runtime_standalone.o
+dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o
 	@echo "--- Running Fast Dev E2E Test Suite ---"
 	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) COMPILER=./build/stage-dev ./tests/run-e2e.sh
 	@echo "--- Running Flonum Unboxing Unit & Stress Tests ---"
@@ -111,6 +112,18 @@ build/runtime.o: build/main.o $(RUNTIME_MODULE_OBJS)
 
 build/runtime_standalone.o: build/main_standalone.o $(RUNTIME_MODULE_OBJS)
 	$(CC) -r -o $@ $^
+
+check-thread-safety:
+	@echo "--- Checking Thread Safety Annotations with Clang ---"
+	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/stackmap.c -o /dev/null
+	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/threads.c -o /dev/null
+	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/primitives.c -o /dev/null
+	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/profiler.c -o /dev/null
+	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/gc.c -o /dev/null
+	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/validator.c -o /dev/null
+	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/bignum.c -o /dev/null
+	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/main.c -o /dev/null
+	@echo "PASS: All runtime modules passed static thread safety analysis!"
 
 
 # 3. Full 3-Stage Host Bootstrap Pipeline

@@ -4,31 +4,36 @@
 #include "stackmap.h"
 #include "validator.h"
 
+#if defined(__clang__)
+__thread uint8_t* clang_fake_r15 = NULL;
+__thread uint8_t* clang_fake_r14 = NULL;
+#endif
+
 thread_t* active_threads[MAX_THREADS];
 int active_thread_count = 0;
 thread_t main_thread;
-pthread_mutex_t thread_table_mutex;
+scheme_rt_mutex_t thread_table_mutex = SCHEME_RT_MUTEX_INITIALIZER;
 
 sem_t suspend_ack_sem;
-pthread_mutex_t resume_mutex = PTHREAD_MUTEX_INITIALIZER;
+scheme_rt_mutex_t resume_mutex = SCHEME_RT_MUTEX_INITIALIZER;
 pthread_cond_t resume_cond = PTHREAD_COND_INITIALIZER;
 volatile int gc_in_progress = 0;
 
 void register_thread(thread_t* t) {
     scheme_enter_blocking_call();
-    pthread_mutex_lock(&thread_table_mutex);
+    scheme_rt_mutex_lock(&thread_table_mutex);
     if (active_thread_count >= MAX_THREADS) {
         fprintf(stderr, "Fatal Error: Maximum thread limit exceeded!\n");
         exit(1);
     }
     active_threads[active_thread_count++] = t;
-    pthread_mutex_unlock(&thread_table_mutex);
+    scheme_rt_mutex_unlock(&thread_table_mutex);
     scheme_exit_blocking_call();
 }
 
 void deregister_thread(thread_t* t) {
     scheme_enter_blocking_call();
-    pthread_mutex_lock(&thread_table_mutex);
+    scheme_rt_mutex_lock(&thread_table_mutex);
     int found = -1;
     for (int i = 0; i < active_thread_count; i++) {
         if (active_threads[i] == t) {
@@ -42,7 +47,7 @@ void deregister_thread(thread_t* t) {
         }
         active_thread_count--;
     }
-    pthread_mutex_unlock(&thread_table_mutex);
+    scheme_rt_mutex_unlock(&thread_table_mutex);
     scheme_exit_blocking_call();
 }
 
@@ -78,13 +83,13 @@ __attribute__((noinline)) void check_gc_pending() {
     thread_t* self = current_thread_descriptor;
     if (!self) return;
     
-    pthread_mutex_lock(&resume_mutex);
+    scheme_rt_mutex_lock(&resume_mutex);
     if (!__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
         gc_pending = 0;
         if (self->state == THREAD_SUSPEND_PENDING) {
             self->state = THREAD_RUNNING;
         }
-        pthread_mutex_unlock(&resume_mutex);
+        scheme_rt_mutex_unlock(&resume_mutex);
         return;
     }
     if (gc_pending || self->state == THREAD_SUSPEND_PENDING) {
@@ -102,14 +107,14 @@ __attribute__((noinline)) void check_gc_pending() {
         sem_post(&suspend_ack_sem);
         
         while (self->state == THREAD_SUSPENDED) {
-            pthread_cond_wait(&resume_cond, &resume_mutex);
+            scheme_rt_cond_wait(&resume_cond, &resume_mutex);
         }
-        pthread_mutex_unlock(&resume_mutex);
+        scheme_rt_mutex_unlock(&resume_mutex);
 
         refresh_nursery_registers(self);
         self->last_seen_gc_cycle = gc_cycle_count;
     } else {
-        pthread_mutex_unlock(&resume_mutex);
+        scheme_rt_mutex_unlock(&resume_mutex);
     }
 }
 
@@ -158,7 +163,7 @@ __attribute__((noinline)) void scheme_exit_blocking_call() {
         return;
     }
     
-    pthread_mutex_lock(&resume_mutex);
+    scheme_rt_mutex_lock(&resume_mutex);
     while (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
         thread_state_t expected = THREAD_SUSPEND_PENDING;
         if (__atomic_compare_exchange_n(&self->state, &expected, THREAD_BLOCKED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
@@ -167,7 +172,7 @@ __attribute__((noinline)) void scheme_exit_blocking_call() {
             expected = THREAD_RUNNING;
             __atomic_compare_exchange_n(&self->state, &expected, THREAD_BLOCKED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
         }
-        pthread_cond_wait(&resume_cond, &resume_mutex);
+        scheme_rt_cond_wait(&resume_cond, &resume_mutex);
     }
     __atomic_store_n(&self->state, THREAD_RUNNING, __ATOMIC_SEQ_CST);
     
@@ -178,7 +183,7 @@ __attribute__((noinline)) void scheme_exit_blocking_call() {
     // Clear stale gc_pending flags to prevent self-suspension after GC completes
     gc_pending = 0;
     
-    pthread_mutex_unlock(&resume_mutex);
+    scheme_rt_mutex_unlock(&resume_mutex);
 
     if (self->last_seen_gc_cycle != gc_cycle_count) {
         refresh_nursery_registers(self);
@@ -189,7 +194,7 @@ __attribute__((noinline)) void scheme_exit_blocking_call() {
 void suspend_all_threads() {
     __atomic_store_n(&gc_in_progress, 1, __ATOMIC_SEQ_CST);
     
-    pthread_mutex_lock(&thread_table_mutex);
+    scheme_rt_mutex_lock(&thread_table_mutex);
     int targets = 0;
     thread_t* self = current_thread_descriptor;
     for (int i = 0; i < active_thread_count; i++) {
@@ -211,7 +216,7 @@ void suspend_all_threads() {
 }
 
 void resume_all_threads() {
-    pthread_mutex_lock(&resume_mutex);
+    scheme_rt_mutex_lock(&resume_mutex);
     __atomic_store_n(&gc_in_progress, 0, __ATOMIC_SEQ_CST);
     
     thread_t* self = current_thread_descriptor;
@@ -221,10 +226,10 @@ void resume_all_threads() {
             t->state = THREAD_RUNNING;
         }
     }
-    pthread_mutex_unlock(&thread_table_mutex);
+    scheme_rt_mutex_unlock(&thread_table_mutex);
     
     pthread_cond_broadcast(&resume_cond);
-    pthread_mutex_unlock(&resume_mutex);
+    scheme_rt_mutex_unlock(&resume_mutex);
 }
 
 void* scheme_thread_entry(void* arg) {
@@ -266,16 +271,16 @@ void* scheme_thread_entry(void* arg) {
     scheme_stack_bottom = rbp_val;
     self->stack_bottom = rbp_val;
     
-    pthread_mutex_lock(&thread_table_mutex);
+    scheme_rt_mutex_lock(&thread_table_mutex);
     self->state = THREAD_BLOCKED;
     self->initialized = 1;
-    pthread_mutex_unlock(&thread_table_mutex);
+    scheme_rt_mutex_unlock(&thread_table_mutex);
 
-    pthread_mutex_lock(&resume_mutex);
+    scheme_rt_mutex_lock(&resume_mutex);
     while (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
-        pthread_cond_wait(&resume_cond, &resume_mutex);
+        scheme_rt_cond_wait(&resume_cond, &resume_mutex);
     }
-    pthread_mutex_unlock(&resume_mutex);
+    scheme_rt_mutex_unlock(&resume_mutex);
 
     __atomic_store_n(&self->state, THREAD_RUNNING, __ATOMIC_SEQ_CST);
     

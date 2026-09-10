@@ -5,12 +5,13 @@
 #include <errno.h>
 
 #define MAX_DYNAMIC_SYMBOLS 8388608
-char* dynamic_symbols[MAX_DYNAMIC_SYMBOLS];
-int dynamic_symbols_count = 0;
+scheme_rt_mutex_t symbol_table_mutex = SCHEME_RT_MUTEX_INITIALIZER;
+char* dynamic_symbols[MAX_DYNAMIC_SYMBOLS] GUARDED_BY(symbol_table_mutex);
+int dynamic_symbols_count GUARDED_BY(symbol_table_mutex) = 0;
 
-symbol_entry_t* symbol_hash_table[HASH_TABLE_SIZE];
-static int hash_table_initialized = 0;
-int static_symbol_count = 0;
+symbol_entry_t* symbol_hash_table[HASH_TABLE_SIZE] GUARDED_BY(symbol_table_mutex);
+static int hash_table_initialized GUARDED_BY(symbol_table_mutex) = 0;
+int static_symbol_count GUARDED_BY(symbol_table_mutex) = 0;
 
 static uint32_t djb2_hash(const char* str) {
     uint32_t hash = 5381;
@@ -21,7 +22,7 @@ static uint32_t djb2_hash(const char* str) {
     return hash;
 }
 
-static void initialize_symbol_hash_table(void) {
+static void initialize_symbol_hash_table(void) REQUIRES(symbol_table_mutex) {
     extern const char* symbol_names[];
     for (int i = 0; symbol_names[i] != NULL; i++) {
         uint32_t raw_hash = djb2_hash(symbol_names[i]);
@@ -47,6 +48,7 @@ void scheme_arity_error(intptr_t expected, intptr_t got) {
 }
 
 intptr_t get_symbol(const char* name) {
+    scheme_rt_mutex_lock(&symbol_table_mutex);
     if (!hash_table_initialized) {
         initialize_symbol_hash_table();
     }
@@ -56,17 +58,20 @@ intptr_t get_symbol(const char* name) {
     symbol_entry_t* curr = symbol_hash_table[h];
     while (curr != NULL) {
         if (curr->hash == raw_hash && curr->name[0] == name[0] && strcmp(curr->name, name) == 0) {
+            scheme_rt_mutex_unlock(&symbol_table_mutex);
             return curr->symbol_val;
         }
         curr = curr->next;
     }
     
     if (dynamic_symbols_count >= MAX_DYNAMIC_SYMBOLS) {
+        scheme_rt_mutex_unlock(&symbol_table_mutex);
         fprintf(stderr, "Fatal: Dynamic symbol table overflow!\n");
         exit(1);
     }
     char* name_copy = strdup(name);
     if (!name_copy) {
+        scheme_rt_mutex_unlock(&symbol_table_mutex);
         fprintf(stderr, "Fatal: Out of memory in strdup in get_symbol!\n");
         exit(1);
     }
@@ -76,6 +81,7 @@ intptr_t get_symbol(const char* name) {
     
     symbol_entry_t* entry = malloc(sizeof(symbol_entry_t));
     if (!entry) {
+        scheme_rt_mutex_unlock(&symbol_table_mutex);
         fprintf(stderr, "Fatal: Out of memory in malloc in get_symbol!\n");
         exit(1);
     }
@@ -85,6 +91,7 @@ intptr_t get_symbol(const char* name) {
     entry->next = symbol_hash_table[h];
     symbol_hash_table[h] = entry;
     
+    scheme_rt_mutex_unlock(&symbol_table_mutex);
     return val;
 }
 
@@ -104,10 +111,10 @@ intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
         intptr_t* payload = (intptr_t*)(oldgen_obj - 1);
         payload[0] = car;
         payload[1] = cdr;
-        if (is_heap_ptr(car) && is_in_nursery((void*)(car - HEAP_PTR_TAG))) {
+        if (is_heap_ptr(car) && is_in_current_nursery((void*)(car - HEAP_PTR_TAG))) {
             add_to_remembered_set(&payload[0]);
         }
-        if (is_heap_ptr(cdr) && is_in_nursery((void*)(cdr - HEAP_PTR_TAG))) {
+        if (is_heap_ptr(cdr) && is_in_current_nursery((void*)(cdr - HEAP_PTR_TAG))) {
             add_to_remembered_set(&payload[1]);
         }
         return oldgen_obj;
@@ -410,7 +417,7 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val, uint64_t asid) {
         for (intptr_t i = 0; i < element_count; i++) {
             payload[i] = init_val;
         }
-        if (is_heap_ptr(init_val) && is_in_nursery((void*)(init_val - HEAP_PTR_TAG))) {
+        if (is_heap_ptr(init_val) && is_in_current_nursery((void*)(init_val - HEAP_PTR_TAG))) {
             for (intptr_t i = 0; i < element_count; i++) {
                 add_to_remembered_set(&payload[i]);
             }
@@ -435,7 +442,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     long total_bytes = alloc_bytes + 8;
 
     scheme_enter_blocking_call();
-    pthread_mutex_lock(&thread_table_mutex);
+    scheme_rt_mutex_lock(&thread_table_mutex);
 
     if (old_gen_active_free + total_bytes > old_gen_active_end) {
         scheme_collect_garbage_major();
@@ -453,7 +460,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     uint8_t* free_ptr = old_gen_active_free;
     old_gen_active_free += total_bytes;
 
-    pthread_mutex_unlock(&thread_table_mutex);
+    scheme_rt_mutex_unlock(&thread_table_mutex);
     scheme_exit_blocking_call();
 
     *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | ((uint64_t)asid << 36) | type);
@@ -614,7 +621,7 @@ intptr_t scheme_arithmetic_shift(intptr_t a, intptr_t b) {
     } else {
         long rshift = -shift;
         if (rshift >= 64) {
-            return (val < 0) ? (-1 << 3) : 0;
+            return (val < 0) ? SCHEME_FIXNUM_VAL(-1) : 0;
         }
         return (intptr_t)((val >> rshift) << 3);
     }
@@ -864,8 +871,9 @@ intptr_t scheme_delete_file(intptr_t filename_ptr) {
 
 intptr_t scheme_gensym(void) {
     static int gensym_counter = 0;
+    int id = __atomic_fetch_add(&gensym_counter, 1, __ATOMIC_RELAXED);
     char buf[64];
-    sprintf(buf, "g%d", gensym_counter++);
+    sprintf(buf, "g%d", id);
     return get_symbol(buf);
 }
 
@@ -887,10 +895,13 @@ const char* get_symbol_name(intptr_t sym) {
         return symbol_names[id];
     } else {
         uintptr_t dyn_idx = id - (uintptr_t)cached_static_count;
+        scheme_rt_mutex_lock(&symbol_table_mutex);
+        const char* res = "?unknown-symbol?";
         if (dyn_idx < (uintptr_t)dynamic_symbols_count && dynamic_symbols[dyn_idx] != NULL) {
-            return dynamic_symbols[dyn_idx];
+            res = dynamic_symbols[dyn_idx];
         }
-        return "?unknown-symbol?";
+        scheme_rt_mutex_unlock(&symbol_table_mutex);
+        return res;
     }
 }
 
@@ -974,9 +985,9 @@ intptr_t scheme_write_char_int(intptr_t code) {
 }
 
 intptr_t scheme_sys_open(intptr_t path_str, intptr_t flags, intptr_t mode) {
-    if ((path_str & 7) != 1) return -1 << 3;
+    if ((path_str & 7) != 1) return SCHEME_FIXNUM_VAL(-1);
     uint64_t* hdr = (uint64_t*)((uint8_t*)(path_str - 1) - 8);
-    if ((*hdr & 15) != 2) return -1 << 3;
+    if ((*hdr & 15) != 2) return SCHEME_FIXNUM_VAL(-1);
     const char* path = (const char*)(path_str - 1);
     char* path_copy = strdup(path);
     
@@ -991,9 +1002,9 @@ intptr_t scheme_sys_open(intptr_t path_str, intptr_t flags, intptr_t mode) {
 
 intptr_t scheme_sys_read(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, intptr_t count_val) {
     int fd = fd_val >> 3;
-    if ((bv_val & 7) != 1) return -1 << 3;
+    if ((bv_val & 7) != 1) return SCHEME_FIXNUM_VAL(-1);
     uint64_t* hdr = (uint64_t*)((uint8_t*)(bv_val - 1) - 8);
-    if ((*hdr & 15) != 5) return -1 << 3;
+    if ((*hdr & 15) != 5) return SCHEME_FIXNUM_VAL(-1);
     
     int offset = offset_val >> 3;
     int count = count_val >> 3;
@@ -1026,12 +1037,12 @@ intptr_t scheme_sys_write(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val,
     int fd = fd_val >> 3;
     if ((bv_val & 7) != 1) {
         fprintf(stderr, "scheme_sys_write error: bv_val tag is not 1 (got %ld)\n", bv_val & 7);
-        return -1 << 3;
+        return SCHEME_FIXNUM_VAL(-1);
     }
     uint64_t* hdr = (uint64_t*)((uint8_t*)(bv_val - 1) - 8);
     if ((*hdr & 15) != 5) {
         fprintf(stderr, "scheme_sys_write error: bv_val type is not TYPE_BYTEVECTOR (got %ld)\n", *hdr & 15);
-        return -1 << 3;
+        return SCHEME_FIXNUM_VAL(-1);
     }
     
     int offset = offset_val >> 3;
@@ -1172,17 +1183,7 @@ void print_value(intptr_t val) {
             printf("#<procedure>");
         }
     } else if ((val & 0xFF) == 0x1F) {
-        int id = val >> 8;
-        extern const char* symbol_names[];
-        int static_count = 0;
-        for (int i = 0; symbol_names[i] != NULL; i++) {
-            static_count++;
-        }
-        if (id < static_count) {
-            printf("%s", symbol_names[id]);
-        } else {
-            printf("%s", dynamic_symbols[id - static_count]);
-        }
+        printf("%s", get_symbol_name(val));
     } else {
         printf("Unknown tagged value: %p", (void*)val);
     }

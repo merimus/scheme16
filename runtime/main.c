@@ -128,7 +128,7 @@ int main(int argc, char** argv) {
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&thread_table_mutex, &attr);
+    scheme_rt_mutex_init(&thread_table_mutex, &attr);
     pthread_mutexattr_destroy(&attr);
     
     sem_init(&suspend_ack_sem, 0, 0);

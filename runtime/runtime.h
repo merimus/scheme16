@@ -26,10 +26,78 @@
 #include <ucontext.h>
 #include <semaphore.h>
 #include <sched.h>
+#include <stdbool.h>
+
+// Thread Safety Analysis annotations (Clang -Wthread-safety support)
+#if defined(__clang__)
+#define THREAD_ANNOTATION_ATTRIBUTE__(x)   __attribute__((x))
+#else
+#define THREAD_ANNOTATION_ATTRIBUTE__(x)
+#endif
+
+#define CAPABILITY(x) \
+  THREAD_ANNOTATION_ATTRIBUTE__(capability(x))
+#define GUARDED_BY(x) \
+  THREAD_ANNOTATION_ATTRIBUTE__(guarded_by(x))
+#define PT_GUARDED_BY(x) \
+  THREAD_ANNOTATION_ATTRIBUTE__(pt_guarded_by(x))
+#define REQUIRES(...) \
+  THREAD_ANNOTATION_ATTRIBUTE__(requires_capability(__VA_ARGS__))
+#define ACQUIRES(...) \
+  THREAD_ANNOTATION_ATTRIBUTE__(acquire_capability(__VA_ARGS__))
+#define RELEASES(...) \
+  THREAD_ANNOTATION_ATTRIBUTE__(release_capability(__VA_ARGS__))
+#define EXCLUDES(...) \
+  THREAD_ANNOTATION_ATTRIBUTE__(locks_excluded(__VA_ARGS__))
+#define NO_THREAD_SAFETY_ANALYSIS \
+  THREAD_ANNOTATION_ATTRIBUTE__(no_thread_safety_analysis)
+
+// Thread-safe mutex capability wrapper for static analysis
+typedef struct CAPABILITY("mutex") {
+    pthread_mutex_t raw;
+} scheme_rt_mutex_t;
+
+#define SCHEME_RT_MUTEX_INITIALIZER { .raw = PTHREAD_MUTEX_INITIALIZER }
+
+static inline int scheme_rt_mutex_init(scheme_rt_mutex_t* m, const pthread_mutexattr_t* attr) {
+    return pthread_mutex_init(&m->raw, attr);
+}
+
+static inline int scheme_rt_mutex_lock(scheme_rt_mutex_t* m) ACQUIRES(m) NO_THREAD_SAFETY_ANALYSIS {
+    return pthread_mutex_lock(&m->raw);
+}
+
+static inline int scheme_rt_mutex_unlock(scheme_rt_mutex_t* m) RELEASES(m) NO_THREAD_SAFETY_ANALYSIS {
+    return pthread_mutex_unlock(&m->raw);
+}
+
+static inline int scheme_rt_mutex_destroy(scheme_rt_mutex_t* m) {
+    return pthread_mutex_destroy(&m->raw);
+}
+
+static inline int scheme_rt_cond_wait(pthread_cond_t* cond, scheme_rt_mutex_t* m) REQUIRES(m) NO_THREAD_SAFETY_ANALYSIS {
+    return pthread_cond_wait(cond, &m->raw);
+}
+
+// Compiler optimization attribute helper
+#if defined(__clang__)
+#define SCHEME_OPTNONE __attribute__((noinline, optnone))
+#elif defined(__GNUC__)
+#define SCHEME_OPTNONE __attribute__((noinline, optimize("O0")))
+#else
+#define SCHEME_OPTNONE __attribute__((noinline))
+#endif
 
 // Global register variables for garbage collection/allocation tracking
+#if defined(__clang__)
+extern __thread uint8_t* clang_fake_r15;
+extern __thread uint8_t* clang_fake_r14;
+#define r15 clang_fake_r15
+#define r14 clang_fake_r14
+#else
 register uint8_t* r15 asm("r15");
 register uint8_t* r14 asm("r14");
+#endif
 
 // Heap tagging layouts
 #define HEAP_PTR_TAG        1
@@ -113,6 +181,10 @@ _Static_assert(offsetof(thread_t, saved_rbx) == 128, "thread_t.saved_rbx offset 
 _Static_assert(offsetof(thread_t, saved_r12) == 136, "thread_t.saved_r12 offset must be 136");
 _Static_assert(offsetof(thread_t, saved_r13) == 144, "thread_t.saved_r13 offset must be 144");
 _Static_assert(offsetof(thread_t, blocking_c_call_return_address) == 152, "thread_t.blocking_c_call_return_address offset must be 152");
+_Static_assert(offsetof(thread_t, nursery_free) == 176, "thread_t.nursery_free offset must be 176");
+_Static_assert(offsetof(thread_t, c_saved_rbx) == 208, "thread_t.c_saved_rbx offset must be 208");
+_Static_assert(offsetof(thread_t, c_saved_r12) == 216, "thread_t.c_saved_r12 offset must be 216");
+_Static_assert(offsetof(thread_t, c_saved_r13) == 224, "thread_t.c_saved_r13 offset must be 224");
 
 typedef struct symbol_entry {
     const char* name;
@@ -154,9 +226,15 @@ typedef struct {
 #define MAX_DYNAMIC_SO 1024
 #define HASH_TABLE_SIZE 131072
 
+extern scheme_rt_mutex_t thread_table_mutex;
+extern int active_thread_count GUARDED_BY(thread_table_mutex);
+extern thread_t* active_threads[MAX_THREADS] GUARDED_BY(thread_table_mutex);
+extern scheme_rt_mutex_t resume_mutex;
+extern scheme_rt_mutex_t symbol_table_mutex;
+
 // Forward declarations
-int is_in_nursery(void* ptr);
-intptr_t forward(intptr_t val);
+int is_in_nursery(void* ptr) REQUIRES(thread_table_mutex);
+intptr_t forward(intptr_t val) REQUIRES(thread_table_mutex);
 void scheme_enter_blocking_call(void);
 void scheme_exit_blocking_call(void);
 void scheme_collect_garbage(void);
@@ -174,10 +252,6 @@ extern int gc_verbose;
 extern int gc_validate;
 extern int gc_poison;
 extern uint64_t gc_cycle_count;
-
-extern int active_thread_count;
-extern thread_t* active_threads[MAX_THREADS];
-extern pthread_mutex_t thread_table_mutex;
 
 extern uint8_t* old_gen_active_start;
 extern uint8_t* old_gen_active_free;
@@ -203,6 +277,12 @@ extern __thread int gc_pending;
 extern __thread intptr_t** remembered_set;
 extern __thread intptr_t remembered_set_count;
 extern __thread intptr_t remembered_set_capacity;
+
+static inline int is_in_current_nursery(void* ptr) {
+    return (uint8_t*)ptr >= nursery_start && (uint8_t*)ptr < nursery_end;
+}
+
+#define SCHEME_FIXNUM_VAL(n) (((intptr_t)(n)) * 8)
 
 extern int global_argc;
 extern char** global_argv;

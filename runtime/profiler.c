@@ -3,34 +3,18 @@
 #include "stackmap.h"
 #include <sys/time.h>
 
-#define PROF_HT_SIZE 1024
-static prof_sample_node_t* prof_sample_buckets[PROF_HT_SIZE];
-static uint64_t total_prof_samples = 0;
-static int profiler_running = 0;
+#define PROF_IP_TABLE_SIZE 16384
+#define PROF_PROBE_LIMIT 32
 
-static void prof_record_sample(const char* proc_name) {
-    if (!proc_name) proc_name = "unknown/c-runtime";
-    uint64_t hash = 5381;
-    for (const char* p = proc_name; *p; p++) {
-        hash = ((hash << 5) + hash) + *p;
-    }
-    uint64_t idx = hash % PROF_HT_SIZE;
-    prof_sample_node_t* curr = prof_sample_buckets[idx];
-    while (curr) {
-        if (strcmp(curr->proc_name, proc_name) == 0) {
-            curr->count++;
-            total_prof_samples++;
-            return;
-        }
-        curr = curr->next;
-    }
-    prof_sample_node_t* node = calloc(1, sizeof(prof_sample_node_t));
-    node->proc_name = proc_name;
-    node->count = 1;
-    node->next = prof_sample_buckets[idx];
-    prof_sample_buckets[idx] = node;
-    total_prof_samples++;
-}
+typedef struct {
+    void* volatile ip;
+    volatile uint64_t count;
+} prof_ip_slot_t;
+
+static prof_ip_slot_t prof_ip_table[PROF_IP_TABLE_SIZE];
+static volatile uint64_t total_prof_samples = 0;
+static volatile uint64_t prof_dropped_samples = 0;
+static volatile int profiler_running = 0;
 
 static void scheme_sigprof_handler(int sig, siginfo_t* info, void* ucontext) {
     if (!profiler_running) return;
@@ -40,16 +24,41 @@ static void scheme_sigprof_handler(int sig, siginfo_t* info, void* ucontext) {
 #else
     void* ip = NULL;
 #endif
-    if (ip) {
-        const char* name = get_procedure_debug_name(ip);
-        prof_record_sample(name);
+    if (!ip) return;
+
+    uint64_t val = (uint64_t)ip;
+    uint64_t h = (val ^ (val >> 12) ^ (val >> 24)) & (PROF_IP_TABLE_SIZE - 1);
+    for (int i = 0; i < PROF_PROBE_LIMIT; i++) {
+        uint64_t idx = (h + i) & (PROF_IP_TABLE_SIZE - 1);
+        void* slot_ip = prof_ip_table[idx].ip;
+        if (slot_ip == ip) {
+            __atomic_fetch_add(&prof_ip_table[idx].count, 1, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&total_prof_samples, 1, __ATOMIC_RELAXED);
+            return;
+        }
+        if (slot_ip == NULL) {
+            void* expected = NULL;
+            if (__atomic_compare_exchange_n(&prof_ip_table[idx].ip, &expected, ip,
+                                            0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                __atomic_fetch_add(&prof_ip_table[idx].count, 1, __ATOMIC_RELAXED);
+                __atomic_fetch_add(&total_prof_samples, 1, __ATOMIC_RELAXED);
+                return;
+            } else if (expected == ip) {
+                __atomic_fetch_add(&prof_ip_table[idx].count, 1, __ATOMIC_RELAXED);
+                __atomic_fetch_add(&total_prof_samples, 1, __ATOMIC_RELAXED);
+                return;
+            }
+        }
     }
+    __atomic_fetch_add(&prof_dropped_samples, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&total_prof_samples, 1, __ATOMIC_RELAXED);
 }
 
 intptr_t scheme_start_profiler(void) {
-    if (profiler_running) return 79;
-    memset(prof_sample_buckets, 0, sizeof(prof_sample_buckets));
+    if (profiler_running) return SCHEME_VOID_VAL;
+    memset(prof_ip_table, 0, sizeof(prof_ip_table));
     total_prof_samples = 0;
+    prof_dropped_samples = 0;
     profiler_running = 1;
     
     struct sigaction sa;
@@ -63,16 +72,16 @@ intptr_t scheme_start_profiler(void) {
     timer.it_interval.tv_usec = 10000; // 10ms (100 Hz)
     timer.it_value = timer.it_interval;
     setitimer(ITIMER_PROF, &timer, NULL);
-    return 79;
+    return SCHEME_VOID_VAL;
 }
 
 intptr_t scheme_stop_profiler(void) {
-    if (!profiler_running) return 79;
+    if (!profiler_running) return SCHEME_VOID_VAL;
     profiler_running = 0;
     struct itimerval timer;
     memset(&timer, 0, sizeof(timer));
     setitimer(ITIMER_PROF, &timer, NULL);
-    return 79;
+    return SCHEME_VOID_VAL;
 }
 
 static int compare_prof_nodes(const void* a, const void* b) {
@@ -88,33 +97,74 @@ intptr_t scheme_dump_profile_report(void) {
     fprintf(stderr, "\n==============================================================================\n");
     fprintf(stderr, "                           SCHEME16 CPU PROFILE                               \n");
     fprintf(stderr, "==============================================================================\n");
-    fprintf(stderr, "Total Samples: %lu (~%.2f s CPU time)\n\n", total_prof_samples, (double)total_prof_samples * 0.01);
+    fprintf(stderr, "Total Samples: %lu (~%.2f s CPU time)\n\n", (unsigned long)total_prof_samples, (double)total_prof_samples * 0.01);
     
     if (total_prof_samples == 0) {
         fprintf(stderr, "No samples collected.\n");
         fprintf(stderr, "==============================================================================\n\n");
-        return 79;
+        return SCHEME_VOID_VAL;
     }
     
-    prof_sample_node_t* list[PROF_HT_SIZE * 2];
+    #define AGG_HT_SIZE 2048
+    prof_sample_node_t* agg_buckets[AGG_HT_SIZE] = {0};
+    prof_sample_node_t* list[AGG_HT_SIZE * 2];
     int count = 0;
-    for (int i = 0; i < PROF_HT_SIZE; i++) {
-        prof_sample_node_t* curr = prof_sample_buckets[i];
+
+    for (int i = 0; i < PROF_IP_TABLE_SIZE; i++) {
+        void* ip = prof_ip_table[i].ip;
+        uint64_t scount = prof_ip_table[i].count;
+        if (!ip || scount == 0) continue;
+
+        const char* proc_name = get_procedure_debug_name(ip);
+        if (!proc_name) proc_name = "unknown/c-runtime";
+
+        uint64_t hash = 5381;
+        for (const char* p = proc_name; *p; p++) {
+            hash = ((hash << 5) + hash) + *p;
+        }
+        uint64_t idx = hash % AGG_HT_SIZE;
+        prof_sample_node_t* curr = agg_buckets[idx];
+        int found = 0;
         while (curr) {
-            list[count++] = curr;
+            if (strcmp(curr->proc_name, proc_name) == 0) {
+                curr->count += scount;
+                found = 1;
+                break;
+            }
             curr = curr->next;
         }
+        if (!found && count < (AGG_HT_SIZE * 2)) {
+            prof_sample_node_t* node = calloc(1, sizeof(prof_sample_node_t));
+            if (node) {
+                node->proc_name = proc_name;
+                node->count = scount;
+                node->next = agg_buckets[idx];
+                agg_buckets[idx] = node;
+                list[count++] = node;
+            }
+        }
     }
+
+    if (prof_dropped_samples > 0 && count < (AGG_HT_SIZE * 2)) {
+        prof_sample_node_t* node = calloc(1, sizeof(prof_sample_node_t));
+        if (node) {
+            node->proc_name = "overflow/dropped-samples";
+            node->count = prof_dropped_samples;
+            list[count++] = node;
+        }
+    }
+
     qsort(list, count, sizeof(prof_sample_node_t*), compare_prof_nodes);
     
     fprintf(stderr, "%-45s %12s %10s\n", "Procedure Name", "Samples", "Self %");
     fprintf(stderr, "------------------------------------------------------------------------------\n");
     for (int i = 0; i < count; i++) {
         double pct = ((double)list[i]->count / (double)total_prof_samples) * 100.0;
-        fprintf(stderr, "%-45s %12lu %9.1f%%\n", list[i]->proc_name, list[i]->count, pct);
+        fprintf(stderr, "%-45s %12lu %9.1f%%\n", list[i]->proc_name, (unsigned long)list[i]->count, pct);
+        free(list[i]);
     }
     fprintf(stderr, "==============================================================================\n\n");
-    return 79;
+    return SCHEME_VOID_VAL;
 }
 
 // Allocation site profiler
@@ -162,14 +212,14 @@ void dump_heap_allocation_profile(void) {
     site_stats_t* stats = calloc(scheme_allocation_site_count + 1, sizeof(site_stats_t));
     site_stats_t unknown_stats = {0, 0};
     
-    pthread_mutex_lock(&thread_table_mutex);
-    for (int i = 0; i < MAX_THREADS; i++) {
+    scheme_rt_mutex_lock(&thread_table_mutex);
+    for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
         if (t && t->initialized && t->nursery_start && t->nursery_free) {
             scan_profile_region(t->nursery_start, t->nursery_free, stats, &unknown_stats);
         }
     }
-    pthread_mutex_unlock(&thread_table_mutex);
+    scheme_rt_mutex_unlock(&thread_table_mutex);
     
     scan_profile_region(old_gen_active_start, old_gen_active_free, stats, &unknown_stats);
     
