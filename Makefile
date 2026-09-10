@@ -4,8 +4,9 @@
 .SECONDARY:
 
 GOSH = gosh
-CC = gcc
-CLANG ?= clang-19
+CC = clang-19
+export CC
+CLANG ?= $(CC)
 CFLAGS = -Wall -gdwarf-5 -g -pthread
 
 COMPILER_OLD_GEN_SIZE ?= 2147483648

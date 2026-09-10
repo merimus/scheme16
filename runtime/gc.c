@@ -331,21 +331,22 @@ intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_s
     asm volatile (
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
-        "movq %%rbx, 208(%%r11)\n\t"
-        "movq %%r12, 216(%%r11)\n\t"
-        "movq %%r13, 224(%%r11)\n\t"
+        "movq %%rbx, 192(%%r11)\n\t"
+        "movq %%r12, 200(%%r11)\n\t"
+        "movq %%r13, 208(%%r11)\n\t"
         "xorq %%rbx, %%rbx\n\t"
         "xorq %%r12, %%r12\n\t"
+        "xorq %%r13, %%r13\n\t"
         "call *%3\n\t"
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
         "movq %%r15, 176(%%r11)\n\t"
-        "movq 208(%%r11), %%rbx\n\t"
-        "movq 216(%%r11), %%r12\n\t"
-        "movq 224(%%r11), %%r13\n\t"
+        "movq 192(%%r11), %%rbx\n\t"
+        "movq 200(%%r11), %%r12\n\t"
+        "movq 208(%%r11), %%r13\n\t"
         : "=a"(res), "+D"(nursery_start), "+S"(nursery_end)
         : "r"(entry)
-        : "rcx", "rdx", "r8", "r9", "r10", "r11"
+        : "rcx", "rdx", "r8", "r9", "r10", "r11", "r14", "r15"
     );
     return res;
 }
@@ -362,21 +363,24 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
     asm volatile (
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
-        "movq %%rbx, 208(%%r11)\n\t"
-        "movq %%r12, 216(%%r11)\n\t"
-        "movq %%r13, 224(%%r11)\n\t"
+        "movq %%rbx, 192(%%r11)\n\t"
+        "movq %%r12, 200(%%r11)\n\t"
+        "movq %%r13, 208(%%r11)\n\t"
+        "movq 176(%%r11), %%r15\n\t"
+        "movq 184(%%r11), %%r14\n\t"
         "xorq %%rbx, %%rbx\n\t"
         "xorq %%r12, %%r12\n\t"
+        "xorq %%r13, %%r13\n\t"
         "call *%2\n\t"
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
         "movq %%r15, 176(%%r11)\n\t"
-        "movq 208(%%r11), %%rbx\n\t"
-        "movq 216(%%r11), %%r12\n\t"
-        "movq 224(%%r11), %%r13\n\t"
+        "movq 192(%%r11), %%rbx\n\t"
+        "movq 200(%%r11), %%r12\n\t"
+        "movq 208(%%r11), %%r13\n\t"
         : "=a"(res), "+r"(r10_val), "+r"(rdx_val)
         : "r"(rax_val)
-        : "rcx", "rsi", "rdi", "r8", "r9", "r11"
+        : "rcx", "rsi", "rdi", "r8", "r9", "r11", "r14", "r15"
     );
     return res;
 }
@@ -471,10 +475,7 @@ void refresh_nursery_registers(thread_t* self) {
         safety_margin = 8 * 1024 * 1024;
     }
     nursery_end_effective = nursery_end - safety_margin;
-    if (self == current_thread_descriptor) {
-        r15 = self->nursery_free;
-        r14 = nursery_end_effective;
-    }
+    self->nursery_end_effective = nursery_end_effective;
 }
 
 void scheme_collect_garbage_internal() {
@@ -1027,8 +1028,8 @@ intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
         }
     }
     
-    asm("movq %0, %%r15" : : "r"(nursery_start));
-    asm("movq %0, %%r14" : : "r"(nursery_end_effective));
+    r15 = nursery_start;
+    r14 = nursery_end_effective;
     
     gc_validate = old_gc_validate;
     gc_verbose = old_gc_verbose;

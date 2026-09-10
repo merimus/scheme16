@@ -55,7 +55,7 @@
         (temp-bin "build/temp_test_cc_bin")
         (temp-out "build/temp_test_cc.out"))
     (compile-expr-to-assembly expr temp-s)
-    (let ((link-res (sys-system "gcc -Wall -pthread -no-pie -rdynamic build/runtime.o build/temp_test_cc.s -o build/temp_test_cc_bin -ldl -lm")))
+    (let ((link-res (sys-system "${CC:-clang-19} -Wall -pthread -no-pie -rdynamic build/runtime.o build/temp_test_cc.s -o build/temp_test_cc_bin -ldl -lm")))
       (if (not (equal? link-res 0))
           (error "Linking failed" link-res)
           (let ((run-res (sys-system "./build/temp_test_cc_bin < /dev/null > build/temp_test_cc.out")))

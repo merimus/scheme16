@@ -46,8 +46,8 @@ run_suite() {
         fi
     fi
     
-    # Link using GCC
-    if ! gcc -O2 -fno-omit-frame-pointer -pthread -no-pie -o "build/chibi_${suite}_${target}" "build/chibi_${suite}_${target}.s" build/runtime_standalone.o -ldl -lm > "$log_file" 2>&1; then
+    # Link using CC
+    if ! ${CC:-clang-19} -O2 -fno-omit-frame-pointer -pthread -no-pie -o "build/chibi_${suite}_${target}" "build/chibi_${suite}_${target}.s" build/runtime_standalone.o -ldl -lm > "$log_file" 2>&1; then
         echo "FAIL: $suite (${target} Linkage)"
         cat "$log_file" >&2
         return 1
@@ -70,7 +70,7 @@ run_suite() {
 
 # Precompile C runtime standalone once
 if [ ! -f build/runtime_standalone.o ]; then
-    gcc -O2 -fno-omit-frame-pointer -pthread -c runtime/main.c -o build/runtime_standalone.o
+    make build/runtime_standalone.o
 fi
 
 echo "================================================="

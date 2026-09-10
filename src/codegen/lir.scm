@@ -68,6 +68,7 @@
              '(raw "    movq %rbx, 128(%r11)\n")
              '(raw "    movq %r12, 136(%r11)\n")
              '(raw "    movq %r13, 144(%r11)\n")
+             '(raw "    movq %r15, 176(%r11)\n")
              
              '(movq %rsp %r11)
              '(subq (imm 8) %rsp)
@@ -83,12 +84,17 @@
              '(raw "    movq 128(%r11), %rbx\n")
              '(raw "    movq 136(%r11), %r12\n")
              '(raw "    movq 144(%r11), %r13\n")
+             '(raw "    movq 176(%r11), %r15\n")
+             '(raw "    movq 184(%r11), %r14\n")
              
              (list 'label label-no-gc))))
 
         ;; 3. LIR Macro: C Call (Standard)
         (('c-call func-name)
          (list 
+           '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11\n")
+           '(raw "    movq %fs:(%r11), %r11\n")
+           '(raw "    movq %r15, 176(%r11)\n")
            '(raw "    movq in_c_runtime@gottpoff(%rip), %r11\n")
            '(raw "    movl $1, %fs:(%r11)\n")
            '(movq %rsp %r11)
@@ -98,7 +104,11 @@
            (list 'call func-name)
            '(movq (offset 0 %rsp) %rsp)
            '(raw "    movq in_c_runtime@gottpoff(%rip), %r11\n")
-           '(raw "    movl $0, %fs:(%r11)\n")))
+           '(raw "    movl $0, %fs:(%r11)\n")
+           '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11\n")
+           '(raw "    movq %fs:(%r11), %r11\n")
+           '(raw "    movq 176(%r11), %r15\n")
+           '(raw "    movq 184(%r11), %r14\n")))
 
         ;; 4. LIR Macro: C Call With Label (compiled as blocking for absolute GC safety!)
         (('c-call-with-label func-name label local-count frame-size arg-count)
@@ -114,6 +124,7 @@
            '(raw "    movq %rbx, 128(%r11)\n")
            '(raw "    movq %r12, 136(%r11)\n")
            '(raw "    movq %r13, 144(%r11)\n")
+           '(raw "    movq %r15, 176(%r11)\n")
            
            '(pushq %rdi)
            '(pushq %rsi)
@@ -145,7 +156,9 @@
            ;; Restore callee-saved registers from thread descriptor!
            '(raw "    movq 128(%r11), %rbx\n")
            '(raw "    movq 136(%r11), %r12\n")
-           '(raw "    movq 144(%r11), %r13\n")))
+           '(raw "    movq 144(%r11), %r13\n")
+           '(raw "    movq 176(%r11), %r15\n")
+           '(raw "    movq 184(%r11), %r14\n")))
 
         ;; 5. LIR Macro: C Call Blocking
         (('c-call-blocking func-name label local-count frame-size arg-count)
@@ -161,6 +174,7 @@
            '(raw "    movq %rbx, 128(%r11)\n")
            '(raw "    movq %r12, 136(%r11)\n")
            '(raw "    movq %r13, 144(%r11)\n")
+           '(raw "    movq %r15, 176(%r11)\n")
            
            '(pushq %rdi)
            '(pushq %rsi)
@@ -208,7 +222,9 @@
            ;; Restore callee-saved registers from thread descriptor!
            '(raw "    movq 128(%r11), %rbx\n")
            '(raw "    movq 136(%r11), %r12\n")
-           '(raw "    movq 144(%r11), %r13\n")))
+           '(raw "    movq 144(%r11), %r13\n")
+           '(raw "    movq 176(%r11), %r15\n")
+           '(raw "    movq 184(%r11), %r14\n")))
 
         ;; 6. LIR Macro: GC Write Barrier
         (('write-barrier val-reg slot-reg)

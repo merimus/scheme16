@@ -138,6 +138,7 @@ int main(int argc, char** argv) {
     main_thread.nursery_start = nursery_start;
     main_thread.nursery_end = nursery_end;
     main_thread.nursery_free = nursery_start;
+    main_thread.nursery_end_effective = nursery_end_effective;
     main_thread.state = THREAD_RUNNING;
     main_thread.initialized = 1;
     main_thread.thunk = 0;
@@ -259,9 +260,11 @@ int main(int argc, char** argv) {
             }
             
             // Link to shared library
-            char gcc_cmd[4096];
-            snprintf(gcc_cmd, sizeof(gcc_cmd), "gcc -shared -fPIC -o %s %s 2>/dev/null", so_path, s_path);
-            status = system(gcc_cmd);
+            const char* cc_env = getenv("CC");
+            if (!cc_env) cc_env = "clang-19";
+            char cc_cmd[4096];
+            snprintf(cc_cmd, sizeof(cc_cmd), "%s -shared -fPIC -o %s %s 2>/dev/null", cc_env, so_path, s_path);
+            status = system(cc_cmd);
             if (status != 0) {
                 fprintf(stderr, "Error: Linker failed.\n");
                 unlink(scm_path);

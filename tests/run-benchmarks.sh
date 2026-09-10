@@ -21,11 +21,11 @@ for b in "${BENCHMARKS[@]}"; do
     SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
     
     if [ ! -f build/runtime_standalone.o ]; then
-        gcc -g -Wall -pthread -c -DSTANDALONE runtime/main.c -o build/runtime_standalone.o
+        make build/runtime_standalone.o
     fi
     
     # 2. Link with runtime
-    gcc -g -Wall -pthread -no-pie -rdynamic build/runtime_standalone.o "build/$b.s" -o "build/$b" -ldl -lm
+    ${CC:-clang-19} -g -Wall -pthread -no-pie -rdynamic build/runtime_standalone.o "build/$b.s" -o "build/$b" -ldl -lm
     
     # 3. Execute with timeout and nursery limits
     cp tests/gabriel/input.txt .
@@ -69,11 +69,11 @@ for b in "${PARALLEL_BENCHMARKS[@]}"; do
     SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 "tests/gabriel/$b.scm" > "build/$b.s" 2>/dev/null
     
     if [ ! -f build/runtime_standalone.o ]; then
-        gcc -g -Wall -pthread -c -DSTANDALONE runtime/main.c -o build/runtime_standalone.o
+        make build/runtime_standalone.o
     fi
     
     # 2. Link with runtime
-    gcc -g -Wall -pthread -no-pie -rdynamic build/runtime_standalone.o "build/$b.s" -o "build/$b" -ldl -lm
+    ${CC:-clang-19} -g -Wall -pthread -no-pie -rdynamic build/runtime_standalone.o "build/$b.s" -o "build/$b" -ldl -lm
     
     # 3. Execute at each thread count
     for tc in "${THREAD_COUNTS[@]}"; do

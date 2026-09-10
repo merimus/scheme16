@@ -97,8 +97,9 @@ def compile_scheme16(b):
         f.write(out)
         
     # Link
+    cc = os.environ.get("CC", "clang-19")
     ret, out, err = run_command([
-        "gcc", "-Wall", "-g", "-pthread", "-no-pie", "-rdynamic",
+        cc, "-Wall", "-g", "-pthread", "-no-pie", "-rdynamic",
         "build/runtime_standalone.o", s_file, "-o", bin_file, "-ldl", "-lm"
     ])
     if ret != 0:
@@ -115,7 +116,7 @@ def main():
     
     # Rebuild standalone runtime if needed
     if not os.path.exists("build/runtime_standalone.o"):
-        run_command(["gcc", "-g", "-Wall", "-pthread", "-c", "-DSTANDALONE", "runtime/main.c", "-o", "build/runtime_standalone.o"])
+        run_command(["make", "build/runtime_standalone.o"])
         
     # 1. Run Single-threaded Benchmarks
     print("\n--- Single-threaded Benchmarks (Best of 3 runs) ---\n")

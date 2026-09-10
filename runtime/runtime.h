@@ -88,17 +88,6 @@ static inline int scheme_rt_cond_wait(pthread_cond_t* cond, scheme_rt_mutex_t* m
 #define SCHEME_OPTNONE __attribute__((noinline))
 #endif
 
-// Global register variables for garbage collection/allocation tracking
-#if defined(__clang__)
-extern __thread uint8_t* clang_fake_r15;
-extern __thread uint8_t* clang_fake_r14;
-#define r15 clang_fake_r15
-#define r14 clang_fake_r14
-#else
-register uint8_t* r15 asm("r15");
-register uint8_t* r14 asm("r14");
-#endif
-
 // Heap tagging layouts
 #define HEAP_PTR_TAG        1
 #define HEAP_PTR_MASK       7
@@ -167,12 +156,13 @@ typedef struct {
     intptr_t exception_handler;
     intptr_t active_wind_handlers;
     uint8_t* nursery_free;
-    uint64_t bytes_promoted_this_cycle;
-    int consecutive_high_promotions;
-    uint64_t last_seen_gc_cycle;
+    uint8_t* nursery_end_effective;
     intptr_t c_saved_rbx;
     intptr_t c_saved_r12;
     intptr_t c_saved_r13;
+    uint64_t bytes_promoted_this_cycle;
+    int consecutive_high_promotions;
+    uint64_t last_seen_gc_cycle;
     int blocking_call_depth;
 } thread_t;
 
@@ -182,9 +172,10 @@ _Static_assert(offsetof(thread_t, saved_r12) == 136, "thread_t.saved_r12 offset 
 _Static_assert(offsetof(thread_t, saved_r13) == 144, "thread_t.saved_r13 offset must be 144");
 _Static_assert(offsetof(thread_t, blocking_c_call_return_address) == 152, "thread_t.blocking_c_call_return_address offset must be 152");
 _Static_assert(offsetof(thread_t, nursery_free) == 176, "thread_t.nursery_free offset must be 176");
-_Static_assert(offsetof(thread_t, c_saved_rbx) == 208, "thread_t.c_saved_rbx offset must be 208");
-_Static_assert(offsetof(thread_t, c_saved_r12) == 216, "thread_t.c_saved_r12 offset must be 216");
-_Static_assert(offsetof(thread_t, c_saved_r13) == 224, "thread_t.c_saved_r13 offset must be 224");
+_Static_assert(offsetof(thread_t, nursery_end_effective) == 184, "thread_t.nursery_end_effective offset must be 184");
+_Static_assert(offsetof(thread_t, c_saved_rbx) == 192, "thread_t.c_saved_rbx offset must be 192");
+_Static_assert(offsetof(thread_t, c_saved_r12) == 200, "thread_t.c_saved_r12 offset must be 200");
+_Static_assert(offsetof(thread_t, c_saved_r13) == 208, "thread_t.c_saved_r13 offset must be 208");
 
 typedef struct symbol_entry {
     const char* name;
@@ -268,6 +259,8 @@ extern int dynamic_so_count;
 
 extern uint64_t scheme_stackmaps[];
 extern __thread thread_t* current_thread_descriptor;
+#define r15 (current_thread_descriptor->nursery_free)
+#define r14 (current_thread_descriptor->nursery_end_effective)
 extern __thread void* scheme_stack_bottom;
 extern __thread uint8_t* nursery_start;
 extern __thread uint8_t* nursery_end;

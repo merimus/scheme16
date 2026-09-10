@@ -4,10 +4,6 @@
 #include "stackmap.h"
 #include "validator.h"
 
-#if defined(__clang__)
-__thread uint8_t* clang_fake_r15 = NULL;
-__thread uint8_t* clang_fake_r14 = NULL;
-#endif
 
 thread_t* active_threads[MAX_THREADS];
 int active_thread_count = 0;
@@ -256,6 +252,7 @@ void* scheme_thread_entry(void* arg) {
     self->nursery_start = nursery_start;
     self->nursery_end = nursery_end;
     self->nursery_free = nursery_start;
+    self->nursery_end_effective = nursery_end_effective;
     self->remembered_set_ptr = &remembered_set;
     self->remembered_set_count_ptr = &remembered_set_count;
     self->active_syscall_buffer_ptr = &active_syscall_buffer;

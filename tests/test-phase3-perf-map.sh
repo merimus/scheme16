@@ -13,7 +13,7 @@ else
     COMPILER_BIN=".bin/scheme16"
 fi
 SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 "$COMPILER_BIN" tests/test-threads.scm > build/test-perf.s
-gcc -Wall -g -pthread -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/test-perf.s -o build/test-perf -ldl -lm
+${CC:-clang-19} -Wall -g -pthread -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/test-perf.s -o build/test-perf -ldl -lm
 
 # Clean up any existing /tmp/perf-*.map files for this test
 PID_FILE="/tmp/perf-test-pid.txt"

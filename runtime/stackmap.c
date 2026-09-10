@@ -151,7 +151,7 @@ void scheme_trigger_stackmap_dump_explicit(void* rbp_val, void* rsp_val) {
             printf("Active Local Slots Count: %ld, FrameSize: %ld, ArgSlots: %ld\n",
                    (long)sm->local_count, (long)sm->frame_size_in_words, (long)sm->arg_count);
             
-            for (uint64_t j = 0; j < sm->frame_size_in_words; j++) {
+            for (uint64_t j = 0; j < sm->local_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 if ((void*)slot_ptr >= (void*)curr || (void*)slot_ptr < rsp_val) {
                     printf("  Local Slot index out of bounds: %p\n", slot_ptr);

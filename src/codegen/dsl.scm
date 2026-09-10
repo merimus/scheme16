@@ -9,9 +9,18 @@
           boolean-convert-from-al-lir
           emit-closure-call
           emit-nursery-allocation-sequence
-          active-reg-manager-box)
+          active-reg-manager-box
+          reset-emitted-dwarf-files!
+          mark-dwarf-file-emitted!)
   (import (scheme base) (scheme write) (scheme cxr))
   (begin
+    (define emitted-dwarf-files '())
+    (define (reset-emitted-dwarf-files!)
+      (set! emitted-dwarf-files '()))
+    (define (mark-dwarf-file-emitted! fid)
+      (if (not (member fid emitted-dwarf-files))
+          (set! emitted-dwarf-files (cons fid emitted-dwarf-files))))
+
     (define collision-checked-instructions
       '(movq addq subq imulq sarq shlq xorq orq andq leaq movzbq))
 
@@ -142,11 +151,15 @@
          (display (cadddr insn) port)
          (display "\n" port))
         ((eq? (car insn) 'file)
-         (display "    .file " port)
-         (display (cadr insn) port)
-         (display " \"" port)
-         (display (caddr insn) port)
-         (display "\"\n" port))
+         (let ((fid (cadr insn)))
+           (if (not (member fid emitted-dwarf-files))
+               (begin
+                 (set! emitted-dwarf-files (cons fid emitted-dwarf-files))
+                 (display "    .file " port)
+                 (display fid port)
+                 (display " \"" port)
+                 (display (caddr insn) port)
+                 (display "\"\n" port)))))
         ((large-imm-insn? insn)
          (display "    movq " port)
          (emit-operand (cadr insn) port)

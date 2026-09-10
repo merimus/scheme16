@@ -230,6 +230,7 @@
                           (car sites-box))))
 
                 ;; 4. Print the assembly output to the port
+                (reset-emitted-dwarf-files!)
                 
                 ;; Write global symbols
                 (display ".globl scheme_entry\n" port)
@@ -254,6 +255,7 @@
                   (display " \"" port)
                   (display p-filename port)
                   (display "\"\n" port)
+                  (mark-dwarf-file-emitted! p-file-id)
                   (display "    .loc " port)
                   (display p-file-id port)
                   (display " 1 0\n" port))
@@ -507,15 +509,17 @@
                               (display "    .balign 8\n" port)
                               (display "    .quad 134\n" port)
                               (display (string-append (symbol->string lbl) ":\n") port)
-                              (display "    .double " port)
                               (cond
-                                ((nan? val) (display "0rNaN" port))
+                                ((nan? val)
+                                 (display "    .quad 0x7ff8000000000000\n" port))
                                 ((infinite? val)
                                  (if (> val 0.0)
-                                     (display "0rInf" port)
-                                     (display "0r-Inf" port)))
-                                (else (display val port)))
-                              (display "\n" port)))
+                                     (display "    .quad 0x7ff0000000000000\n" port)
+                                     (display "    .quad 0xfff0000000000000\n" port)))
+                                (else
+                                 (display "    .double " port)
+                                 (display val port)
+                                 (display "\n" port)))))
                           (car flonums-box))
                 
                 ;; Print allocation sites metadata table
