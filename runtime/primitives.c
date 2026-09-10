@@ -88,11 +88,29 @@ intptr_t get_symbol(const char* name) {
     return val;
 }
 
+static inline void add_to_remembered_set(intptr_t* slot) {
+    if (!remembered_set) return;
+    if (remembered_set_count >= remembered_set_capacity) {
+        scheme_remembered_set_overflow(slot);
+    } else {
+        remembered_set[remembered_set_count++] = slot;
+    }
+}
+
 intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
     uint8_t* free_ptr = r15;
     if (free_ptr + 24 > r14) {
-        fprintf(stderr, "Fatal: Nursery overflow in C reader! Run with larger nursery.\n");
-        exit(1);
+        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_PAIR, 16, 0);
+        intptr_t* payload = (intptr_t*)(oldgen_obj - 1);
+        payload[0] = car;
+        payload[1] = cdr;
+        if (is_heap_ptr(car) && is_in_nursery((void*)(car - HEAP_PTR_TAG))) {
+            add_to_remembered_set(&payload[0]);
+        }
+        if (is_heap_ptr(cdr) && is_in_nursery((void*)(cdr - HEAP_PTR_TAG))) {
+            add_to_remembered_set(&payload[1]);
+        }
+        return oldgen_obj;
     }
     *(uint64_t*)free_ptr = (uint64_t)((16ULL << HEAP_TYPE_SHIFT) | TYPE_PAIR);
     *(intptr_t*)(free_ptr + 8) = car;
@@ -109,9 +127,12 @@ intptr_t allocate_string(const char* str) {
     int aligned_len = ((len + 1) + 7) & ~7;
     int total_bytes = 8 + aligned_len;
     
-    if (free_ptr + total_bytes > nursery_end) {
-        fprintf(stderr, "Fatal: Nursery overflow in C reader allocating string! Run with larger nursery.\n");
-        exit(1);
+    if (free_ptr + total_bytes > r14) {
+        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
+        char* dest = (char*)(oldgen_obj - 1);
+        memcpy(dest, str, len);
+        dest[len] = '\0';
+        return oldgen_obj;
     }
     
     *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
@@ -295,9 +316,12 @@ intptr_t scheme_code_to_string(intptr_t code_val) {
     int aligned_len = ((len + 1) + 7) & ~7;
     int total_bytes = 8 + aligned_len;
     
-    if (free_ptr + total_bytes > nursery_end) {
-        fprintf(stderr, "Fatal: Nursery overflow in scheme_code_to_string!\n");
-        exit(1);
+    if (free_ptr + total_bytes > r14) {
+        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
+        char* dest = (char*)(oldgen_obj - 1);
+        dest[0] = (char)code;
+        dest[1] = '\0';
+        return oldgen_obj;
     }
     
     *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
@@ -381,8 +405,17 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val, uint64_t asid) {
     intptr_t total_bytes = 8 + payload_bytes;
     
     if (free_ptr + total_bytes > r14) {
-        fprintf(stderr, "Fatal: Nursery overflow allocating vector of size %ld!\n", (long)element_count);
-        exit(1);
+        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_VECTOR, payload_bytes, asid);
+        intptr_t* payload = (intptr_t*)(oldgen_obj - 1);
+        for (intptr_t i = 0; i < element_count; i++) {
+            payload[i] = init_val;
+        }
+        if (is_heap_ptr(init_val) && is_in_nursery((void*)(init_val - HEAP_PTR_TAG))) {
+            for (intptr_t i = 0; i < element_count; i++) {
+                add_to_remembered_set(&payload[i]);
+            }
+        }
+        return oldgen_obj;
     }
     
     *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | TYPE_VECTOR | (asid << 36));
@@ -441,8 +474,11 @@ intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val, uint64_t asid)
     intptr_t total_bytes = 8 + aligned_bytes;
     
     if (free_ptr + total_bytes > r14) {
-        fprintf(stderr, "Fatal: Nursery overflow allocating bytevector of size %ld!\n", (long)byte_count);
-        exit(1);
+        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_BYTEVECTOR, byte_count, asid);
+        uint8_t* payload = (uint8_t*)(oldgen_obj - 1);
+        uint8_t raw_byte = (uint8_t)(init_val >> 3);
+        memset(payload, raw_byte, aligned_bytes);
+        return oldgen_obj;
     }
     
     *(uint64_t*)free_ptr = (uint64_t)((byte_count << HEAP_TYPE_SHIFT) | TYPE_BYTEVECTOR | (asid << 36));
@@ -864,9 +900,13 @@ intptr_t scheme_symbol_to_string(intptr_t sym) {
     int aligned_len = ((len + 1) + 7) & ~7;
     int total_bytes = 8 + aligned_len;
     
-    if (r15 + total_bytes > nursery_end) {
-        fprintf(stderr, "Fatal: Nursery overflow in scheme_symbol_to_string!\n");
-        exit(1);
+    uint8_t* free_ptr = r15;
+    if (free_ptr + total_bytes > r14) {
+        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
+        char* dest = (char*)(oldgen_obj - 1);
+        memcpy(dest, name, len);
+        dest[len] = '\0';
+        return oldgen_obj;
     }
     
     uint64_t* str_obj = (uint64_t*)r15;

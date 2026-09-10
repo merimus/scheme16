@@ -40,4 +40,18 @@
     (test-equal "hash-table-copy size" 3 (hash-table-size copied))
     (test-equal "hash-table-copy val y" 2 (hash-table-ref copied 'y))))
 
+(test-assert "hash complex number" (integer? (hash -1.0-0.5i)))
+(test-assert "hash-by-identity complex number" (integer? (hash-by-identity -1.0-0.5i)))
+(test-assert "hash complex equal" (= (hash -1.0-0.5i) (hash -1.0-0.5i)))
+
+(let ((ht (make-hash-table equal? hash)))
+  (hash-table-set! ht -1.0-0.5i 42)
+  (test-equal "hash-table complex key" 42 (hash-table-ref ht -1.0-0.5i)))
+
+(let ((ht-eq (make-hash-table eq? hash-by-identity)))
+  (let ((p (list -1.0-0.5i 0.005 'n)))
+    (hash-table-set! ht-eq p "loc")
+    (test-equal "hash-table pair with complex car key" "loc" (hash-table-ref ht-eq p))))
+
 (test-end "srfi-69-tests")
+
