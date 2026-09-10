@@ -397,21 +397,17 @@
                          (transform (caddr node) sra-env)))
 
                   ((Lambda)
-                   (list 'Lambda
-                         (cadr node)
-                         (transform (caddr node) sra-env)
-                         (if (> (length node) 3) (cadddr node) '())
-                         (if (> (length node) 4) (list-ref node 4) 0)
-                         (if (> (length node) 5) (list-ref node 5) #f)))
+                   (cons 'Lambda
+                         (cons (cadr node)
+                               (cons (transform (caddr node) sra-env)
+                                     (cdddr node)))))
 
                   ((LambdaRest)
-                   (list 'LambdaRest
-                         (cadr node)
-                         (caddr node)
-                         (transform (cadddr node) sra-env)
-                         (if (> (length node) 4) (list-ref node 4) '())
-                         (if (> (length node) 5) (list-ref node 5) 0)
-                         (if (> (length node) 6) (list-ref node 6) #f)))
+                   (cons 'LambdaRest
+                         (cons (cadr node)
+                               (cons (caddr node)
+                                     (cons (transform (cadddr node) sra-env)
+                                           (cddddr node))))))
 
                   ((JoinLabel)
                    (list 'JoinLabel (cadr node) (caddr node) (transform (cadddr node) sra-env)))

@@ -21,6 +21,7 @@
           (let* ((bindings (cadr ast))
                  (body (caddr ast))
                  (new-vars (map (lambda (b) (cons (car b) (gensym (car b)))) bindings))
+                 (_ (for-each (lambda (b) (register-symbol-lineage! (cdr b) (car b))) new-vars))
                  (new-rename-map (append new-vars rename-map)))
             (list 'Let
                   (map (lambda (b)
@@ -32,6 +33,7 @@
           (let* ((bindings (cadr ast))
                  (body (caddr ast))
                  (new-vars (map (lambda (b) (cons (car b) (gensym (car b)))) bindings))
+                 (_ (for-each (lambda (b) (register-symbol-lineage! (cdr b) (car b))) new-vars))
                  (new-rename-map (append new-vars rename-map)))
             (list 'Letrec
                   (map (lambda (b)
@@ -43,21 +45,26 @@
           (let* ((args (cadr ast))
                  (body (caddr ast))
                  (new-args (map (lambda (a) (cons a (gensym a))) args))
+                 (_ (for-each (lambda (a) (register-symbol-lineage! (cdr a) (car a))) new-args))
                  (new-rename-map (append new-args rename-map)))
-            (list 'Lambda
-                  (map cdr new-args)
-                  (alpha-convert body new-rename-map))))
+            (cons 'Lambda
+                  (cons (map cdr new-args)
+                        (cons (alpha-convert body new-rename-map)
+                              (cdddr ast))))))
          ((eq? tag 'LambdaRest)
           (let* ((fixed (cadr ast))
                  (rest (caddr ast))
                  (body (cadddr ast))
                  (new-fixed (map (lambda (a) (cons a (gensym a))) fixed))
                  (new-rest (cons rest (gensym rest)))
+                 (_ (for-each (lambda (a) (register-symbol-lineage! (cdr a) (car a))) new-fixed))
+                 (_ (register-symbol-lineage! (cdr new-rest) (car new-rest)))
                  (new-rename-map (append new-fixed (cons new-rest rename-map))))
-            (list 'LambdaRest
-                  (map cdr new-fixed)
-                  (cdr new-rest)
-                  (alpha-convert body new-rename-map))))
+            (cons 'LambdaRest
+                  (cons (map cdr new-fixed)
+                        (cons (cdr new-rest)
+                              (cons (alpha-convert body new-rename-map)
+                                    (cddddr ast)))))))
          ((eq? tag 'App)
           (list 'App
                 (alpha-convert (cadr ast) rename-map)

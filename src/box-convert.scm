@@ -89,14 +89,13 @@
                                          (remaining-boxed (remove (lambda (x) (memq x args)) boxed-vars))
                                          (all-boxed (append new-boxed remaining-boxed)))
                                     (if (null? new-boxed)
-                                        (list 'Lambda args (rec body remaining-boxed))
+                                        (cons 'Lambda (cons args (cons (rec body remaining-boxed) (cdddr ast))))
                                         (let ((box-bindings (append-map (lambda (arg)
                                                                           (if (memq arg new-boxed)
                                                                               (list (list arg (list 'Cons (list 'Var arg) (list 'Null))))
                                                                               '()))
                                                                         args)))
-                                          (list 'Lambda args
-                                                (list 'Let box-bindings (rec body all-boxed))))))))
+                                          (cons 'Lambda (cons args (cons (list 'Let box-bindings (rec body all-boxed)) (cdddr ast)))))))))
                                
                                ((eq? tag 'LambdaRest)
                                 (let ((fixed-args (cadr ast))
@@ -108,14 +107,13 @@
                                          (remaining-boxed (remove (lambda (x) (memq x all-args)) boxed-vars))
                                          (all-boxed (append new-boxed remaining-boxed)))
                                     (if (null? new-boxed)
-                                        (list 'LambdaRest fixed-args rest-arg (rec body remaining-boxed))
+                                        (cons 'LambdaRest (cons fixed-args (cons rest-arg (cons (rec body remaining-boxed) (cddddr ast)))))
                                         (let ((box-bindings (append-map (lambda (arg)
                                                                           (if (memq arg new-boxed)
                                                                               (list (list arg (list 'Cons (list 'Var arg) (list 'Null))))
                                                                               '()))
                                                                         all-args)))
-                                          (list 'LambdaRest fixed-args rest-arg
-                                                (list 'Let box-bindings (rec body all-boxed))))))))
+                                          (cons 'LambdaRest (cons fixed-args (cons rest-arg (cons (list 'Let box-bindings (rec body all-boxed)) (cddddr ast))))))))))
                                
                                ((eq? tag 'App)
                                 (list 'App

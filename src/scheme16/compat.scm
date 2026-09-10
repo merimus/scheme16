@@ -3,10 +3,12 @@
           %and %or %xor %not %ashift %bytevector-slice->string %symbol-hash
           %string-append-multi %bytevector-copy!
           get-symbol-lineage register-symbol-lineage!
+          set-current-read-filename! get-current-read-filename
           fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=)
   (import (scheme base)
           (scheme file)
-          (scheme read))
+          (scheme read)
+          (scheme16 ast-utils))
   (cond-expand
     (gauche
      (import (gauche base))
@@ -49,15 +51,28 @@
       (char->integer (string-ref str idx)))
     (define (code->string code)
       (string (integer->char code)))
+
     (define (read-file filepath)
-      (with-input-from-file filepath
-        (lambda ()
-          (letrec ((loop (lambda ()
-                           (let ((datum (read)))
-                             (if (eof-object? datum)
-                                 '()
-                                 (cons datum (loop)))))))
-            (loop)))))
+      (set-current-read-filename! filepath)
+      (cond-expand
+        (gauche
+         (with-input-from-file filepath
+           (lambda ()
+             (letrec ((loop (lambda ()
+                              (let ((datum (read)))
+                                (if (eof-object? datum)
+                                    '()
+                                    (cons datum (loop)))))))
+               (loop)))))
+        (else
+         (let* ((p (open-input-file filepath))
+                (p-port (make-peekable-port p)))
+           (letrec ((loop (lambda ()
+                            (let ((datum (read p-port)))
+                              (if (eof-object? datum)
+                                  (begin (close-input-port p) '())
+                                  (cons datum (loop)))))))
+             (loop))))))
 
     (define gensym-counter (cons 0 '()))
     (define (gensym . opt-prefix)

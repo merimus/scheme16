@@ -26,12 +26,15 @@
           codegen-context-allocation-sites-set!
           codegen-context-parent-cell
           codegen-context-parent-cell-set!
-          get-allocation-site-id)
+          codegen-context-files-list
+          codegen-context-files-list-set!
+          get-allocation-site-id
+          get-file-id)
   (import (scheme base)
           (scheme cxr))
   (begin
     (define-record-type CodegenContext
-      (make-codegen-context lambdas stackmaps frame-size closure-metadata current-proc asid-generator strings-list flonums-list symbols-list globals-list static-closures-list allocation-sites parent-cell)
+      (make-codegen-context lambdas stackmaps frame-size closure-metadata current-proc asid-generator strings-list flonums-list symbols-list globals-list static-closures-list allocation-sites parent-cell files-list)
       codegen-context?
       (lambdas codegen-context-lambdas codegen-context-lambdas-set!)
       (stackmaps codegen-context-stackmaps codegen-context-stackmaps-set!)
@@ -45,7 +48,8 @@
       (globals-list codegen-context-globals-list codegen-context-globals-list-set!)
       (static-closures-list codegen-context-static-closures-list codegen-context-static-closures-list-set!)
       (allocation-sites codegen-context-allocation-sites codegen-context-allocation-sites-set!)
-      (parent-cell codegen-context-parent-cell codegen-context-parent-cell-set!))
+      (parent-cell codegen-context-parent-cell codegen-context-parent-cell-set!)
+      (files-list codegen-context-files-list codegen-context-files-list-set!))
 
     (define (get-allocation-site-id type ctx)
       (let* ((curr (codegen-context-current-proc ctx))
@@ -66,5 +70,20 @@
                   existing-id
                   (let ((new-id (+ (length sites) 1)))
                     (set-car! sites-box (cons (cons new-id (cons proc-label type)) sites))
+                    new-id)))))))
+
+    (define (get-file-id filename ctx)
+      (let ((files-box (codegen-context-files-list ctx)))
+        (let ((files (car files-box)))
+          (letrec ((loop (lambda (lst)
+                           (cond
+                             ((null? lst) #f)
+                             ((string=? (caar lst) filename) (cdar lst))
+                             (else (loop (cdr lst)))))))
+            (let ((existing-id (loop files)))
+              (if existing-id
+                  existing-id
+                  (let ((new-id (+ (length files) 1)))
+                    (set-car! files-box (cons (cons filename new-id) files))
                     new-id)))))))
   ))

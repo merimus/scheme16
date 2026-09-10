@@ -28,16 +28,3 @@
             (close-port p)
             res)))))
 
-(define (read-file filename)
-  (let ((port (open-input-file filename)))
-    (if (not port)
-        #f
-        (letrec ((loop (lambda ()
-                         (let ((val (read port)))
-                           (if (eof-object? val)
-                               '()
-                               (cons val (loop)))))))
-          (let ((res (loop)))
-            (close-port port)
-            res)))))
-

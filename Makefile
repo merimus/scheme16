@@ -5,7 +5,7 @@
 
 GOSH = gosh
 CC = gcc
-CFLAGS = -Wall -g -pthread
+CFLAGS = -Wall -gdwarf-5 -g -pthread
 
 COMPILER_OLD_GEN_SIZE ?= 2147483648
 COMPILER_MAX_OLD_GEN_SIZE ?= 8589934592
@@ -58,6 +58,8 @@ dev-test: build/stage-dev build/runtime_standalone.o
 	./build/stage-dev tests/test-flonum-unboxing.scm > build/test-flonum-unboxing.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie build/runtime_standalone.o build/test-flonum-unboxing.s -o build/test-flonum-unboxing -ldl -lm
 	./build/test-flonum-unboxing
+	@echo "--- Running DWARF 5 Debug Information & Stepping Tests ---"
+	COMPILER=./build/stage-dev RUNTIME_OBJ=build/runtime_standalone.o ./tests/test-dwarf5.sh
 
 build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
 	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@

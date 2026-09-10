@@ -179,7 +179,7 @@ Active Local Slots Count: 10, FrameSize: 10, ArgSlots: 0
 )
 
 if [ ! -f build/runtime.o ]; then
-    gcc -Wall -g -pthread -c runtime/main.c -o build/runtime.o
+    gcc -Wall -gdwarf-5 -g -pthread -c runtime/main.c -o build/runtime.o
 fi
 
 echo "Starting Scheme16 Parallel E2E Test Suite on Host..."
@@ -230,7 +230,7 @@ run_test_case() {
     fi
     
     # Link with GCC
-    if ! gcc -Wall -pthread -no-pie -rdynamic build/runtime.o "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
+    if ! gcc -Wall -gdwarf-5 -g -pthread -no-pie -rdynamic build/runtime.o "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
         local err_msg
         err_msg=$(cat "$log_file")
         {

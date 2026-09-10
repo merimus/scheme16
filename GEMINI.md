@@ -431,3 +431,46 @@ To run automated verification of `perf` map symbol generation:
 ./tests/test-phase3-perf-map.sh
 ```
 
+---
+
+## 28. DWARF 5 Debug Information & Native GDB Source Stepping
+
+Scheme16 includes native DWARF 5 debug information emission directly in its code generator, providing standard source-level debugging in GDB, LLDB, and Linux `perf` without requiring any Scheme-specific extensions.
+
+### 1. Features Provided
+- **CFI Directives & Stack Unwinding**: Every compiled procedure emits standard `.cfi_startproc`, `.cfi_def_cfa_offset`, `.cfi_offset %rbp`, and `.cfi_restore` directives, giving GDB native backtraces across both Scheme frames and the C runtime.
+- **Source Line Information (`.debug_line`)**: Reader and AST source coordinates (`file`, `line`, `col`) are tracked and mapped to assembler `.file` and `.loc` directives. A relocation label (`.Ldebug_line0`) links the compilation unit DIE `DW_AT_stmt_list` directly to the compiled line program.
+- **Symbolic Procedure Breakpoints (`DW_TAG_subprogram`)**: Every compiled Scheme procedure is registered as a DWARF 5 subprogram DIE, enabling breakpoints by procedure name (`break inner-step`, `break outer-step`).
+- **Symbolic Formal Parameter Inspection (`DW_TAG_formal_parameter`)**: Procedure parameters are assigned parameter DIEs with base type `scheme_val` and frame-base offsets (`DW_OP_fbreg <offset>`), enabling argument listing (`info args`) and expression evaluation (`print x`, `print y`).
+- **Source File & Line Breakpoints**: Users can break directly at source coordinates (e.g. `break tests/test-dwarf5.scm:9`).
+- **Source-Level Stepping**: Stepping commands (`step`, `next`, `finish`) navigate through Scheme source lines and into called procedures.
+
+### 2. Example GDB Session
+```gdb
+$ gdb ./build/test-dwarf5
+(gdb) break outer-step
+Breakpoint 1 at 0x40e8f3: file tests/test-dwarf5.scm, line 9.
+(gdb) run
+Breakpoint 1, outer-step (n=140737333742873) at tests/test-dwarf5.scm:9
+9	(define (outer-step n)
+(gdb) step
+inner-step (x=19, y=19) at tests/test-dwarf5.scm:4
+4	(define (inner-step x y)
+(gdb) info args
+x = 19
+y = 19
+(gdb) print x
+$1 = 19
+```
+
+### 3. Automated Verification Test
+To run the automated DWARF 5 and GDB stepping test suite:
+```bash
+./tests/test-dwarf5.sh
+```
+Or as part of the fast dev suite:
+```bash
+make dev-test
+```
+
+

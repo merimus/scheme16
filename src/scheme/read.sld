@@ -1,4 +1,6 @@
 (define-library (scheme read)
-  (export read)
-  (import (scheme base))
+  (export read make-peekable-port)
+  (import (scheme base)
+          (scheme cxr)
+          (scheme16 ast-utils))
   (include "read.scm"))

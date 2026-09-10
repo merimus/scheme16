@@ -179,21 +179,17 @@
                                       ;; Keep as normal binding
                                       (cons (list sym
                                                   (cond
-                                                    ((eq? (car val) 'Lambda)
-                                                     (list 'Lambda
-                                                           (cadr val)
-                                                           (transform-ast (caddr val) #t sym new-contified)
-                                                           (if (> (length val) 3) (cadddr val) '())
-                                                           (if (> (length val) 4) (list-ref val 4) 0)
-                                                           (if (> (length val) 5) (list-ref val 5) #f)))
-                                                    ((eq? (car val) 'LambdaRest)
-                                                     (list 'LambdaRest
-                                                           (cadr val)
-                                                           (caddr val)
-                                                           (transform-ast (cadddr val) #t sym new-contified)
-                                                           (if (> (length val) 4) (list-ref val 4) '())
-                                                           (if (> (length val) 5) (list-ref val 5) 0)
-                                                           (if (> (length val) 6) (list-ref val 6) #f)))
+                                                     ((eq? (car val) 'Lambda)
+                                                      (cons 'Lambda
+                                                            (cons (cadr val)
+                                                                  (cons (transform-ast (caddr val) #t sym new-contified)
+                                                                        (cdddr val)))))
+                                                     ((eq? (car val) 'LambdaRest)
+                                                      (cons 'LambdaRest
+                                                            (cons (cadr val)
+                                                                  (cons (caddr val)
+                                                                        (cons (transform-ast (cadddr val) #t sym new-contified)
+                                                                              (cddddr val))))))
                                                     (else
                                                      (transform-ast val #t sym new-contified))))
                                             (trans-bindings (cdr bs)))))))))
@@ -215,21 +211,17 @@
                           (map (lambda (a) (transform-ast a #f parent contified-vars)) args)))))
 
              ((eq? tag 'Lambda)
-              (list 'Lambda
-                    (cadr ast)
-                    (transform-ast (caddr ast) #t (next-lambda-id!) '())
-                    (if (> (length ast) 3) (cadddr ast) '())
-                    (if (> (length ast) 4) (list-ref ast 4) 0)
-                    (if (> (length ast) 5) (list-ref ast 5) #f)))
+              (cons 'Lambda
+                    (cons (cadr ast)
+                          (cons (transform-ast (caddr ast) #t (next-lambda-id!) '())
+                                (cdddr ast)))))
 
              ((eq? tag 'LambdaRest)
-              (list 'LambdaRest
-                    (cadr ast)
-                    (caddr ast)
-                    (transform-ast (cadddr ast) #t (next-lambda-id!) '())
-                    (if (> (length ast) 4) (list-ref ast 4) '())
-                    (if (> (length ast) 5) (list-ref ast 5) 0)
-                    (if (> (length ast) 6) (list-ref ast 6) #f)))
+              (cons 'LambdaRest
+                    (cons (cadr ast)
+                          (cons (caddr ast)
+                                (cons (transform-ast (cadddr ast) #t (next-lambda-id!) '())
+                                      (cddddr ast))))))
 
              ((eq? tag 'If)
               (list 'If

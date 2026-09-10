@@ -1,4 +1,15 @@
 ;;; Top-Level Program & Global Variable LIR Lowering
+    (define (dbg-name->dwarf-directives dbg ctx)
+      (let ((info (extract-dwarf-loc dbg)))
+        (if info
+            (let* ((file (car info))
+                   (line (cadr info))
+                   (col (caddr info))
+                   (file-id (get-file-id file ctx)))
+              (list (list 'file file-id file)
+                    (list 'loc file-id line col)))
+            '())))
+
     (define app-error-counter 0)
     (define (next-app-error-id!)
       (set! app-error-counter (+ app-error-counter 1))
@@ -221,6 +232,7 @@
       (let* ((args (cadr expr))
              (body (caddr expr))
              (word-count (list-ref expr 4))
+             (dbg (ast-lambda-debug-name expr))
              (lambdas-to-emit-box (codegen-context-lambdas ctx))
              (current-frame-size-in-words-box (codegen-context-frame-size ctx))
              (current-proc-label-box (codegen-context-current-proc ctx)))
@@ -260,7 +272,8 @@
                                                        (codegen-context-globals-list ctx)
                                                        (codegen-context-static-closures-list ctx)
                                                        (codegen-context-allocation-sites ctx)
-                                                       new-parent-cell)))
+                                                       new-parent-cell
+                                                       (codegen-context-files-list ctx))))
                                     (let* ((body-lir (expr->lir body lambda-env init-si lambda-ctx #t))
                                            (final-word-count-raw (car frame-size-box))
                                            (final-word-count (if (= (remainder final-word-count-raw 2) 0)
@@ -275,7 +288,9 @@
                                            (final-frame-size (* final-word-count 8))
                                            (label-no-gc (gensym)))
                                       (append
-                                        (list (list 'label label)
+                                        (dbg-name->dwarf-directives dbg ctx)
+                                        (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
+                                              '(cfi ".cfi_startproc")
                                               (list 'comment (string-append "procedure entry (lambda ("
                                                                             (let loop ((lst args) (acc ""))
                                                                               (if (null? lst)
@@ -285,34 +300,35 @@
                                                                             ") ...)"))
                                               '(pushq %rbp)
                                               '(movq %rsp %rbp)
+                                              '(cfi ".cfi_def_cfa_offset 16")
+                                              '(cfi ".cfi_offset %rbp, -16")
                                               (list 'subq (list 'imm final-frame-size) '%rsp))
-                                        (reverse
-                                            (let loop ((regs '(%rdi %rsi %rdx %rcx %r8 %r9)) (idx 0) (acc '()))
-                                              (if (and (< idx arg-count) (not (null? regs)))
-                                                  (let ((spill-offset (- 0 (* (+ idx 2) 8)))
-                                                        (arg-name (symbol->string (list-ref args idx))))
-                                                    (loop (cdr regs) (+ idx 1)
-                                                          (cons (list 'movq (car regs) (list 'offset spill-offset '%rbp))
-                                                                (cons (list 'comment (string-append "spill argument '" arg-name "' to stack slot " (number->string spill-offset)))
-                                                                      acc))))
-                                                  acc)))
-                                        (reverse
-                                          (let loop ((idx (+ reg-count 2)) (acc '()))
-                                            (if (not (> idx final-word-count))
-                                                (loop (+ idx 1)
-                                                      (cons (list 'movq '(imm 19) (list 'offset (- 0 (* idx 8)) '%rbp))
-                                                            (cons (list 'comment (string-append "initialize local slot " (number->string (- 0 (* idx 8))) " to void"))
-                                                                  acc)))
-                                                acc)))
-                                        (list (list 'cooperative-gc-check label-no-gc final-boxed-count final-word-count))
+                                        (if (> final-frame-size 0)
+                                            (list (list 'cfi (string-append ".cfi_def_cfa_offset " (number->string (+ final-frame-size 16)))))
+                                            '())
+                                        (list '(cfi ".cfi_def_cfa_register %rbp"))
+                                        (if proc-has-sp?
+                                            (emit-gc-safepoint-check label-no-gc ctx)
+                                            '())
+                                        (initialize-local-slots final-frame-size)
+                                        (emit-parameter-spills args 0)
                                         body-lir
-                                         '((movq %rbp %rsp)
-                                           (popq %rbp)
-                                           (ret))))))
+                                        (list '(comment "procedure epilogue"))
+                                        (if (> final-frame-size 0)
+                                            (list (list 'addq (list 'imm final-frame-size) '%rsp)
+                                                  '(cfi ".cfi_def_cfa_offset 16"))
+                                            '())
+                                        (list '(popq %rbp)
+                                              '(cfi ".cfi_def_cfa %rsp, 8")
+                                              '(ret)
+                                              '(cfi ".cfi_endproc")
+                                              (list 'raw (string-append "    .size " (symbol->string label) ", .-" (symbol->string label) "\n")))))))
                                 #f
                                 new-parent-cell
                                 global-captured-vars
-                                args)
+                                args
+                                dbg
+                                #f)
                                 (car lambdas-to-emit-box)))))))
 
     (define (compile-global-lambdarest-label-lir expr env si ctx label)
@@ -320,6 +336,7 @@
              (rest-arg (caddr expr))
              (body (cadddr expr))
              (word-count (list-ref expr 5))
+             (dbg (ast-lambda-rest-debug-name expr))
              (lambdas-to-emit-box (codegen-context-lambdas ctx))
              (current-frame-size-in-words-box (codegen-context-frame-size ctx))
              (current-proc-label-box (codegen-context-current-proc ctx)))
@@ -359,7 +376,8 @@
                                                        (codegen-context-globals-list ctx)
                                                        (codegen-context-static-closures-list ctx)
                                                        (codegen-context-allocation-sites ctx)
-                                                       new-parent-cell))
+                                                       new-parent-cell
+                                                       (codegen-context-files-list ctx)))
                                          (label-arity-ok (gensym))
                                          (label-no-gc-check (gensym))
                                          (label-no-alloc (gensym))
@@ -386,7 +404,10 @@
                                                                   final-word-count))
                                            (final-frame-size (* final-word-count 8)))
                                        (append
-                                         (list (list 'label label)
+                                          (dbg-name->dwarf-directives dbg ctx)
+                                          (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
+                                                '(cfi ".cfi_startproc"))
+                                          (list (list 'label label)
                                                (list 'comment (string-append "procedure entry (lambda-rest (fixed: "
                                                                              (let loop ((lst fixed-args) (acc ""))
                                                                                (if (null? lst)
@@ -395,7 +416,10 @@
                                                                                          (string-append acc (symbol->string (car lst)) " "))))
                                                                              ") (rest: " (symbol->string rest-arg) ") ... )"))
                                                '(pushq %rbp)
+                                          '(cfi ".cfi_def_cfa_offset 16")
+                                          '(cfi ".cfi_offset %rbp, -16")
                                                '(movq %rsp %rbp)
+                                          '(cfi ".cfi_def_cfa_register %rbp")
                                                (list 'subq (list 'imm final-frame-size) '%rsp)
                                                (list 'comment "spill incoming register parameters")
                                                '(movq %rdi (offset -16 %rbp))
@@ -484,11 +508,17 @@
                                                (list 'label label-done)
                                                (list 'cooperative-gc-check label-no-gc-check final-boxed-count final-word-count))
                                          body-lir
-                                         '((movq %rbp %rsp)
-                                           (popq %rbp)
-                                           (ret)))))))
+                                          (list '(movq %rbp %rsp)
+                                                '(popq %rbp)
+                                                '(cfi ".cfi_def_cfa %rsp, 8")
+                                                '(ret)
+                                                (list 'label (string->symbol (string-append ".Lend_" (symbol->string label))))
+                                                (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n"))
+                                                '(cfi ".cfi_endproc"))))))) 
                               #f
                               new-parent-cell
                               global-captured-vars
-                              args)
+                              args
+                              dbg
+                              #t)
                               (car lambdas-to-emit-box)))))))

@@ -62,16 +62,62 @@
           make-ast-closure-call ast-closure-call? ast-closure-call-proc ast-closure-call-args
           make-ast-var ast-var? ast-var-name
           parse-location-string
+          extract-dwarf-loc
+          extract-dwarf-name
           count-setvars
           collect-mutated-vars
           collect-captured-vars
-          collect-join-point-free-vars)
+          collect-join-point-free-vars
+          record-source-loc!
+          lookup-source-loc
+          source-locations-table
+          set-current-read-filename!
+          get-current-read-filename)
   (import (scheme base)
           (scheme list)
           (scheme cxr)
           (srfi 1)
           (srfi 69))
+  (cond-expand
+    (gauche
+     (import (gauche base)))
+    (else))
   (begin
+    (define source-locations-table (make-hash-table 'eq?))
+
+    (define (record-source-loc! obj loc-str)
+      (if (pair? obj)
+          (hash-table-set! source-locations-table obj loc-str))
+      obj)
+
+    (define (lookup-source-loc obj)
+      (if (pair? obj)
+          (let ((loc (hash-table-ref/default source-locations-table obj #f)))
+            (if loc
+                loc
+                (cond-expand
+                  (gauche
+                   (let ((info (pair-attribute-get obj 'source-info #f)))
+                     (if (pair? info)
+                         (let ((fn (if (symbol? (car info))
+                                       (symbol->string (car info))
+                                       (if (string? (car info))
+                                           (car info)
+                                           "unknown")))
+                               (line (if (pair? (cdr info))
+                                         (cadr info)
+                                         (cdr info))))
+                           (string-append fn ":" (if (number? line) (number->string line) "0")))
+                         #f)))
+                  (else #f))))
+          #f))
+
+    (define current-read-filename-box (cons #f '()))
+    (define (set-current-read-filename! fn)
+      (set-car! current-read-filename-box fn))
+    (define (get-current-read-filename)
+      (car current-read-filename-box))
+
     (define (parse-location-string loc-str)
       (if (or (not (string? loc-str)) (string=? loc-str ""))
           (list "unknown" 0 0)
@@ -95,6 +141,55 @@
               (else
                (loop (cdr chars) parts (cons (car chars) curr)))))))
 
+    (define (extract-dwarf-loc dbg)
+      (if (and (string? dbg) (> (string-length dbg) 0))
+          (let ((len (string-length dbg)))
+            (letrec ((find-char (lambda (str char start)
+                                  (if (>= start len)
+                                      #f
+                                      (if (char=? (string-ref str start) char)
+                                          start
+                                          (find-char str char (+ start 1)))))))
+              (let ((open-paren (find-char dbg #\( 0))
+                    (close-paren (find-char dbg #\) 0)))
+                (let ((loc-str (if (and open-paren close-paren (< open-paren close-paren))
+                                   (substring dbg (+ open-paren 1) close-paren)
+                                   (if (or (find-char dbg #\: 0)
+                                           (find-char dbg #\/ 0)
+                                           (find-char dbg #\. 0))
+                                       dbg
+                                       #f))))
+                  (if loc-str
+                      (let ((parsed (parse-location-string loc-str)))
+                        (if (and (string? (car parsed)) (not (string=? (car parsed) "unknown")))
+                            (list (car parsed)
+                                  (max 1 (cadr parsed))
+                                  (max 1 (caddr parsed)))
+                            #f))
+                      #f)))))
+          #f))
+
+    (define (extract-dwarf-name dbg)
+      (if (and (string? dbg) (> (string-length dbg) 0))
+          (let ((len (string-length dbg)))
+            (letrec ((find-char (lambda (str char start)
+                                  (if (>= start len)
+                                      #f
+                                      (if (char=? (string-ref str start) char)
+                                          start
+                                          (find-char str char (+ start 1)))))))
+              (let ((open-paren (find-char dbg #\( 0)))
+                (if open-paren
+                    (let ((sub (substring dbg 0 open-paren)))
+                      (let loop ((i (- (string-length sub) 1)))
+                        (if (< i 0)
+                            "lambda"
+                            (if (char=? (string-ref sub i) #\space)
+                                (loop (- i 1))
+                                (substring sub 0 (+ i 1))))))
+                    dbg))))
+          "lambda"))
+
     (define ast-leaf-tags '(Int Flonum Char Bool LitStr LitSym Var Null Void))
 
     (define (ast-leaf-tag? tag)
@@ -107,7 +202,7 @@
     (define (remove-duplicates lst)
       (if (or (null? lst) (null? (cdr lst)))
           lst
-          (let ((ht (make-hash-table eq?)))
+          (let ((ht (make-hash-table 'eq?)))
             (let loop ((l lst) (acc '()))
               (if (null? l)
                   (reverse acc)

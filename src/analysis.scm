@@ -361,19 +361,25 @@
                                                    (or (memq var final-escapes) (car (cadr box-entry)))
                                                    (memq var final-escapes)))))
                                (if (eq? (car val) 'Lambda)
-                                   (list var (list 'Lambda 
-                                                   (cadr val) 
-                                                   (caddr val) 
-                                                   (cadddr val) 
-                                                   (car (cddddr val)) 
-                                                   escapes?))
-                                   (list var (list 'LambdaRest 
-                                                   (cadr val) 
-                                                   (caddr val) 
-                                                   (cadddr val) 
-                                                   (car (cddddr val)) 
-                                                   (cadr (cddddr val)) 
-                                                   escapes?))))
+                                   (list var (cons 'Lambda 
+                                                   (cons (cadr val) 
+                                                         (cons (caddr val) 
+                                                               (cons (cadddr val) 
+                                                                     (cons (car (cddddr val)) 
+                                                                           (cons escapes? 
+                                                                                 (if (> (length val) 6)
+                                                                                     (list-tail val 6)
+                                                                                     '()))))))))
+                                   (list var (cons 'LambdaRest 
+                                                   (cons (cadr val) 
+                                                         (cons (caddr val) 
+                                                               (cons (cadddr val) 
+                                                                     (cons (car (cddddr val)) 
+                                                                           (cons (cadr (cddddr val)) 
+                                                                                 (cons escapes? 
+                                                                                       (if (> (length val) 7)
+                                                                                           (list-tail val 7)
+                                                                                           '())))))))))))
                              b)))
                      bindings))))))
 
@@ -715,9 +721,11 @@
                             (arg-count (length args))
                             (reg-count (if (< arg-count 6) arg-count 6))
                             (word-count (align-even (+ (+ reg-count 4) depth))))
-                       (if name-hint
-                           (make-ast-lambda args analyzed-body fvs word-count #t name-hint)
-                           (make-ast-lambda args analyzed-body fvs word-count #t)))))))
+                        (let ((final-dbg-name (or (ast-lambda-debug-name ast)
+                                                  (and name-hint (if (symbol? name-hint) (symbol->string name-hint) name-hint)))))
+                          (if final-dbg-name
+                              (make-ast-lambda args analyzed-body fvs word-count #t final-dbg-name)
+                              (make-ast-lambda args analyzed-body fvs word-count #t))))))))
 
              ;; LambdaRest (Annotated with free-vars and frame-size)
              ((eq? tag 'LambdaRest)
@@ -733,9 +741,11 @@
                           (analyzed-body (analyze-rec body new-bound (+ current-depth 1) #t #f)))
                     (let* ((depth (quotient (- 0 (max-stack-depth analyzed-body 0 '())) 8))
                            (word-count (align-even (+ 10 depth))))
-                      (if name-hint
-                          (make-ast-lambda-rest fixed-args rest-arg analyzed-body fvs word-count #t name-hint)
-                          (make-ast-lambda-rest fixed-args rest-arg analyzed-body fvs word-count #t)))))))
+                      (let ((final-dbg-name (or (ast-lambda-rest-debug-name ast)
+                                                (and name-hint (if (symbol? name-hint) (symbol->string name-hint) name-hint)))))
+                        (if final-dbg-name
+                            (make-ast-lambda-rest fixed-args rest-arg analyzed-body fvs word-count #t final-dbg-name)
+                            (make-ast-lambda-rest fixed-args rest-arg analyzed-body fvs word-count #t))))))))
 
              ;; If
              ((eq? tag 'If)

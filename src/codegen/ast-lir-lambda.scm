@@ -1,32 +1,4 @@
 ;;; Lambda & Closure Frame LIR Lowering
-    (define (extract-dwarf-loc dbg)
-      (if (and (string? dbg) (> (string-length dbg) 0))
-          (let ((len (string-length dbg)))
-            (letrec ((find-char (lambda (str char start)
-                                  (if (>= start len)
-                                      #f
-                                      (if (= (string-ref-int str start) (char->integer char))
-                                          start
-                                          (find-char str char (+ start 1)))))))
-              (let ((open-paren (find-char dbg #\( 0))
-                    (close-paren (find-char dbg #\) 0)))
-                (if (and open-paren close-paren (< open-paren close-paren))
-                    (let ((loc (substring dbg (+ open-paren 1) close-paren)))
-                      (let ((colon (find-char loc #\: 0)))
-                        (if colon
-                            (let ((file (substring loc 0 colon))
-                                  (line (substring loc (+ colon 1) (string-length loc))))
-                              (list file line))
-                            (list loc "1"))))
-                    #f))))
-          #f))
-
-    (define (dbg-name->dwarf-directives dbg)
-      (let ((info (extract-dwarf-loc dbg)))
-        (if info
-            (list (list 'raw (string-append "    .file 1 \"" (car info) "\"\n    .loc 1 " (cadr info) " 1\n")))
-            '())))
-
     (define (compile-lambda-lir expr env si ctx label)
       (let ((args (cadr expr))
             (body (caddr expr))
@@ -93,7 +65,8 @@
                                                        (codegen-context-globals-list ctx)
                                                        (codegen-context-static-closures-list ctx)
                                                        (codegen-context-allocation-sites ctx)
-                                                       new-parent-cell)))
+                                                       new-parent-cell
+                                                       (codegen-context-files-list ctx))))
                                     (set-car! current-proc-label-box label)
                                     (let* ((body-lir (expr->lir body lambda-env init-si lambda-ctx #t))
                                            (final-word-count-raw (car frame-size-box))
@@ -109,9 +82,10 @@
                                            (final-frame-size (* final-word-count 8))
                                            (label-no-gc (gensym)))
                                       (append
-                                        (dbg-name->dwarf-directives dbg)
+                                        (dbg-name->dwarf-directives dbg ctx)
                                         (list (list 'raw (string-append "    .globl " (symbol->string label) "\n"))
                                               (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
+                                              '(cfi ".cfi_startproc")
                                               (list 'label label)
                                               (list 'comment (string-append "procedure entry (lambda ("
                                                                             (let loop ((lst args) (acc ""))
@@ -121,7 +95,10 @@
                                                                                         (string-append acc (symbol->string (car lst)) " "))))
                                                                             ") ...)"))
                                               '(pushq %rbp)
+                                              '(cfi ".cfi_def_cfa_offset 16")
+                                              '(cfi ".cfi_offset %rbp, -16")
                                               '(movq %rsp %rbp)
+                                              '(cfi ".cfi_def_cfa_register %rbp")
                                               (list 'subq (list 'imm final-frame-size) '%rsp)
                                                '(movq %r10 (offset -8 %rbp)))
                                         (reverse
@@ -148,13 +125,17 @@
                                         
                                         (list '(movq %rbp %rsp)
                                               '(popq %rbp)
+                                              '(cfi ".cfi_def_cfa %rsp, 8")
                                               '(ret)
                                               (list 'label (string->symbol (string-append ".Lend_" (symbol->string label))))
-                                              (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n")))))))
+                                              (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n"))
+                                              '(cfi ".cfi_endproc"))))))
                                 #f
                                 new-parent-cell
                                 global-captured-vars
-                                args)
+                                args
+                                dbg
+                                #f)
                                 (car lambdas-to-emit-box)))))))
 
     (define (compile-lambda-rest-lir expr env si ctx label)
@@ -165,6 +146,7 @@
             (stackmaps-box (codegen-context-stackmaps ctx))
             (current-frame-size-in-words-box (codegen-context-frame-size ctx))
             (closure-metadata-box (codegen-context-closure-metadata ctx))
+            (dbg (ast-lambda-rest-debug-name expr))
             (current-proc-label-box (codegen-context-current-proc ctx)))
         (let* ((args (append fixed-args (list rest-arg)))
                (l-fvs (remove-duplicates (car (cddddr expr))))
@@ -223,7 +205,8 @@
                                                        (codegen-context-globals-list ctx)
                                                        (codegen-context-static-closures-list ctx)
                                                        (codegen-context-allocation-sites ctx)
-                                                       new-parent-cell))
+                                                       new-parent-cell
+                                                       (codegen-context-files-list ctx)))
                                          (label-arity-ok (gensym))
                                          (label-no-gc-check (gensym))
                                          (label-no-alloc (gensym))
@@ -250,8 +233,10 @@
                                                                   final-word-count))
                                            (final-frame-size (* final-word-count 8)))
                                       (append
+                                        (dbg-name->dwarf-directives dbg ctx)
                                         (list (list 'raw (string-append "    .globl " (symbol->string label) "\n"))
                                               (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
+                                              '(cfi ".cfi_startproc")
                                               (list 'label label)
                                               (list 'comment (string-append "procedure entry (lambda-rest (fixed: "
                                                                             (let loop ((lst fixed-args) (acc ""))
@@ -261,7 +246,10 @@
                                                                                         (string-append acc (symbol->string (car lst)) " "))))
                                                                             ") (rest: " (symbol->string rest-arg) ") ... )"))
                                               '(pushq %rbp)
+                                              '(cfi ".cfi_def_cfa_offset 16")
+                                              '(cfi ".cfi_offset %rbp, -16")
                                               '(movq %rsp %rbp)
+                                              '(cfi ".cfi_def_cfa_register %rbp")
                                               (list 'subq (list 'imm final-frame-size) '%rsp)
                                               '(movq %r10 (offset -8 %rbp))
                                               (list 'comment "spill incoming register parameters")
@@ -355,13 +343,17 @@
                                         
                                         (list '(movq %rbp %rsp)
                                               '(popq %rbp)
+                                              '(cfi ".cfi_def_cfa %rsp, 8")
                                               '(ret)
                                               (list 'label (string->symbol (string-append ".Lend_" (symbol->string label))))
-                                              (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n")))))))
+                                              (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n"))
+                                              '(cfi ".cfi_endproc"))))))
                               #f
                               new-parent-cell
                               global-captured-vars
-                              args)
+                              args
+                              dbg
+                              #t)
                               (car lambdas-to-emit-box)))))))
 
     (define (compile-lambda-label-lir expr env si ctx label)
@@ -411,7 +403,8 @@
                                                        (codegen-context-globals-list ctx)
                                                        (codegen-context-static-closures-list ctx)
                                                        (codegen-context-allocation-sites ctx)
-                                                       new-parent-cell)))
+                                                       new-parent-cell
+                                                       (codegen-context-files-list ctx))))
                                     (let* ((body-lir (expr->lir body lambda-env init-si lambda-ctx #t))
                                            (final-word-count-raw (car frame-size-box))
                                            (final-word-count (if (= (remainder final-word-count-raw 2) 0)
@@ -426,7 +419,9 @@
                                            (final-frame-size (* final-word-count 8))
                                            (label-no-gc (gensym)))
                                       (append
-                                        (dbg-name->dwarf-directives dbg)
+                                        (dbg-name->dwarf-directives dbg ctx)
+                                        (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
+                                              '(cfi ".cfi_startproc"))
                                         (list (list 'label label)
                                               (list 'comment (string-append "procedure entry (lambda ("
                                                                             (let loop ((lst args) (acc ""))
@@ -436,7 +431,10 @@
                                                                                         (string-append acc (symbol->string (car lst)) " "))))
                                                                             ") ...)"))
                                               '(pushq %rbp)
+                                              '(cfi ".cfi_def_cfa_offset 16")
+                                              '(cfi ".cfi_offset %rbp, -16")
                                               '(movq %rsp %rbp)
+                                              '(cfi ".cfi_def_cfa_register %rbp")
                                               (list 'subq (list 'imm final-frame-size) '%rsp)
                                               '(movq %r10 (offset -8 %rbp)))
                                         (let ((arg-regs '(%rdi %rsi %rdx %rcx %r8 %r9)))
@@ -456,13 +454,19 @@
                                               acc))
                                         (list (list 'cooperative-gc-check label-no-gc final-boxed-count final-word-count))
                                         body-lir
-                                         '((movq %rbp %rsp)
-                                           (popq %rbp)
-                                           (ret))))))
+                                         (list '(movq %rbp %rsp)
+                                               '(popq %rbp)
+                                               '(cfi ".cfi_def_cfa %rsp, 8")
+                                               '(ret)
+                                               (list 'label (string->symbol (string-append ".Lend_" (symbol->string label))))
+                                               (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n"))
+                                               '(cfi ".cfi_endproc"))))))
                                 #f
                                 new-parent-cell
                                 global-captured-vars
-                                args)
+                                args
+                                dbg
+                                #f)
                                 (car lambdas-to-emit-box)))))))
 
     (define (compile-lambdarest-label-lir expr env si ctx label)
@@ -513,7 +517,8 @@
                                                        (codegen-context-globals-list ctx)
                                                        (codegen-context-static-closures-list ctx)
                                                        (codegen-context-allocation-sites ctx)
-                                                       new-parent-cell))
+                                                       new-parent-cell
+                                                       (codegen-context-files-list ctx)))
                                          (label-arity-ok (gensym))
                                          (label-no-gc-check (gensym))
                                          (label-no-alloc (gensym))
@@ -540,6 +545,9 @@
                                                                   final-word-count))
                                            (final-frame-size (* final-word-count 8)))
                                       (append
+                                        (dbg-name->dwarf-directives dbg ctx)
+                                        (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
+                                              '(cfi ".cfi_startproc"))
                                         (list (list 'label label)
                                               (list 'comment (string-append "procedure entry (lambda-rest (fixed: "
                                                                             (let loop ((lst fixed-args) (acc ""))
@@ -549,7 +557,10 @@
                                                                                         (string-append acc (symbol->string (car lst)) " "))))
                                                                             ") (rest: " (symbol->string rest-arg) ") ... )"))
                                               '(pushq %rbp)
+                                              '(cfi ".cfi_def_cfa_offset 16")
+                                              '(cfi ".cfi_offset %rbp, -16")
                                               '(movq %rsp %rbp)
+                                              '(cfi ".cfi_def_cfa_register %rbp")
                                               (list 'subq (list 'imm final-frame-size) '%rsp)
                                               '(movq %r10 (offset -8 %rbp))
                                               (list 'comment "spill incoming register parameters")
@@ -635,13 +646,19 @@
                                               (list 'label label-done)
                                               (list 'cooperative-gc-check label-no-gc-check final-boxed-count final-word-count))
                                         body-lir
-                                     '((movq %rbp %rsp)
-                                       (popq %rbp)
-                                       (ret))))))
+                                     (list '(movq %rbp %rsp)
+                                           '(popq %rbp)
+                                           '(cfi ".cfi_def_cfa %rsp, 8")
+                                           '(ret)
+                                           (list 'label (string->symbol (string-append ".Lend_" (symbol->string label))))
+                                           (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n"))
+                                           '(cfi ".cfi_endproc"))))))
                               #f
                               new-parent-cell
                               global-captured-vars
-                              args)
+                              args
+                              dbg
+                              #t)
                               (car lambdas-to-emit-box)))))))
 
     (define (patch-safepoint-frame-size insns final-frame final-local)
@@ -681,12 +698,21 @@
                (_ (set-car! current-proc-box saved-proc))
                (lir-instructions
                 (append
+                   (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
+                         '(cfi ".cfi_startproc")
+                         '(cfi ".cfi_def_cfa_register %rbp")
+                         '(cfi ".cfi_def_cfa_offset 16")
+                         '(cfi ".cfi_offset %rbp, -16"))
                   (list (list 'label label)
                         (list 'comment (string-append "join point entry label: " (symbol->string label))))
                   res
-                  '((movq %rbp %rsp)
-                    (popq %rbp)
-                    (ret)))))
+                   (list '(movq %rbp %rsp)
+                         '(popq %rbp)
+                         '(cfi ".cfi_def_cfa %rsp, 8")
+                         '(ret)
+                         (list 'label (string->symbol (string-append ".Lend_" (symbol->string label))))
+                         (list 'raw (string-append "    .size " (symbol->string label) ", .Lend_" (symbol->string label) " - " (symbol->string label) "\n"))
+                         '(cfi ".cfi_endproc")))))
           (set-car! lambdas-to-emit-box
                     (cons (list label
                                 (lambda ()

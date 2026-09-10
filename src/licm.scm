@@ -228,10 +228,10 @@
                                (walk-ast body))))))
 
                 ((Lambda)
-                 (list 'Lambda (cadr node) (walk-ast (caddr node))))
+                 (cons 'Lambda (cons (cadr node) (cons (walk-ast (caddr node)) (cdddr node)))))
 
                 ((LambdaRest)
-                 (list 'LambdaRest (cadr node) (caddr node) (walk-ast (cadddr node))))
+                 (cons 'LambdaRest (cons (cadr node) (cons (caddr node) (cons (walk-ast (cadddr node)) (cddddr node))))))
 
                 ((JoinLabel)
                  (list 'JoinLabel (cadr node) (caddr node) (walk-ast (cadddr node))))

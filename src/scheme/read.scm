@@ -2,25 +2,44 @@
 ;; Refactored using integer char codes to prevent compiler parser issues with character literals.
 
 (define (make-peekable-port port)
-  (if (and (pair? port) (eq? (car port) 'peekable-port))
+  (if (and (vector? port) (> (vector-length port) 0) (eq? (vector-ref port 0) 'peekable-port))
       port
-      (cons 'peekable-port (cons port (cons #f '())))))
-
-(define (peekable-port-read p-port)
-  (let ((cell (cddr p-port)))
-    (if (car cell)
-        (let ((c (car cell)))
-          (set-car! cell #f)
-          c)
-        (read-char (cadr p-port)))))
+      (vector 'peekable-port
+              port
+              (cons #f '())      ; peek cell: (cached-char)
+              (cons 1 '())       ; line cell: (current-line)
+              (cons 1 '()))))    ; col cell: (current-col)
 
 (define (peekable-port-peek p-port)
-  (let ((cell (cddr p-port)))
+  (let ((cell (vector-ref p-port 2)))
     (if (car cell)
         (car cell)
-        (let ((c (read-char (cadr p-port))))
+        (let ((c (read-char (vector-ref p-port 1))))
           (set-car! cell c)
           c))))
+
+(define (peekable-port-read p-port)
+  (let* ((cell (vector-ref p-port 2))
+         (c (if (car cell)
+                (let ((cached (car cell)))
+                  (set-car! cell #f)
+                  cached)
+                (read-char (vector-ref p-port 1)))))
+    (if (not (eof-object? c))
+        (let ((line-cell (vector-ref p-port 3))
+              (col-cell (vector-ref p-port 4)))
+          (if (= (char->integer c) 10)
+              (begin
+                (set-car! line-cell (+ (car line-cell) 1))
+                (set-car! col-cell 1))
+              (set-car! col-cell (+ (car col-cell) 1)))))
+    c))
+
+(define (peekable-port-line p-port)
+  (car (vector-ref p-port 3)))
+
+(define (peekable-port-col p-port)
+  (car (vector-ref p-port 4)))
 
 
 ;; Character Classifications using exact integer ASCII values
@@ -323,9 +342,12 @@
                         (loop (cons c acc))))))))
     (loop '())))
 
-;; ;; Recursive List Literal Parser
+;; Recursive List Literal Parser
 (define (read-list-literal p-port open-char)
-  (let ((close-char (if (= open-char 40) 41 93)))
+  (let ((close-char (if (= open-char 40) 41 93))
+        (start-line (peekable-port-line p-port))
+        (start-col (peekable-port-col p-port))
+        (file (get-current-read-filename)))
     (letrec ((loop (lambda ()
                      (skip-whitespace-and-comments p-port)
                      (let ((c (peekable-port-peek p-port)))
@@ -351,7 +373,10 @@
                          (else
                           (let ((car-val (parse-datum-port p-port)))
                             (cons car-val (loop)))))))))
-      (loop))))
+      (let ((res (loop)))
+        (if (and (pair? res) file)
+            (record-source-loc! res (string-append file ":" (number->string start-line) ":" (number->string start-col))))
+        res))))
 
 ;; Validate Byte list values in [0, 255]
 (define (validate-byte-list lst)

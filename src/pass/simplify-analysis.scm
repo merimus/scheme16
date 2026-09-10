@@ -373,7 +373,7 @@
                                 (let ((new-substs (remove-shadowed curr-substs vars)))
                                   (if (null? new-substs)
                                       node
-                                      (list 'Lambda vars (rec body new-substs))))))
+                                      (cons 'Lambda (cons vars (cons (rec body new-substs) (cdddr node))))))))
                              ((eq? tag 'LambdaRest)
                               (let ((fixed (cadr node))
                                     (rest (caddr node))
@@ -381,7 +381,7 @@
                                 (let ((new-substs (remove-shadowed curr-substs (cons rest fixed))))
                                   (if (null? new-substs)
                                       node
-                                      (list 'LambdaRest fixed rest (rec body new-substs))))))
+                                      (cons 'LambdaRest (cons fixed (cons rest (cons (rec body new-substs) (cddddr node)))))))))
                              ((eq? tag 'Let)
                               (let ((bindings (cadr node))
                                     (body (caddr node)))
@@ -655,28 +655,28 @@
           (list 'Begin (map (lambda (e) (simplify-rec e type-env)) (cadr ast))))
          
          ((eq? tag 'Lambda)
-          (let ((args (cadr ast))
-                (body (caddr ast)))
-            (let* ((env-with-args (fold (lambda (arg acc-env)
-                                          (let ((inferred (assq arg type-env)))
-                                            (cons (cons arg (if inferred (cdr inferred) type-top)) acc-env)))
-                                        type-env
-                                        args))
-                   (new-env (cons '(*in-lambda* . #t) env-with-args)))
-              (list 'Lambda args (simplify-rec body new-env)))))
-         
-         ((eq? tag 'LambdaRest)
-          (let ((fixed-args (cadr ast))
-                (rest-arg (caddr ast))
-                (body (cadddr ast)))
-            (let* ((all-args (append fixed-args (list rest-arg)))
-                   (env-with-args (fold (lambda (arg acc-env)
-                                          (let ((inferred (assq arg type-env)))
-                                            (cons (cons arg (if inferred (cdr inferred) type-top)) acc-env)))
-                                        type-env
-                                        all-args))
-                   (new-env (cons '(*in-lambda* . #t) env-with-args)))
-              (list 'LambdaRest fixed-args rest-arg (simplify-rec body new-env)))))
+           (let ((args (cadr ast))
+                 (body (caddr ast)))
+             (let* ((env-with-args (fold (lambda (arg acc-env)
+                                           (let ((inferred (assq arg type-env)))
+                                             (cons (cons arg (if inferred (cdr inferred) type-top)) acc-env)))
+                                         type-env
+                                         args))
+                    (new-env (cons '(*in-lambda* . #t) env-with-args)))
+               (cons 'Lambda (cons args (cons (simplify-rec body new-env) (cdddr ast)))))))
+          
+          ((eq? tag 'LambdaRest)
+           (let ((fixed-args (cadr ast))
+                 (rest-arg (caddr ast))
+                 (body (cadddr ast)))
+             (let* ((all-args (append fixed-args (list rest-arg)))
+                    (env-with-args (fold (lambda (arg acc-env)
+                                           (let ((inferred (assq arg type-env)))
+                                             (cons (cons arg (if inferred (cdr inferred) type-top)) acc-env)))
+                                         type-env
+                                         all-args))
+                    (new-env (cons '(*in-lambda* . #t) env-with-args)))
+               (cons 'LambdaRest (cons fixed-args (cons rest-arg (cons (simplify-rec body new-env) (cddddr ast))))))))
          
          ((eq? tag 'Let)
           (let ((bindings (cadr ast))
@@ -1610,11 +1610,11 @@
                                                                        (if (null? ps)
                                                                            acc
                                                                            (loop (cdr ps) (cdr ts) (env-set acc (car ps) (car ts)))))))
-                                                          (env-set env1 rest-arg type-top))))
+                                                           (env-set env1 rest-arg type-top))))
                                     (simplified-cloned-body (simplify-rec cloned-body clone-type-env))
                                     (specialized-lam (if (eq? (car cloned-lam) 'Lambda)
-                                                         (list 'Lambda cloned-params simplified-cloned-body)
-                                                         (list 'LambdaRest cloned-params (caddr cloned-lam) simplified-cloned-body))))
+                                                         (cons 'Lambda (cons cloned-params (cons simplified-cloned-body (cdddr cloned-lam))))
+                                                         (cons 'LambdaRest (cons cloned-params (cons (caddr cloned-lam) (cons simplified-cloned-body (cddddr cloned-lam))))))))
                                ;; Update placeholder with completed lambda
                                (let ((cell (find (lambda (c) (eq? (car c) clone-name)) (car clones-box))))
                                  (set-car! (cdr cell) specialized-lam))
