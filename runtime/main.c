@@ -79,7 +79,12 @@ void scheme_runtime_cleanup(void) {
         free(remembered_set);
         remembered_set = NULL;
     }
-    if (nursery_start) {
+    extern thread_t main_thread;
+    if (main_thread.nursery_start) {
+        free(main_thread.nursery_start);
+        main_thread.nursery_start = NULL;
+        nursery_start = NULL;
+    } else if (nursery_start) {
         free(nursery_start);
         nursery_start = NULL;
     }
@@ -309,9 +314,6 @@ int main(int argc, char** argv) {
         }
         
         dump_heap_allocation_profile();
-        free(nursery_start);
-        free(old_gen_space1);
-        free(old_gen_space2);
         return 0;
     }
 #endif

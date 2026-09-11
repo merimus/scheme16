@@ -764,6 +764,14 @@ void scheme_collect_garbage_internal() {
                             t->nursery_start = new_ptr;
                             t->nursery_end = new_ptr + new_nursery_size;
                             t->nursery_free = new_ptr;
+                            if (t == &main_thread) {
+                                nursery_start = new_ptr;
+                                nursery_end = t->nursery_end;
+                                uint64_t margin = new_nursery_size / 8;
+                                if (margin > 8 * 1024 * 1024) margin = 8 * 1024 * 1024;
+                                nursery_end_effective = t->nursery_end - margin;
+                                t->nursery_end_effective = nursery_end_effective;
+                            }
                             
                             char sz_str[32];
                             format_bytes(sz_str, sizeof(sz_str), new_nursery_size);
