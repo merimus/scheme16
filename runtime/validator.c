@@ -2,9 +2,20 @@
 #include "validator.h"
 #include "stackmap.h"
 
-int is_valid_heap_address(uint8_t* ptr) REQUIRES(thread_table_mutex) {
+static inline int is_in_static_or_code_segment(uint8_t* ptr) {
     extern char __executable_start[];
     extern char _end[];
+    if (ptr >= (uint8_t*)__executable_start && ptr < (uint8_t*)_end) {
+        return 1;
+    }
+    Dl_info info;
+    if (dladdr(ptr, &info) != 0 && info.dli_fbase != NULL) {
+        return 1;
+    }
+    return 0;
+}
+
+int is_valid_heap_address(uint8_t* ptr) REQUIRES(thread_table_mutex) {
     int in_nursery = 0;
     
     // GC is active, thread_table is stable. No mutex lock is needed as other threads are suspended,
@@ -18,7 +29,7 @@ int is_valid_heap_address(uint8_t* ptr) REQUIRES(thread_table_mutex) {
     }
     int in_old_gen_active = (ptr >= old_gen_active_start && ptr < old_gen_active_end);
     int in_old_gen_inactive = (ptr >= old_gen_inactive_start && ptr < old_gen_inactive_end);
-    int in_static_segment = (ptr >= (uint8_t*)__executable_start && ptr < (uint8_t*)_end);
+    int in_static_segment = is_in_static_or_code_segment(ptr);
     
     return (in_nursery || in_old_gen_active || in_old_gen_inactive || in_static_segment);
 }
@@ -58,9 +69,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
 
     // 3. Header Integrity Check
     if (valid) {
-        extern char __executable_start[];
-        extern char _end[];
-        int in_static = (ptr >= (uint8_t*)__executable_start && ptr < (uint8_t*)_end);
+        int in_static = is_in_static_or_code_segment(ptr);
         uint64_t* hdr_ptr = (uint64_t*)(ptr - 8);
         uint64_t header = *hdr_ptr;
 

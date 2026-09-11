@@ -386,6 +386,99 @@ intptr_t scheme_thread_join(intptr_t thread_obj) {
     return res;
 }
 
+typedef enum {
+    HANDLE_MUTEX,
+    HANDLE_CONDVAR
+} native_handle_type_t;
+
+typedef struct native_handle_entry {
+    native_handle_type_t type;
+    void* ptr;
+    uint64_t last_seen_gc_cycle;
+    struct native_handle_entry* next;
+} native_handle_entry_t;
+
+static native_handle_entry_t* native_handles_head GUARDED_BY(thread_table_mutex) = NULL;
+
+static void register_native_handle(native_handle_type_t type, void* ptr) {
+    native_handle_entry_t* entry = (native_handle_entry_t*)malloc(sizeof(native_handle_entry_t));
+    if (!entry) {
+        fprintf(stderr, "Fatal: Out of memory registering native handle!\n");
+        exit(1);
+    }
+    entry->type = type;
+    entry->ptr = ptr;
+    entry->last_seen_gc_cycle = 0;
+    
+    scheme_rt_mutex_lock(&thread_table_mutex);
+    entry->next = native_handles_head;
+    native_handles_head = entry;
+    scheme_rt_mutex_unlock(&thread_table_mutex);
+}
+
+static void unregister_native_handle(void* ptr) {
+    scheme_rt_mutex_lock(&thread_table_mutex);
+    native_handle_entry_t** curr = &native_handles_head;
+    while (*curr) {
+        if ((*curr)->ptr == ptr) {
+            native_handle_entry_t* to_free = *curr;
+            *curr = (*curr)->next;
+            free(to_free);
+            break;
+        }
+        curr = &(*curr)->next;
+    }
+    scheme_rt_mutex_unlock(&thread_table_mutex);
+}
+
+void mark_native_handle_live(void* ptr) REQUIRES(thread_table_mutex) {
+    native_handle_entry_t* curr = native_handles_head;
+    while (curr) {
+        if (curr->ptr == ptr) {
+            curr->last_seen_gc_cycle = gc_cycle_count;
+            break;
+        }
+        curr = curr->next;
+    }
+}
+
+void sweep_native_handles(uint64_t current_cycle) REQUIRES(thread_table_mutex) {
+    native_handle_entry_t** curr = &native_handles_head;
+    while (*curr) {
+        native_handle_entry_t* entry = *curr;
+        if (entry->last_seen_gc_cycle != current_cycle) {
+            *curr = entry->next;
+            if (entry->type == HANDLE_MUTEX) {
+                pthread_mutex_destroy((pthread_mutex_t*)entry->ptr);
+            } else {
+                pthread_cond_destroy((pthread_cond_t*)entry->ptr);
+            }
+            free(entry->ptr);
+            free(entry);
+        } else {
+            curr = &entry->next;
+        }
+    }
+}
+
+void cleanup_all_native_handles(void) {
+    scheme_rt_mutex_lock(&thread_table_mutex);
+    native_handle_entry_t* curr = native_handles_head;
+    native_handles_head = NULL;
+    while (curr) {
+        native_handle_entry_t* next = curr->next;
+        if (curr->type == HANDLE_MUTEX) {
+            pthread_mutex_destroy((pthread_mutex_t*)curr->ptr);
+        } else {
+            pthread_cond_destroy((pthread_cond_t*)curr->ptr);
+        }
+        free(curr->ptr);
+        free(curr);
+        curr = next;
+    }
+    scheme_rt_mutex_unlock(&thread_table_mutex);
+}
+
 intptr_t scheme_mutex_make(uint64_t asid) {
     uint8_t* free_ptr = r15;
     if (free_ptr + 16 > r14) {
@@ -403,6 +496,7 @@ intptr_t scheme_mutex_make(uint64_t asid) {
         exit(1);
     }
     pthread_mutex_init(m, NULL);
+    register_native_handle(HANDLE_MUTEX, m);
     
     *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_MUTEX | (asid << 36);
     *(pthread_mutex_t**)(free_ptr + 8) = m;
@@ -413,13 +507,34 @@ intptr_t scheme_mutex_make(uint64_t asid) {
 
 intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
     pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    if (!m) {
+        fprintf(stderr, "Runtime Error: Attempt to lock destroyed mutex!\n");
+        exit(1);
+    }
     pthread_mutex_lock(m);
     return SCHEME_TRUE_VAL;
 }
 
 intptr_t scheme_mutex_unlock(intptr_t mutex_obj) {
     pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    if (!m) {
+        fprintf(stderr, "Runtime Error: Attempt to unlock destroyed mutex!\n");
+        exit(1);
+    }
     pthread_mutex_unlock(m);
+    return SCHEME_TRUE_VAL;
+}
+
+intptr_t scheme_sys_mutex_destroy(intptr_t mutex_obj) {
+    if ((mutex_obj & HEAP_PTR_MASK) != HEAP_PTR_TAG) return SCHEME_FALSE_VAL;
+    pthread_mutex_t** m_ptr = (pthread_mutex_t**)(mutex_obj - HEAP_PTR_TAG);
+    if (*m_ptr) {
+        pthread_mutex_t* m = *m_ptr;
+        *m_ptr = NULL;
+        unregister_native_handle(m);
+        pthread_mutex_destroy(m);
+        free(m);
+    }
     return SCHEME_TRUE_VAL;
 }
 
@@ -430,6 +545,7 @@ intptr_t scheme_sys_condvar_make(uint64_t asid) {
         exit(1);
     }
     pthread_cond_init(cv, NULL);
+    register_native_handle(HANDLE_CONDVAR, cv);
     
     uint8_t* free_ptr = r15;
     if (free_ptr + 16 > r14) {
@@ -446,18 +562,43 @@ intptr_t scheme_sys_condvar_make(uint64_t asid) {
 intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
     pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
     pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    if (!cv || !m) {
+        fprintf(stderr, "Runtime Error: Attempt to wait on destroyed condition variable or mutex!\n");
+        exit(1);
+    }
     pthread_cond_wait(cv, m);
     return SCHEME_TRUE_VAL;
 }
 
 intptr_t scheme_sys_condvar_signal(intptr_t cond_obj) {
     pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
+    if (!cv) {
+        fprintf(stderr, "Runtime Error: Attempt to signal destroyed condition variable!\n");
+        exit(1);
+    }
     pthread_cond_signal(cv);
     return SCHEME_TRUE_VAL;
 }
 
 intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj) {
     pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
+    if (!cv) {
+        fprintf(stderr, "Runtime Error: Attempt to broadcast destroyed condition variable!\n");
+        exit(1);
+    }
     pthread_cond_broadcast(cv);
+    return SCHEME_TRUE_VAL;
+}
+
+intptr_t scheme_sys_condvar_destroy(intptr_t cond_obj) {
+    if ((cond_obj & HEAP_PTR_MASK) != HEAP_PTR_TAG) return SCHEME_FALSE_VAL;
+    pthread_cond_t** cv_ptr = (pthread_cond_t**)(cond_obj - HEAP_PTR_TAG);
+    if (*cv_ptr) {
+        pthread_cond_t* cv = *cv_ptr;
+        *cv_ptr = NULL;
+        unregister_native_handle(cv);
+        pthread_cond_destroy(cv);
+        free(cv);
+    }
     return SCHEME_TRUE_VAL;
 }

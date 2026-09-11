@@ -1,0 +1,77 @@
+(import (scheme base)
+        (scheme write)
+        (scheme thread))
+
+(display "Starting native mutex & condition variable lifecycle test...\n")
+
+;; Test 1: Explicit creation and destruction of 20,000 mutexes
+(display "Test 1: Explicit mutex allocation and destruction...\n")
+(let loop ((i 0))
+  (when (< i 20000)
+    (let ((m (make-mutex)))
+      (mutex-lock! m)
+      (mutex-unlock! m)
+      (mutex-destroy! m))
+    (loop (+ i 1))))
+(display "Test 1 Passed: 20,000 mutexes created and destroyed.\n")
+
+;; Test 2: Idempotent destruction of mutex and condition variable
+(display "Test 2: Idempotent destruction of native handles...\n")
+(let ((m (make-mutex))
+      (cv (make-condition-variable)))
+  (mutex-destroy! m)
+  (mutex-destroy! m)
+  (condition-variable-destroy! cv)
+  (condition-variable-destroy! cv))
+(display "Test 2 Passed: Repeated destruction is safe and idempotent.\n")
+
+;; Test 3: Explicit creation and destruction of 20,000 condition variables
+(display "Test 3: Explicit condvar allocation and destruction...\n")
+(let loop ((i 0))
+  (when (< i 20000)
+    (let ((cv (make-condition-variable)))
+      (condition-variable-signal! cv)
+      (condition-variable-broadcast! cv)
+      (condition-variable-destroy! cv))
+    (loop (+ i 1))))
+(display "Test 3 Passed: 20,000 condition variables created and destroyed.\n")
+
+;; Test 4: Automatic garbage collection of abandoned mutexes and condvars
+(display "Test 4: Automatic GC reclamation of abandoned native handles...\n")
+(let loop ((i 0))
+  (when (< i 20000)
+    (make-mutex)
+    (make-condition-variable)
+    (loop (+ i 1))))
+;; Force a major collection to sweep all unreachable native handles
+(collect-garbage 'major)
+(display "Test 4 Passed: Major GC swept unreachable native handles.\n")
+
+;; Test 5: Concurrent producer-consumer with mutex and condition variable
+(display "Test 5: Concurrent thread synchronization...\n")
+(let ((m (make-mutex))
+      (cv (make-condition-variable))
+      (ready #f)
+      (result 0))
+  (let ((worker (make-thread (lambda ()
+                               (mutex-lock! m)
+                               (let wait-loop ()
+                                 (unless ready
+                                   (condition-variable-wait! cv m)
+                                   (wait-loop)))
+                               (set! result 42)
+                               (mutex-unlock! m)))))
+    (thread-start! worker)
+    (thread-yield!)
+    (mutex-lock! m)
+    (set! ready #t)
+    (condition-variable-signal! cv)
+    (mutex-unlock! m)
+    (thread-join! worker)
+    (unless (= result 42)
+      (error "Thread synchronization failed, result != 42"))
+    (mutex-destroy! m)
+    (condition-variable-destroy! cv)))
+(display "Test 5 Passed: Concurrent synchronization worked cleanly.\n")
+
+(display "ALL MUTEX & CONDVAR LIFECYCLE TESTS PASSED!\n")

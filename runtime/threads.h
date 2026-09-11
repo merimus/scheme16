@@ -39,11 +39,18 @@ intptr_t scheme_thread_join(intptr_t thread_obj);
 intptr_t scheme_mutex_make(uint64_t asid);
 intptr_t scheme_mutex_lock(intptr_t mutex_obj);
 intptr_t scheme_mutex_unlock(intptr_t mutex_obj);
+intptr_t scheme_sys_mutex_destroy(intptr_t mutex_obj);
 
 // Condition Variable Primitives
 intptr_t scheme_sys_condvar_make(uint64_t asid);
 intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj);
 intptr_t scheme_sys_condvar_signal(intptr_t cond_obj);
 intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj);
+intptr_t scheme_sys_condvar_destroy(intptr_t cond_obj);
+
+// Native Handle Lifecycle Tracking
+void mark_native_handle_live(void* ptr) REQUIRES(thread_table_mutex);
+void sweep_native_handles(uint64_t current_cycle) REQUIRES(thread_table_mutex);
+void cleanup_all_native_handles(void);
 
 #endif // THREADS_H

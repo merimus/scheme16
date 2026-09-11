@@ -261,6 +261,9 @@
     (('SysMutexUnlock expr)
      (emit-unary-blocking-c-call-lir "scheme_mutex_unlock" expr env si ctx))
 
+    (('SysMutexDestroy expr)
+     (emit-unary-simple-c-call-lir "scheme_sys_mutex_destroy" expr env si ctx))
+
     (('SysCondvarMake)
      (let ((label-ret (gensym))
            (asid ((codegen-context-asid-generator ctx) 'condvar))
@@ -285,6 +288,9 @@
 
     (('SysCondvarBroadcast expr)
      (emit-unary-simple-c-call-lir "scheme_sys_condvar_broadcast" expr env si ctx))
+
+    (('SysCondvarDestroy expr)
+     (emit-unary-simple-c-call-lir "scheme_sys_condvar_destroy" expr env si ctx))
 
     (('SysGetActiveWinds)
      (list (list 'c-call "scheme_get_active_winds")))

@@ -73,6 +73,26 @@ void report_call_error(intptr_t val, int error_id) {
     exit(9999);
 }
 
+void scheme_runtime_cleanup(void) {
+    cleanup_all_native_handles();
+    if (remembered_set) {
+        free(remembered_set);
+        remembered_set = NULL;
+    }
+    if (nursery_start) {
+        free(nursery_start);
+        nursery_start = NULL;
+    }
+    if (old_gen_space1) {
+        free(old_gen_space1);
+        old_gen_space1 = NULL;
+    }
+    if (old_gen_space2) {
+        free(old_gen_space2);
+        old_gen_space2 = NULL;
+    }
+}
+
 int main(int argc, char** argv) {
 #ifdef __linux__
     prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
@@ -123,6 +143,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Runtime Error: Failed to allocate heap.\n");
         return 1;
     }
+    atexit(scheme_runtime_cleanup);
 
     // Initialize multi-threading infrastructure
     pthread_mutexattr_t attr;
@@ -324,8 +345,5 @@ int main(int argc, char** argv) {
     }
 
     dump_heap_allocation_profile();
-    free(nursery_start);
-    free(old_gen_space1);
-    free(old_gen_space2);
     return 0;
 }

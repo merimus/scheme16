@@ -620,6 +620,11 @@ void scheme_collect_garbage_internal() {
                 validate_heap_pointer(payload[1], "pair/rational/complex slot 1 during heap scan", &payload[1]);
                 payload[1] = forward(payload[1]);
             }
+        } else if (type == TYPE_MUTEX || type == TYPE_CONDVAR) {
+            void* native_ptr = *(void**)payload;
+            if (native_ptr) {
+                mark_native_handle_live(native_ptr);
+            }
         } else if (type == TYPE_CLOSURE) {
             uint64_t captured_count = (payload_size / 8) - 1;
             if (gc_verbose == 1) {
@@ -807,6 +812,10 @@ void scheme_collect_garbage_internal() {
             format_bytes(nursery_str, sizeof(nursery_str), total_nursery_size);
             fprintf(stderr, "[GC] %.0f%% of %s moved to old gen\n", combined_percent, nursery_str);
         }
+    }
+
+    if (gc_in_major_cycle) {
+        sweep_native_handles(gc_cycle_count);
     }
 
     refresh_nursery_registers(current_thread_descriptor);
