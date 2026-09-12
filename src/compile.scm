@@ -17,6 +17,7 @@
         (anf)
         (codegen)
         (scheme16 compat)
+        (scheme16 constants)
         (scheme16 stats)
         (scheme inexact)
         (scheme process-context))
@@ -316,7 +317,7 @@
                                        (number->string (lambda (n . opt-radix)
                                                           (let ((radix (if (null? opt-radix) 10 (car opt-radix))))
                                                             (cond
-                                                              ((and (= radix 10) (= n -1152921504606846976)) "-1152921504606846976")
+                                                              ((and (= radix 10) (= n ,fixnum-min)) ,(number->string fixnum-min))
                                                               ((= n 0) "0")
                                                               ((< n 0) (%string-append "-" (number->string (- 0 n) radix)))
                                                               (else

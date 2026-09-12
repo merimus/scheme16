@@ -108,18 +108,18 @@ intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
     uint8_t* free_ptr = r15;
     if (free_ptr + 24 > r14) {
         intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_PAIR, 16, 0);
-        intptr_t* payload = (intptr_t*)(oldgen_obj - 1);
+        intptr_t* payload = (intptr_t*)UNTAG_HEAP_PTR(oldgen_obj);
         payload[0] = car;
         payload[1] = cdr;
-        if (is_heap_ptr(car) && is_in_current_nursery((void*)(car - HEAP_PTR_TAG))) {
+        if (is_heap_ptr(car) && is_in_current_nursery(UNTAG_HEAP_PTR(car))) {
             add_to_remembered_set(&payload[0]);
         }
-        if (is_heap_ptr(cdr) && is_in_current_nursery((void*)(cdr - HEAP_PTR_TAG))) {
+        if (is_heap_ptr(cdr) && is_in_current_nursery(UNTAG_HEAP_PTR(cdr))) {
             add_to_remembered_set(&payload[1]);
         }
         return oldgen_obj;
     }
-    *(uint64_t*)free_ptr = (uint64_t)((16ULL << HEAP_TYPE_SHIFT) | TYPE_PAIR);
+    *(uint64_t*)free_ptr = MAKE_HEADER(16, TYPE_PAIR, 0);
     *(intptr_t*)(free_ptr + 8) = car;
     *(intptr_t*)(free_ptr + 16) = cdr;
     uint8_t* res_payload = free_ptr + 8;
@@ -136,13 +136,13 @@ intptr_t allocate_string(const char* str) {
     
     if (free_ptr + total_bytes > r14) {
         intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
-        char* dest = (char*)(oldgen_obj - 1);
+        char* dest = (char*)UNTAG_HEAP_PTR(oldgen_obj);
         memcpy(dest, str, len);
         dest[len] = '\0';
         return oldgen_obj;
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
+    *(uint64_t*)free_ptr = MAKE_HEADER(len, TYPE_STRING, 0);
     
     memset(free_ptr + 8, 0, aligned_len);
     strcpy((char*)(free_ptr + 8), str);
@@ -157,8 +157,8 @@ intptr_t scheme_string_append(intptr_t str1_val, intptr_t str2_val) {
         fprintf(stderr, "Fatal: scheme_string_append expects string heap pointers\n");
         exit(1);
     }
-    uint64_t header1 = *(uint64_t*)(str1_val - 9);
-    uint64_t header2 = *(uint64_t*)(str2_val - 9);
+    uint64_t header1 = GET_OBJECT_HEADER(str1_val);
+    uint64_t header2 = GET_OBJECT_HEADER(str2_val);
     int len1 = GET_PAYLOAD_SIZE(header1);
     int len2 = GET_PAYLOAD_SIZE(header2);
     
@@ -170,19 +170,19 @@ intptr_t scheme_string_append(intptr_t str1_val, intptr_t str2_val) {
     uint8_t* free_ptr = r15;
     if (total_bytes > (nursery_size / 2) || free_ptr + total_bytes > r14) {
         intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, total_len, 0);
-        uint8_t* dest = (uint8_t*)(oldgen_obj - 1);
-        memcpy(dest, (const void*)(str1_val - 1), len1);
-        memcpy(dest + len1, (const void*)(str2_val - 1), len2);
+        uint8_t* dest = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
+        memcpy(dest, (const void*)UNTAG_HEAP_PTR(str1_val), len1);
+        memcpy(dest + len1, (const void*)UNTAG_HEAP_PTR(str2_val), len2);
         dest[total_len] = '\0';
         return oldgen_obj;
     }
 
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)total_len << HEAP_TYPE_SHIFT) | TYPE_STRING);
+    *(uint64_t*)free_ptr = MAKE_HEADER(total_len, TYPE_STRING, 0);
     uint8_t* dest = free_ptr + 8;
     memset(dest, 0, aligned_len);
     
-    memcpy(dest, (const void*)(str1_val - 1), len1);
-    memcpy(dest + len1, (const void*)(str2_val - 1), len2);
+    memcpy(dest, (const void*)UNTAG_HEAP_PTR(str1_val), len1);
+    memcpy(dest + len1, (const void*)UNTAG_HEAP_PTR(str2_val), len2);
     dest[total_len] = '\0';
     
     r15 = free_ptr + total_bytes;
@@ -196,8 +196,8 @@ intptr_t scheme_string_append_safepoint(intptr_t* str1_slot, intptr_t* str2_slot
         fprintf(stderr, "Fatal: scheme_string_append expects string heap pointers\n");
         exit(1);
     }
-    uint64_t header1 = *(uint64_t*)(str1_val - 9);
-    uint64_t header2 = *(uint64_t*)(str2_val - 9);
+    uint64_t header1 = GET_OBJECT_HEADER(str1_val);
+    uint64_t header2 = GET_OBJECT_HEADER(str2_val);
     int len1 = GET_PAYLOAD_SIZE(header1);
     int len2 = GET_PAYLOAD_SIZE(header2);
     
@@ -211,20 +211,20 @@ intptr_t scheme_string_append_safepoint(intptr_t* str1_slot, intptr_t* str2_slot
         free_ptr = r15;
         if (free_ptr + total_bytes > r14) {
             intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, total_len, 0);
-            uint8_t* dest = (uint8_t*)(oldgen_obj - 1);
-            memcpy(dest, (const void*)(*str1_slot - 1), len1);
-            memcpy(dest + len1, (const void*)(*str2_slot - 1), len2);
+            uint8_t* dest = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
+            memcpy(dest, (const void*)UNTAG_HEAP_PTR(*str1_slot), len1);
+            memcpy(dest + len1, (const void*)UNTAG_HEAP_PTR(*str2_slot), len2);
             dest[total_len] = '\0';
             return oldgen_obj;
         }
     }
 
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)total_len << HEAP_TYPE_SHIFT) | TYPE_STRING);
+    *(uint64_t*)free_ptr = MAKE_HEADER(total_len, TYPE_STRING, 0);
     uint8_t* dest = free_ptr + 8;
     memset(dest, 0, aligned_len);
     
-    memcpy(dest, (const void*)(*str1_slot - 1), len1);
-    memcpy(dest + len1, (const void*)(*str2_slot - 1), len2);
+    memcpy(dest, (const void*)UNTAG_HEAP_PTR(*str1_slot), len1);
+    memcpy(dest + len1, (const void*)UNTAG_HEAP_PTR(*str2_slot), len2);
     dest[total_len] = '\0';
     
     r15 = free_ptr + total_bytes;
@@ -244,13 +244,13 @@ intptr_t scheme_string_append_multi(intptr_t list_val) {
             fprintf(stderr, "Fatal: scheme_string_append_multi expects list of strings\n");
             exit(1);
         }
-        intptr_t* pair = (intptr_t*)(curr - 1);
+        intptr_t* pair = (intptr_t*)UNTAG_HEAP_PTR(curr);
         intptr_t str_val = pair[0];
         if ((str_val & HEAP_PTR_MASK) != HEAP_PTR_TAG) {
             fprintf(stderr, "Fatal: scheme_string_append_multi element is not a string\n");
             exit(1);
         }
-        uint64_t header = *(uint64_t*)(str_val - 9);
+        uint64_t header = GET_OBJECT_HEADER(str_val);
         total_len += GET_PAYLOAD_SIZE(header);
         curr = pair[1];
     }
@@ -262,15 +262,15 @@ intptr_t scheme_string_append_multi(intptr_t list_val) {
     uint8_t* free_ptr = r15;
     if (total_bytes > (nursery_size / 2) || free_ptr + total_bytes > r14) {
         intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, total_len, 0);
-        uint8_t* dest = (uint8_t*)(oldgen_obj - 1);
+        uint8_t* dest = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
         curr = list_val;
         uint64_t offset = 0;
         while (curr != SCHEME_NIL_VAL) {
-            intptr_t* pair = (intptr_t*)(curr - 1);
+            intptr_t* pair = (intptr_t*)UNTAG_HEAP_PTR(curr);
             intptr_t str_val = pair[0];
-            uint64_t header = *(uint64_t*)(str_val - 9);
+            uint64_t header = GET_OBJECT_HEADER(str_val);
             uint64_t s_len = GET_PAYLOAD_SIZE(header);
-            memcpy(dest + offset, (const void*)(str_val - 1), s_len);
+            memcpy(dest + offset, (const void*)UNTAG_HEAP_PTR(str_val), s_len);
             offset += s_len;
             curr = pair[1];
         }
@@ -278,18 +278,18 @@ intptr_t scheme_string_append_multi(intptr_t list_val) {
         return oldgen_obj;
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)total_len << HEAP_TYPE_SHIFT) | TYPE_STRING);
+    *(uint64_t*)free_ptr = MAKE_HEADER(total_len, TYPE_STRING, 0);
     uint8_t* dest = free_ptr + 8;
     memset(dest, 0, aligned_len);
     
     curr = list_val;
     uint64_t offset = 0;
     while (curr != SCHEME_NIL_VAL) {
-        intptr_t* pair = (intptr_t*)(curr - 1);
+        intptr_t* pair = (intptr_t*)UNTAG_HEAP_PTR(curr);
         intptr_t str_val = pair[0];
-        uint64_t header = *(uint64_t*)(str_val - 9);
+        uint64_t header = GET_OBJECT_HEADER(str_val);
         uint64_t s_len = GET_PAYLOAD_SIZE(header);
-        memcpy(dest + offset, (const void*)(str_val - 1), s_len);
+        memcpy(dest + offset, (const void*)UNTAG_HEAP_PTR(str_val), s_len);
         offset += s_len;
         curr = pair[1];
     }
@@ -425,7 +425,7 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val, uint64_t asid) {
         return oldgen_obj;
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | TYPE_VECTOR | (asid << 36));
+    *(uint64_t*)free_ptr = MAKE_HEADER(payload_bytes, TYPE_VECTOR, asid);
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     for (intptr_t i = 0; i < element_count; i++) {
         payload[i] = init_val;
@@ -463,7 +463,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     scheme_rt_mutex_unlock(&thread_table_mutex);
     scheme_exit_blocking_call();
 
-    *(uint64_t*)free_ptr = (uint64_t)((payload_bytes << HEAP_TYPE_SHIFT) | ((uint64_t)asid << 36) | type);
+    *(uint64_t*)free_ptr = MAKE_HEADER(payload_bytes, type, asid);
 
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
     long words = alloc_bytes / 8;
@@ -476,21 +476,21 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
 
 intptr_t scheme_make_bytevector(intptr_t size, intptr_t init_val, uint64_t asid) {
     uint8_t* free_ptr = r15;
-    intptr_t byte_count = size >> 3;
+    intptr_t byte_count = UNTAG_FIXNUM(size);
     intptr_t aligned_bytes = (byte_count + 7) & ~7;
     intptr_t total_bytes = 8 + aligned_bytes;
     
     if (free_ptr + total_bytes > r14) {
         intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_BYTEVECTOR, byte_count, asid);
-        uint8_t* payload = (uint8_t*)(oldgen_obj - 1);
-        uint8_t raw_byte = (uint8_t)(init_val >> 3);
+        uint8_t* payload = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
+        uint8_t raw_byte = (uint8_t)UNTAG_FIXNUM(init_val);
         memset(payload, raw_byte, aligned_bytes);
         return oldgen_obj;
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)((byte_count << HEAP_TYPE_SHIFT) | TYPE_BYTEVECTOR | (asid << 36));
+    *(uint64_t*)free_ptr = MAKE_HEADER(byte_count, TYPE_BYTEVECTOR, asid);
     uint8_t* payload = free_ptr + 8;
-    uint8_t raw_byte = (uint8_t)(init_val >> 3);
+    uint8_t raw_byte = (uint8_t)UNTAG_FIXNUM(init_val);
     memset(payload, raw_byte, aligned_bytes);
     
     uint8_t* res_payload = free_ptr + 8;
@@ -508,7 +508,7 @@ intptr_t allocate_flonum(double val, uint64_t asid) {
             exit(1);
         }
     }
-    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_FLONUM | (asid << 36);
+    *(uint64_t*)free_ptr = MAKE_HEADER(sizeof(double), TYPE_FLONUM, asid);
     *(double*)(free_ptr + 8) = val;
     uint8_t* res_payload = free_ptr + 8;
     r15 = free_ptr + 16;
@@ -628,10 +628,10 @@ intptr_t scheme_arithmetic_shift(intptr_t a, intptr_t b) {
 }
 
 intptr_t scheme_sin(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
             return allocate_flonum(sin(val), 0);
         }
     }
@@ -640,10 +640,10 @@ intptr_t scheme_sin(intptr_t x) {
 }
 
 intptr_t scheme_cos(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
             return allocate_flonum(cos(val), 0);
         }
     }
@@ -652,10 +652,10 @@ intptr_t scheme_cos(intptr_t x) {
 }
 
 intptr_t scheme_tan(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
             return allocate_flonum(tan(val), 0);
         }
     }
@@ -664,10 +664,10 @@ intptr_t scheme_tan(intptr_t x) {
 }
 
 intptr_t scheme_asin(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
             return allocate_flonum(asin(val), 0);
         }
     }
@@ -676,10 +676,10 @@ intptr_t scheme_asin(intptr_t x) {
 }
 
 intptr_t scheme_acos(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
             return allocate_flonum(acos(val), 0);
         }
     }
@@ -688,10 +688,10 @@ intptr_t scheme_acos(intptr_t x) {
 }
 
 intptr_t scheme_atan(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
             return allocate_flonum(atan(val), 0);
         }
     }
@@ -702,26 +702,26 @@ intptr_t scheme_atan(intptr_t x) {
 intptr_t scheme_atan2(intptr_t y, intptr_t x) {
     double dy = 0.0;
     double dx = 0.0;
-    if ((y & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(y - 1) - 8);
-        if ((header & 15) == 6) dy = *(double*)(y - 1);
-    } else if ((y & 7) == 0) {
-        dy = (double)(y >> 3);
+    if ((y & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(y);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) dy = *(double*)UNTAG_HEAP_PTR(y);
+    } else if ((y & FIXNUM_MASK) == FIXNUM_TAG) {
+        dy = (double)UNTAG_FIXNUM(y);
     }
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) dx = *(double*)(x - 1);
-    } else if ((x & 7) == 0) {
-        dx = (double)(x >> 3);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) dx = *(double*)UNTAG_HEAP_PTR(x);
+    } else if ((x & FIXNUM_MASK) == FIXNUM_TAG) {
+        dx = (double)UNTAG_FIXNUM(x);
     }
     return allocate_flonum(atan2(dy, dx), 0);
 }
 
 intptr_t scheme_log(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
             return allocate_flonum(log(val), 0);
         }
     }
@@ -730,10 +730,10 @@ intptr_t scheme_log(intptr_t x) {
 }
 
 intptr_t scheme_exp(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
             return allocate_flonum(exp(val), 0);
         }
     }
@@ -742,10 +742,10 @@ intptr_t scheme_exp(intptr_t x) {
 }
 
 intptr_t scheme_sqrt(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
             return allocate_flonum(sqrt(val), 0);
         }
     }
@@ -754,47 +754,46 @@ intptr_t scheme_sqrt(intptr_t x) {
 }
 
 intptr_t scheme_nan_p(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
-            return isnan(val) ? 0x6F : 0x2F;
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
+            return SCHEME_BOOL_VAL(isnan(val));
         }
     }
-    return 0x2F;
+    return SCHEME_FALSE_VAL;
 }
 
 intptr_t scheme_infinite_p(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
-            return isinf(val) ? 0x6F : 0x2F;
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
+            return SCHEME_BOOL_VAL(isinf(val));
         }
     }
-    return 0x2F;
+    return SCHEME_FALSE_VAL;
 }
 
 intptr_t scheme_finite_p(intptr_t x) {
-    if ((x & 7) == 1) {
-        uint64_t header = *(uint64_t*)((uint8_t*)(x - 1) - 8);
-        if ((header & 15) == 6) {
-            double val = *(double*)(x - 1);
-            return isfinite(val) ? 0x6F : 0x2F;
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            double val = *(double*)UNTAG_HEAP_PTR(x);
+            return SCHEME_BOOL_VAL(isfinite(val));
         }
     }
-    return 0x6F; // Exact integers are finite
+    return SCHEME_TRUE_VAL; // Exact integers are finite
 }
 
 intptr_t scheme_flonum_p(intptr_t x) {
-    if ((x & 7) == 1 && (uintptr_t)x > 0x1000) {
-        uint8_t* ptr = (uint8_t*)(x - 1);
-        uint64_t header = *(uint64_t*)(ptr - 8);
-        if ((header & 15) == 6) {
-            return 0x6F; // #t
+    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG && (uintptr_t)x > 0x1000) {
+        uint64_t header = GET_OBJECT_HEADER(x);
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
+            return SCHEME_TRUE_VAL;
         }
     }
-    return 0x2F; // #f
+    return SCHEME_FALSE_VAL;
 }
 
 intptr_t scheme_integer_to_flonum(intptr_t x) {
@@ -933,7 +932,7 @@ intptr_t scheme_symbol_to_string(intptr_t sym) {
 }
 
 intptr_t scheme_string_to_symbol(intptr_t str) {
-    const char* s = (const char*)(str - 1);
+    const char* s = (const char*)UNTAG_HEAP_PTR(str);
     return get_symbol(s);
 }
 
@@ -942,33 +941,33 @@ intptr_t scheme_symbol_hash(intptr_t sym) {
     val = (val ^ (val >> 30)) * 0xbf58476d1ce4e5b9ULL;
     val = (val ^ (val >> 27)) * 0x94d049bb133111ebULL;
     val = val ^ (val >> 31);
-    uint64_t tagged_int = ((val & 0x1FFFFFFFFFFFFFFFULL) << 3) | 0;
+    uint64_t tagged_int = ((val & 0x1FFFFFFFFFFFFFFFULL) << FIXNUM_SHIFT) | FIXNUM_TAG;
     return (intptr_t)tagged_int;
 }
 
 intptr_t scheme_string_length(intptr_t str) {
-    uint64_t header = *(uint64_t*)(str - 9);
+    uint64_t header = GET_OBJECT_HEADER(str);
     uint64_t len = GET_PAYLOAD_SIZE(header);
-    return (intptr_t)(len << 3);
+    return TAG_FIXNUM(len);
 }
 
 intptr_t scheme_string_ref_int(intptr_t str, intptr_t k) {
-    const char* s = (const char*)(str - 1);
-    int index = k >> 3;
-    uint64_t header = *(uint64_t*)(str - 9);
+    const char* s = (const char*)UNTAG_HEAP_PTR(str);
+    int index = UNTAG_FIXNUM(k);
+    uint64_t header = GET_OBJECT_HEADER(str);
     uint64_t len = GET_PAYLOAD_SIZE(header);
     if (index < 0 || index >= len) {
         fprintf(stderr, "Fatal: string-ref index %d out of bounds (len %ld)\n", index, (long)len);
         exit(1);
     }
-    return (intptr_t)((uint8_t)s[index] << 3);
+    return TAG_FIXNUM((uint8_t)s[index]);
 }
 
 intptr_t scheme_string_set_int(intptr_t str, intptr_t k, intptr_t char_code) {
-    char* s = (char*)(str - 1);
-    int index = k >> 3;
-    char val = (char)(char_code >> 3);
-    uint64_t header = *(uint64_t*)(str - 9);
+    char* s = (char*)UNTAG_HEAP_PTR(str);
+    int index = UNTAG_FIXNUM(k);
+    char val = (char)UNTAG_FIXNUM(char_code);
+    uint64_t header = GET_OBJECT_HEADER(str);
     uint64_t len = GET_PAYLOAD_SIZE(header);
     if (index < 0 || index >= len) {
         fprintf(stderr, "Fatal: string-set! index %d out of bounds (len %ld)\n", index, (long)len);
@@ -997,17 +996,17 @@ intptr_t scheme_sys_open(intptr_t path_str, intptr_t flags, intptr_t mode) {
     int fd = open(path_copy, c_flags, c_mode);
     scheme_exit_blocking_call();
     free(path_copy);
-    return (intptr_t)fd << 3;
+    return TAG_FIXNUM(fd);
 }
 
 intptr_t scheme_sys_read(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, intptr_t count_val) {
-    int fd = fd_val >> 3;
-    if ((bv_val & 7) != 1) return SCHEME_FIXNUM_VAL(-1);
-    uint64_t* hdr = (uint64_t*)((uint8_t*)(bv_val - 1) - 8);
-    if ((*hdr & 15) != 5) return SCHEME_FIXNUM_VAL(-1);
+    int fd = UNTAG_FIXNUM(fd_val);
+    if ((bv_val & HEAP_PTR_MASK) != HEAP_PTR_TAG) return SCHEME_FIXNUM_VAL(-1);
+    uint64_t hdr = GET_OBJECT_HEADER(bv_val);
+    if ((hdr & HEAP_TYPE_MASK) != TYPE_BYTEVECTOR) return SCHEME_FIXNUM_VAL(-1);
     
-    int offset = offset_val >> 3;
-    int count = count_val >> 3;
+    int offset = UNTAG_FIXNUM(offset_val);
+    int count = UNTAG_FIXNUM(count_val);
     
     uint8_t* temp_buf = malloc(count);
     if (!temp_buf) {
@@ -1025,35 +1024,35 @@ intptr_t scheme_sys_read(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, 
     
     if (bytes_read > 0) {
         intptr_t updated_bv_val = *(volatile intptr_t*)&bv_val;
-        uint8_t* bv_payload = (uint8_t*)(updated_bv_val - 1);
+        uint8_t* bv_payload = (uint8_t*)UNTAG_HEAP_PTR(updated_bv_val);
         memcpy(bv_payload + offset, temp_buf, bytes_read);
     }
     
     free(temp_buf);
-    return (intptr_t)bytes_read << 3;
+    return TAG_FIXNUM(bytes_read);
 }
 
 intptr_t scheme_sys_write(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, intptr_t count_val) {
-    int fd = fd_val >> 3;
-    if ((bv_val & 7) != 1) {
-        fprintf(stderr, "scheme_sys_write error: bv_val tag is not 1 (got %ld)\n", bv_val & 7);
+    int fd = UNTAG_FIXNUM(fd_val);
+    if ((bv_val & HEAP_PTR_MASK) != HEAP_PTR_TAG) {
+        fprintf(stderr, "scheme_sys_write error: bv_val tag is not 1 (got %ld)\n", bv_val & HEAP_PTR_MASK);
         return SCHEME_FIXNUM_VAL(-1);
     }
-    uint64_t* hdr = (uint64_t*)((uint8_t*)(bv_val - 1) - 8);
-    if ((*hdr & 15) != 5) {
-        fprintf(stderr, "scheme_sys_write error: bv_val type is not TYPE_BYTEVECTOR (got %ld)\n", *hdr & 15);
+    uint64_t hdr = GET_OBJECT_HEADER(bv_val);
+    if ((hdr & HEAP_TYPE_MASK) != TYPE_BYTEVECTOR) {
+        fprintf(stderr, "scheme_sys_write error: bv_val type is not TYPE_BYTEVECTOR (got %ld)\n", hdr & HEAP_TYPE_MASK);
         return SCHEME_FIXNUM_VAL(-1);
     }
     
-    int offset = offset_val >> 3;
-    int count = count_val >> 3;
+    int offset = UNTAG_FIXNUM(offset_val);
+    int count = UNTAG_FIXNUM(count_val);
     
     uint8_t* temp_buf = malloc(count);
     if (!temp_buf) {
         fprintf(stderr, "Fatal: Out of memory in sys_write temp buffer!\n");
         exit(1);
     }
-    memcpy(temp_buf, (uint8_t*)(bv_val - 1) + offset, count);
+    memcpy(temp_buf, (uint8_t*)UNTAG_HEAP_PTR(bv_val) + offset, count);
     
     scheme_enter_blocking_call();
     int bytes_written = write(fd, temp_buf, count);
@@ -1063,27 +1062,27 @@ intptr_t scheme_sys_write(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val,
     }
     
     free(temp_buf);
-    return (intptr_t)bytes_written << 3;
+    return TAG_FIXNUM(bytes_written);
 }
 
 intptr_t scheme_sys_close(intptr_t fd_val) {
-    int fd = fd_val >> 3;
+    int fd = UNTAG_FIXNUM(fd_val);
     scheme_enter_blocking_call();
     int res = close(fd);
     scheme_exit_blocking_call();
-    return (intptr_t)res << 3;
+    return TAG_FIXNUM(res);
 }
 
 intptr_t scheme_string_equal(intptr_t s1, intptr_t s2) {
     if (s1 == s2) return SCHEME_TRUE_VAL;
-    if ((s1 & 7) != 1 || (s2 & 7) != 1) return SCHEME_FALSE_VAL;
-    uint64_t* h1 = (uint64_t*)((uint8_t*)(s1 - 1) - 8);
-    uint64_t* h2 = (uint64_t*)((uint8_t*)(s2 - 1) - 8);
-    if ((*h1 & 15) != 2 || (*h2 & 15) != 2) return SCHEME_FALSE_VAL;
-    if (*h1 != *h2) return SCHEME_FALSE_VAL;
-    uint64_t len = *h1 >> 4;
-    char* str1 = (char*)(s1 - 1);
-    char* str2 = (char*)(s2 - 1);
+    if ((s1 & HEAP_PTR_MASK) != HEAP_PTR_TAG || (s2 & HEAP_PTR_MASK) != HEAP_PTR_TAG) return SCHEME_FALSE_VAL;
+    uint64_t h1 = GET_OBJECT_HEADER(s1);
+    uint64_t h2 = GET_OBJECT_HEADER(s2);
+    if ((h1 & HEAP_TYPE_MASK) != TYPE_STRING || (h2 & HEAP_TYPE_MASK) != TYPE_STRING) return SCHEME_FALSE_VAL;
+    if (h1 != h2) return SCHEME_FALSE_VAL;
+    uint64_t len = GET_PAYLOAD_SIZE(h1);
+    char* str1 = (char*)UNTAG_HEAP_PTR(s1);
+    char* str2 = (char*)UNTAG_HEAP_PTR(s2);
     if (memcmp(str1, str2, len) == 0) return SCHEME_TRUE_VAL;
     return SCHEME_FALSE_VAL;
 }

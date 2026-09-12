@@ -97,10 +97,10 @@ intptr_t forward(intptr_t val) REQUIRES(thread_table_mutex) {
     if (!is_heap_ptr(val)) return val;
     validate_heap_pointer(val, "forwarding val", NULL);
     
-    void* old_ptr = (void*)(val - HEAP_PTR_TAG);
+    void* old_ptr = UNTAG_HEAP_PTR(val);
     if (!should_forward(old_ptr)) return val;
     
-    uint64_t* old_hdr_ptr = (uint64_t*)((uint8_t*)old_ptr - 8);
+    uint64_t* old_hdr_ptr = PAYLOAD_TO_HEADER_PTR(old_ptr);
     uint64_t header = *old_hdr_ptr;
     if (header & (1ULL << 63)) {
         return (intptr_t)(header & ~(1ULL << 63));
@@ -138,16 +138,13 @@ intptr_t forward(intptr_t val) REQUIRES(thread_table_mutex) {
         memcpy(target_addr, old_hdr_ptr, total_object_size);
     }
     old_gen_active_free += total_object_size;
-    if (gc_debug == 1) {
-        fprintf(stderr, "[GC] Promoted object from %p to %p, New Free=%p\n", old_ptr, target_addr, old_gen_active_free);
-    }
-    
+
     // New payload pointer
-    intptr_t new_val = ((intptr_t)(target_addr + 8)) | HEAP_PTR_TAG;
-    
+    intptr_t new_val = TAG_HEAP_PTR(target_addr + 8);
+
     // Leave forwarding pointer in header word with bit 63 set
     *old_hdr_ptr = ((uint64_t)new_val) | (1ULL << 63);
-    
+
     return new_val;
 }
 
@@ -159,7 +156,7 @@ void scheme_push_exception_handler(intptr_t handler) {
 void scheme_pop_exception_handler(void) {
     thread_t* self = current_thread_descriptor;
     if (self->exception_handler != SCHEME_FALSE_VAL) { // not #f
-        intptr_t* payload = (intptr_t*)(self->exception_handler - 1);
+        intptr_t* payload = (intptr_t*)UNTAG_HEAP_PTR(self->exception_handler);
         self->exception_handler = payload[1]; // cdr
     }
 }
@@ -167,7 +164,7 @@ void scheme_pop_exception_handler(void) {
 intptr_t scheme_get_current_handler(void) {
     thread_t* self = current_thread_descriptor;
     if (self->exception_handler == SCHEME_FALSE_VAL) return SCHEME_FALSE_VAL; // #f
-    intptr_t* payload = (intptr_t*)(self->exception_handler - 1);
+    intptr_t* payload = (intptr_t*)UNTAG_HEAP_PTR(self->exception_handler);
     return payload[0]; // car
 }
 
@@ -193,7 +190,7 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
     stack_bytes = (stack_bytes + 7) & ~7;
     
     int stack_words = stack_bytes / 8;
-    int payload_words = 9 + stack_words;
+    int payload_words = CONTINUATION_METADATA_WORDS + stack_words;
     int total_bytes = (payload_words + 1) * 8;
     
     if (free_ptr + total_bytes > r14) {
@@ -205,22 +202,22 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
         }
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)(payload_words * 8) << HEAP_TYPE_SHIFT) | TYPE_CONTINUATION | (asid << 36));
+    *(uint64_t*)free_ptr = MAKE_HEADER(payload_words * sizeof(intptr_t), TYPE_CONTINUATION, asid);
     
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
-    payload[0] = (intptr_t)scheme_rbp;
-    payload[1] = (intptr_t)scheme_rsp;
-    payload[2] = (intptr_t)stack_bytes;
-    payload[3] = ret_addr;
-    payload[4] = (intptr_t)scheme_stack_bottom;
+    payload[CONTINUATION_SLOT_RBP] = (intptr_t)scheme_rbp;
+    payload[CONTINUATION_SLOT_RSP] = (intptr_t)scheme_rsp;
+    payload[CONTINUATION_SLOT_STACK_BYTES] = (intptr_t)stack_bytes;
+    payload[CONTINUATION_SLOT_RET_ADDR] = ret_addr;
+    payload[CONTINUATION_SLOT_STACK_BOTTOM] = (intptr_t)scheme_stack_bottom;
     
-    payload[5] = self->saved_rbx;
-    payload[6] = self->saved_r12;
-    payload[7] = self->saved_r13;
+    payload[CONTINUATION_SLOT_SAVED_RBX] = self->saved_rbx;
+    payload[CONTINUATION_SLOT_SAVED_R12] = self->saved_r12;
+    payload[CONTINUATION_SLOT_SAVED_R13] = self->saved_r13;
     
-    payload[8] = self->exception_handler;
+    payload[CONTINUATION_SLOT_EX_HANDLER] = self->exception_handler;
     
-    memcpy(&payload[9], scheme_rsp, stack_bytes);
+    memcpy(&payload[CONTINUATION_SLOT_STACK_DATA], scheme_rsp, stack_bytes);
     
     r15 = free_ptr + total_bytes;
     return (intptr_t)payload | HEAP_PTR_TAG;
@@ -229,7 +226,7 @@ intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp,
 intptr_t scheme_capture_downward_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr, uint64_t asid) {
     uint8_t* free_ptr = r15;
     thread_t* self = current_thread_descriptor;
-    int payload_words = 8;
+    int payload_words = DOWNWARD_CONTINUATION_WORDS;
     int total_bytes = (payload_words + 1) * 8;
     
     if (free_ptr + total_bytes > r14) {
@@ -241,32 +238,32 @@ intptr_t scheme_capture_downward_continuation(intptr_t* scheme_rbp, intptr_t* sc
         }
     }
     
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)payload_words * 8 << HEAP_TYPE_SHIFT) | TYPE_DOWNWARD_CONTINUATION | (asid << 36));
+    *(uint64_t*)free_ptr = MAKE_HEADER(payload_words * sizeof(intptr_t), TYPE_DOWNWARD_CONTINUATION, asid);
     
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
-    payload[0] = (intptr_t)scheme_rbp;
-    payload[1] = (intptr_t)scheme_rsp;
-    payload[2] = ret_addr;
-    payload[3] = (intptr_t)scheme_stack_bottom;
-    payload[4] = self->exception_handler;
-    payload[5] = self->saved_rbx;
-    payload[6] = self->saved_r12;
-    payload[7] = self->saved_r13;
+    payload[DOWNWARD_CONT_SLOT_RBP] = (intptr_t)scheme_rbp;
+    payload[DOWNWARD_CONT_SLOT_RSP] = (intptr_t)scheme_rsp;
+    payload[DOWNWARD_CONT_SLOT_RET_ADDR] = ret_addr;
+    payload[DOWNWARD_CONT_SLOT_STACK_BOTTOM] = (intptr_t)scheme_stack_bottom;
+    payload[DOWNWARD_CONT_SLOT_EX_HANDLER] = self->exception_handler;
+    payload[DOWNWARD_CONT_SLOT_SAVED_RBX] = self->saved_rbx;
+    payload[DOWNWARD_CONT_SLOT_SAVED_R12] = self->saved_r12;
+    payload[DOWNWARD_CONT_SLOT_SAVED_R13] = self->saved_r13;
     
     r15 = free_ptr + total_bytes;
     return (intptr_t)payload | HEAP_PTR_TAG;
 }
 
 void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
-    uint64_t header = *(uint64_t*)(cont_obj - HEAP_PTR_TAG - 8);
+    uint64_t header = GET_OBJECT_HEADER(cont_obj);
     uint64_t type = header & HEAP_TYPE_MASK;
-    intptr_t* payload = (intptr_t*)(cont_obj - HEAP_PTR_TAG);
-    intptr_t* scheme_rbp = (intptr_t*)payload[0];
-    intptr_t* scheme_rsp = (intptr_t*)payload[1];
+    intptr_t* payload = (intptr_t*)UNTAG_HEAP_PTR(cont_obj);
+    intptr_t* scheme_rbp = (intptr_t*)payload[CONTINUATION_SLOT_RBP];
+    intptr_t* scheme_rsp = (intptr_t*)payload[CONTINUATION_SLOT_RSP];
     thread_t* self = current_thread_descriptor;
 
     if (type == TYPE_DOWNWARD_CONTINUATION) {
-        intptr_t ret_addr = payload[2];
+        intptr_t ret_addr = payload[DOWNWARD_CONT_SLOT_RET_ADDR];
         void* current_rbp;
         asm volatile("movq %%rbp, %0" : "=r"(current_rbp));
         
@@ -275,16 +272,16 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
             exit(1);
         }
         
-        self->exception_handler = payload[4];
+        self->exception_handler = payload[DOWNWARD_CONT_SLOT_EX_HANDLER];
         in_c_runtime = 0;
 
         register intptr_t* r_rsp asm("r8") = scheme_rsp;
         register intptr_t* r_rbp asm("r9") = scheme_rbp;
         register intptr_t r_val asm("rax") = val;
         register intptr_t r_ret asm("rdx") = ret_addr;
-        register intptr_t r_rbx asm("rbx") = payload[5];
-        register intptr_t r_r12 asm("r12") = payload[6];
-        register intptr_t r_r13 asm("r13") = payload[7];
+        register intptr_t r_rbx asm("rbx") = payload[DOWNWARD_CONT_SLOT_SAVED_RBX];
+        register intptr_t r_r12 asm("r12") = payload[DOWNWARD_CONT_SLOT_SAVED_R12];
+        register intptr_t r_r13 asm("r13") = payload[DOWNWARD_CONT_SLOT_SAVED_R13];
         asm volatile (
             "movq %0, %%rsp\n\t"
             "movq %1, %%rbp\n\t"
@@ -294,13 +291,13 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
             : "memory"
         );
     } else {
-        intptr_t stack_bytes = payload[2];
-        intptr_t ret_addr = payload[3];
+        intptr_t stack_bytes = payload[CONTINUATION_SLOT_STACK_BYTES];
+        intptr_t ret_addr = payload[CONTINUATION_SLOT_RET_ADDR];
         
-        self->exception_handler = payload[8];
+        self->exception_handler = payload[CONTINUATION_SLOT_EX_HANDLER];
         in_c_runtime = 0;
         
-        void* stack_src = &payload[9];
+        void* stack_src = &payload[CONTINUATION_SLOT_STACK_DATA];
         intptr_t stack_words = stack_bytes >> 3;
         register void* r_src asm("rsi") = stack_src;
         register void* r_dst asm("rdi") = scheme_rsp;
@@ -309,9 +306,9 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
         register intptr_t* r_rbp asm("r9") = scheme_rbp;
         register intptr_t r_val asm("rax") = val;
         register intptr_t r_ret asm("rdx") = ret_addr;
-        register intptr_t r_rbx asm("rbx") = payload[5];
-        register intptr_t r_r12 asm("r12") = payload[6];
-        register intptr_t r_r13 asm("r13") = payload[7];
+        register intptr_t r_rbx asm("rbx") = payload[CONTINUATION_SLOT_SAVED_RBX];
+        register intptr_t r_r12 asm("r12") = payload[CONTINUATION_SLOT_SAVED_R12];
+        register intptr_t r_r13 asm("r13") = payload[CONTINUATION_SLOT_SAVED_R13];
         asm volatile (
             "movq %3, %%rsp\n\t"
             "cld\n\t"
@@ -352,7 +349,7 @@ intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_s
 }
 
 intptr_t call_scheme_procedure(intptr_t proc_val) {
-    intptr_t* closure = (intptr_t*)(proc_val - 1);
+    intptr_t* closure = (intptr_t*)UNTAG_HEAP_PTR(proc_val);
     void* entry_label = (void*)closure[0];
     
     register intptr_t r10_val asm("r10") = proc_val;
@@ -650,19 +647,19 @@ void scheme_collect_garbage_internal() {
                 }
             }
         } else if (type == TYPE_CONTINUATION) {
-            if (is_heap_ptr(payload[8])) {
-                validate_heap_pointer(payload[8], "continuation handler during GC", &payload[8]);
-                payload[8] = forward(payload[8]);
+            if (is_heap_ptr(payload[CONTINUATION_SLOT_EX_HANDLER])) {
+                validate_heap_pointer(payload[CONTINUATION_SLOT_EX_HANDLER], "continuation handler during GC", &payload[CONTINUATION_SLOT_EX_HANDLER]);
+                payload[CONTINUATION_SLOT_EX_HANDLER] = forward(payload[CONTINUATION_SLOT_EX_HANDLER]);
             }
-            intptr_t* scheme_rbp = (intptr_t*)payload[0];
-            intptr_t* scheme_rsp = (intptr_t*)payload[1];
+            intptr_t* scheme_rbp = (intptr_t*)payload[CONTINUATION_SLOT_RBP];
+            intptr_t* scheme_rsp = (intptr_t*)payload[CONTINUATION_SLOT_RSP];
             
-            uint8_t* stack_buf = (uint8_t*)&payload[9];
+            uint8_t* stack_buf = (uint8_t*)&payload[CONTINUATION_SLOT_STACK_DATA];
             intptr_t stack_offset = stack_buf - (uint8_t*)scheme_rsp;
-            void* cont_stack_bottom = (void*)payload[4];
+            void* cont_stack_bottom = (void*)payload[CONTINUATION_SLOT_STACK_BOTTOM];
             
             void** w_curr = (void**)scheme_rbp;
-            void* curr_ret_addr = (void*)payload[3];
+            void* curr_ret_addr = (void*)payload[CONTINUATION_SLOT_RET_ADDR];
             void** callee_copied __attribute__((unused)) = NULL;
             
             while (w_curr != NULL) {
@@ -697,9 +694,9 @@ void scheme_collect_garbage_internal() {
                 w_curr = (void**)curr_copied[0];
             }
         } else if (type == TYPE_DOWNWARD_CONTINUATION) {
-            if (is_heap_ptr(payload[4])) {
-                validate_heap_pointer(payload[4], "downward continuation exception handler during GC", &payload[4]);
-                payload[4] = forward(payload[4]);
+            if (is_heap_ptr(payload[DOWNWARD_CONT_SLOT_EX_HANDLER])) {
+                validate_heap_pointer(payload[DOWNWARD_CONT_SLOT_EX_HANDLER], "downward continuation exception handler during GC", &payload[DOWNWARD_CONT_SLOT_EX_HANDLER]);
+                payload[DOWNWARD_CONT_SLOT_EX_HANDLER] = forward(payload[DOWNWARD_CONT_SLOT_EX_HANDLER]);
             }
         } else if (type == TYPE_VECTOR) {
             uint64_t element_count = payload_size / 8;

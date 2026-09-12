@@ -347,7 +347,7 @@ intptr_t scheme_thread_make(intptr_t thunk, uint64_t asid) {
     
     register_thread(t);
     
-    *(uint64_t*)free_ptr = (16ULL << HEAP_TYPE_SHIFT) | TYPE_THREAD | (asid << 36);
+    *(uint64_t*)free_ptr = MAKE_HEADER(16, TYPE_THREAD, asid);
     *(thread_t**)(free_ptr + 8) = t;
     *(intptr_t*)(free_ptr + 16) = thunk;
     
@@ -356,7 +356,7 @@ intptr_t scheme_thread_make(intptr_t thunk, uint64_t asid) {
 }
 
 intptr_t scheme_thread_start(intptr_t thread_obj) {
-    thread_t* t = *(thread_t**)(thread_obj - 1);
+    thread_t* t = *(thread_t**)UNTAG_HEAP_PTR(thread_obj);
     if (pthread_create(&t->sys_thread, NULL, scheme_thread_entry, t) != 0) {
         fprintf(stderr, "Fatal Error: Failed to create pthread!\n");
         exit(1);
@@ -370,7 +370,7 @@ intptr_t scheme_thread_yield() {
 }
 
 intptr_t scheme_thread_join(intptr_t thread_obj) {
-    thread_t* t = *(thread_t**)(thread_obj - 1);
+    thread_t* t = *(thread_t**)UNTAG_HEAP_PTR(thread_obj);
     pthread_join(t->sys_thread, NULL);
     intptr_t res = t->result;
     
@@ -498,7 +498,7 @@ intptr_t scheme_mutex_make(uint64_t asid) {
     pthread_mutex_init(m, NULL);
     register_native_handle(HANDLE_MUTEX, m);
     
-    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_MUTEX | (asid << 36);
+    *(uint64_t*)free_ptr = MAKE_HEADER(8, TYPE_MUTEX, asid);
     *(pthread_mutex_t**)(free_ptr + 8) = m;
     
     r15 = free_ptr + 16;
@@ -506,7 +506,7 @@ intptr_t scheme_mutex_make(uint64_t asid) {
 }
 
 intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
-    pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    pthread_mutex_t* m = *(pthread_mutex_t**)UNTAG_HEAP_PTR(mutex_obj);
     if (!m) {
         fprintf(stderr, "Runtime Error: Attempt to lock destroyed mutex!\n");
         exit(1);
@@ -516,7 +516,7 @@ intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
 }
 
 intptr_t scheme_mutex_unlock(intptr_t mutex_obj) {
-    pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    pthread_mutex_t* m = *(pthread_mutex_t**)UNTAG_HEAP_PTR(mutex_obj);
     if (!m) {
         fprintf(stderr, "Runtime Error: Attempt to unlock destroyed mutex!\n");
         exit(1);
@@ -527,7 +527,7 @@ intptr_t scheme_mutex_unlock(intptr_t mutex_obj) {
 
 intptr_t scheme_sys_mutex_destroy(intptr_t mutex_obj) {
     if ((mutex_obj & HEAP_PTR_MASK) != HEAP_PTR_TAG) return SCHEME_FALSE_VAL;
-    pthread_mutex_t** m_ptr = (pthread_mutex_t**)(mutex_obj - HEAP_PTR_TAG);
+    pthread_mutex_t** m_ptr = (pthread_mutex_t**)UNTAG_HEAP_PTR(mutex_obj);
     if (*m_ptr) {
         pthread_mutex_t* m = *m_ptr;
         *m_ptr = NULL;
@@ -552,7 +552,7 @@ intptr_t scheme_sys_condvar_make(uint64_t asid) {
         scheme_collect_garbage();
         free_ptr = r15;
     }
-    *(uint64_t*)free_ptr = (8ULL << HEAP_TYPE_SHIFT) | TYPE_CONDVAR | (asid << 36);
+    *(uint64_t*)free_ptr = MAKE_HEADER(8, TYPE_CONDVAR, asid);
     *(pthread_cond_t**)(free_ptr + 8) = cv;
     
     r15 = free_ptr + 16;
@@ -560,8 +560,8 @@ intptr_t scheme_sys_condvar_make(uint64_t asid) {
 }
 
 intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
-    pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
-    pthread_mutex_t* m = *(pthread_mutex_t**)(mutex_obj - 1);
+    pthread_cond_t* cv = *(pthread_cond_t**)UNTAG_HEAP_PTR(cond_obj);
+    pthread_mutex_t* m = *(pthread_mutex_t**)UNTAG_HEAP_PTR(mutex_obj);
     if (!cv || !m) {
         fprintf(stderr, "Runtime Error: Attempt to wait on destroyed condition variable or mutex!\n");
         exit(1);
@@ -571,7 +571,7 @@ intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
 }
 
 intptr_t scheme_sys_condvar_signal(intptr_t cond_obj) {
-    pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
+    pthread_cond_t* cv = *(pthread_cond_t**)UNTAG_HEAP_PTR(cond_obj);
     if (!cv) {
         fprintf(stderr, "Runtime Error: Attempt to signal destroyed condition variable!\n");
         exit(1);
@@ -581,7 +581,7 @@ intptr_t scheme_sys_condvar_signal(intptr_t cond_obj) {
 }
 
 intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj) {
-    pthread_cond_t* cv = *(pthread_cond_t**)(cond_obj - 1);
+    pthread_cond_t* cv = *(pthread_cond_t**)UNTAG_HEAP_PTR(cond_obj);
     if (!cv) {
         fprintf(stderr, "Runtime Error: Attempt to broadcast destroyed condition variable!\n");
         exit(1);
@@ -592,7 +592,7 @@ intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj) {
 
 intptr_t scheme_sys_condvar_destroy(intptr_t cond_obj) {
     if ((cond_obj & HEAP_PTR_MASK) != HEAP_PTR_TAG) return SCHEME_FALSE_VAL;
-    pthread_cond_t** cv_ptr = (pthread_cond_t**)(cond_obj - HEAP_PTR_TAG);
+    pthread_cond_t** cv_ptr = (pthread_cond_t**)UNTAG_HEAP_PTR(cond_obj);
     if (*cv_ptr) {
         pthread_cond_t* cv = *cv_ptr;
         *cv_ptr = NULL;

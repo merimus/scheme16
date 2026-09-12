@@ -1,5 +1,22 @@
 ;;; Buffered Port and I/O Implementation in Scheme
 
+;; POSIX open flags and file permissions
+(define open-rdonly 0)
+(define open-wronly 1)
+(define open-creat  64)
+(define open-trunc  512)
+(define open-output-flags 577) ;; O_WRONLY | O_CREAT | O_TRUNC (1 | 64 | 512)
+(define file-mode-rw-all 438) ;; 0666 octal
+
+;; Port record vector slot indices (hot-path vector-ref/vector-set!)
+;; Record layout: [0: rtd, 1: type, 2: fd, 3: is-input?, 4: is-closed?, 5: name,
+;;                 6: read-buffer, 7: read-pos, 8: read-limit, 9: write-buffer, 10: write-pos]
+(define port-slot-read-buffer  6)
+(define port-slot-read-pos     7)
+(define port-slot-read-limit   8)
+(define port-slot-write-buffer 9)
+(define port-slot-write-pos    10)
+
 (define-record-type port
   (make-port fd is-input? is-closed? name read-buffer read-pos read-limit write-buffer write-pos)
   port?
@@ -48,13 +65,13 @@
                           new-port
                           (error 'current-error-port_expects_port new-port))))))
 (define (open-input-file filename)
-  (let ((fd (sys-open filename 0 0))) ;; O_RDONLY = 0
+  (let ((fd (sys-open filename open-rdonly 0)))
     (if (< fd 0)
         #f
         (make-port fd #t #f filename (make-bytevector 65536 0) 0 0 #f 0))))
 
 (define (open-output-file filename)
-  (let ((fd (sys-open filename 577 438))) ;; O_WRONLY | O_CREAT | O_TRUNC = 577, 0666 = 438
+  (let ((fd (sys-open filename open-output-flags file-mode-rw-all)))
     (if (< fd 0)
         #f
         (make-port fd #f #f filename #f 0 0 (make-bytevector 65536 0) 0))))
@@ -103,12 +120,12 @@
           c))))
 
 (define (read-char-from-port p)
-  (let ((pos (vector-ref p 7))
-        (limit (vector-ref p 8))
-        (buf (vector-ref p 6)))
+  (let ((pos (vector-ref p port-slot-read-pos))
+        (limit (vector-ref p port-slot-read-limit))
+        (buf (vector-ref p port-slot-read-buffer)))
     (if (< pos limit)
         (begin
-          (vector-set! p 7 (+ pos 1))
+          (vector-set! p port-slot-read-pos (+ pos 1))
           (if (string? buf)
               (string-ref buf pos)
               (integer->char (bytevector-u8-ref buf pos))))
@@ -219,12 +236,12 @@
 
 (define (write-char-to-port char-val p)
   (let ((code (char->integer char-val))
-        (pos (vector-ref p 10))
-        (buf (vector-ref p 9)))
+        (pos (vector-ref p port-slot-write-pos))
+        (buf (vector-ref p port-slot-write-buffer)))
     (if (and buf (< (+ pos 1) (bytevector-length buf)))
         (begin
           (bytevector-u8-set! buf pos code)
-          (vector-set! p 10 (+ pos 1))
+          (vector-set! p port-slot-write-pos (+ pos 1))
           (void))
         (write-char-slow p code))))
 

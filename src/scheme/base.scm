@@ -411,11 +411,15 @@
                            (loop (binary-- acc (car rest)) (cdr rest))))))
         (loop x args))))
 
+;; Fixnum boundary constants
+(define %fixnum-min -1152921504606846976) ;; -2^60: smallest 61-bit signed fixnum
+(define %fixnum-min-string "-1152921504606846976")
+
 (define (number->string n . opt-radix)
   (let ((radix (if (null? opt-radix) 10 (car opt-radix))))
     (cond
       ((flonum? n) (flonum->string n))
-      ((and (integer? n) (and (= radix 10) (= n -1152921504606846976))) "-1152921504606846976")
+      ((and (integer? n) (and (= radix 10) (= n %fixnum-min))) %fixnum-min-string)
       ((and (integer? n) (= n 0)) "0")
       ((and (integer? n) (< n 0)) (string-append "-" (number->string (- 0 n) radix)))
       ((integer? n)

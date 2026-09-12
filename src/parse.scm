@@ -3,6 +3,7 @@
   (import (scheme base)
           (scheme cxr)
           (scheme16 compat)
+          (scheme16 constants)
           (scheme16 primitives)
           (scheme16 ast-utils))
   (begin
@@ -129,7 +130,7 @@
           ((vector? datum)
            (list 'App (list 'Var 'list->vector) (list (parse-quote (vector->list datum)))))
           ((and (integer? datum) (exact? datum))
-           (if (and (>= datum -1152921504606846976) (<= datum 1152921504606846975))
+           (if (and (>= datum fixnum-min) (<= datum fixnum-max))
                (list 'Int datum)
                (list 'App (list 'Var 'lib_scheme_base_string->number) (list (list 'LitStr (number->string datum))))))
           ((real? datum) (list 'Flonum datum))

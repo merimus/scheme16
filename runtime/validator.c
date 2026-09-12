@@ -49,7 +49,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
 
     if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) return 1; // Not a heap pointer, valid
 
-    uint8_t* ptr = (uint8_t*)(val - HEAP_PTR_TAG);
+    uint8_t* ptr = (uint8_t*)UNTAG_HEAP_PTR(val);
 
     int valid = 1;
 
@@ -70,7 +70,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
     // 3. Header Integrity Check
     if (valid) {
         int in_static = is_in_static_or_code_segment(ptr);
-        uint64_t* hdr_ptr = (uint64_t*)(ptr - 8);
+        uint64_t* hdr_ptr = PAYLOAD_TO_HEADER_PTR(ptr);
         uint64_t header = *hdr_ptr;
 
         if (!in_static && (header & (1ULL << 63))) { // Forwarding pointer (only for dynamic heap objects)
@@ -79,7 +79,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
                 fprintf(stderr, "GC ERROR: Bad forwarding tag 0x%lx in header at %p for pointer 0x%lx (%s)\n", (unsigned long)f_val, hdr_ptr, (unsigned long)val, context_msg);
                 valid = 0;
             } else {
-                uint8_t* f_ptr = (uint8_t*)(f_val - HEAP_PTR_TAG);
+                uint8_t* f_ptr = (uint8_t*)UNTAG_HEAP_PTR(f_val);
                 if (((uintptr_t)f_ptr & 7) != 0) {
                     fprintf(stderr, "GC ERROR: Misaligned forwarding pointer 0x%lx in header at %p (%s)\n", (unsigned long)f_val, hdr_ptr, context_msg);
                     valid = 0;
@@ -93,7 +93,7 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
             uint64_t type = header & HEAP_TYPE_MASK;
             uint64_t payload_size = GET_PAYLOAD_SIZE(header);
 
-            if (type > 14) { // TYPE_DOWNWARD_CONTINUATION is 14
+            if (type > MAX_HEAP_TYPE) {
                 fprintf(stderr, "GC ERROR: Invalid object type %ld in header 0x%lx at %p for pointer 0x%lx (%s)\n",
                         (long)type, (unsigned long)header, hdr_ptr, (unsigned long)val, context_msg);
                 valid = 0;

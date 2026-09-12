@@ -6,13 +6,13 @@
 
 static inline int is_flonum(intptr_t val) {
     if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) return 0;
-    uint64_t header = *(uint64_t*)((uint8_t*)(val - HEAP_PTR_TAG) - 8);
+    uint64_t header = GET_OBJECT_HEADER(val);
     return (header & HEAP_TYPE_MASK) == TYPE_FLONUM;
 }
 
 static double to_double(intptr_t val) {
-    if ((val & 7) == 0) return (double)((int64_t)val >> 3);
-    if (is_flonum(val)) return *(double*)(val - HEAP_PTR_TAG);
+    if ((val & FIXNUM_MASK) == FIXNUM_TAG) return (double)UNTAG_FIXNUM(val);
+    if (is_flonum(val)) return *(double*)UNTAG_HEAP_PTR(val);
     if (is_bignum(val)) {
         int64_t sign = bignum_sign(val);
         uint32_t count = bignum_limb_count(val);
@@ -28,23 +28,23 @@ static double to_double(intptr_t val) {
 
 int is_bignum(intptr_t val) {
     if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) return 0;
-    uint64_t header = *(uint64_t*)((uint8_t*)(val - HEAP_PTR_TAG) - 8);
+    uint64_t header = GET_OBJECT_HEADER(val);
     return (header & HEAP_TYPE_MASK) == TYPE_BIGNUM;
 }
 
 uint32_t bignum_limb_count(intptr_t bn) {
-    uint64_t header = *(uint64_t*)((uint8_t*)(bn - HEAP_PTR_TAG) - 8);
+    uint64_t header = GET_OBJECT_HEADER(bn);
     uint64_t payload_size = GET_PAYLOAD_SIZE(header);
     if (payload_size < 8) return 0;
     return (uint32_t)((payload_size - 8) / 4);
 }
 
 uint32_t* bignum_limbs(intptr_t bn) {
-    return (uint32_t*)((uint8_t*)(bn - HEAP_PTR_TAG) + 8);
+    return (uint32_t*)((uint8_t*)UNTAG_HEAP_PTR(bn) + 8);
 }
 
 int64_t bignum_sign(intptr_t bn) {
-    return *(int64_t*)(bn - HEAP_PTR_TAG);
+    return *(int64_t*)UNTAG_HEAP_PTR(bn);
 }
 
 intptr_t allocate_bignum(int64_t sign, uint32_t n_limbs, uint64_t asid) {
@@ -62,7 +62,7 @@ intptr_t allocate_bignum(int64_t sign, uint32_t n_limbs, uint64_t asid) {
             exit(1);
         }
     }
-    *(uint64_t*)free_ptr = (payload_size << HEAP_TYPE_SHIFT) | TYPE_BIGNUM | (asid << 36);
+    *(uint64_t*)free_ptr = MAKE_HEADER(payload_size, TYPE_BIGNUM, asid);
     uint8_t* payload = free_ptr + 8;
     *(int64_t*)payload = sign;
     memset(payload + 8, 0, aligned_payload_size - 8);
@@ -137,7 +137,7 @@ int is_integer(intptr_t val) {
 }
 
 intptr_t scheme_bignum_p(intptr_t x) {
-    return is_bignum(x) ? 0x6F : 0x2F;
+    return SCHEME_BOOL_VAL(is_bignum(x));
 }
 
 intptr_t scheme_bignum_make(intptr_t sign_val, intptr_t limbs_val) {
@@ -361,23 +361,23 @@ static int bignum_cmp(intptr_t x, intptr_t y) {
 }
 
 intptr_t scheme_bin_eq(intptr_t x, intptr_t y) {
-    return (bignum_cmp(x, y) == 0) ? 0x6F : 0x2F;
+    return SCHEME_BOOL_VAL(bignum_cmp(x, y) == 0);
 }
 
 intptr_t scheme_bin_lt(intptr_t x, intptr_t y) {
-    return (bignum_cmp(x, y) < 0) ? 0x6F : 0x2F;
+    return SCHEME_BOOL_VAL(bignum_cmp(x, y) < 0);
 }
 
 intptr_t scheme_bin_gt(intptr_t x, intptr_t y) {
-    return (bignum_cmp(x, y) > 0) ? 0x6F : 0x2F;
+    return SCHEME_BOOL_VAL(bignum_cmp(x, y) > 0);
 }
 
 intptr_t scheme_bin_le(intptr_t x, intptr_t y) {
-    return (bignum_cmp(x, y) <= 0) ? 0x6F : 0x2F;
+    return SCHEME_BOOL_VAL(bignum_cmp(x, y) <= 0);
 }
 
 intptr_t scheme_bin_ge(intptr_t x, intptr_t y) {
-    return (bignum_cmp(x, y) >= 0) ? 0x6F : 0x2F;
+    return SCHEME_BOOL_VAL(bignum_cmp(x, y) >= 0);
 }
 
 static uint32_t add_limbs(const uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb, uint32_t* res) {

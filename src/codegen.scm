@@ -13,6 +13,7 @@
           (codegen dsl)
           (codegen reg-alloc)
           (analysis)
+          (scheme16 constants)
           (srfi 1)
           (srfi 69)
           (scheme16 ast-utils))
@@ -274,12 +275,12 @@
                                            (list 'movq '%r13 (list 'offset (- 0 total-frame-size) '%rbp))
                                            (list 'cfi (string-append ".cfi_offset %r13, " (number->string (- 0 total-frame-size))))
                                            '(movq %rbp %r13)) port))
-                ;; Initialize all main frame slots to void (19) except the last slot reserved for %r13
+                ;; Initialize all main frame slots to nil (val-nil) except the last slot reserved for %r13
                 (let ((init-insts
                        (let loop ((i 1) (acc '()))
                          (if (< i main-word-count)
                              (loop (+ i 1)
-                                   (cons (list 'movq '(imm 19) (list 'offset (* i -8) '%rbp))
+                                   (cons (list 'movq (list 'imm val-nil) (list 'offset (* i -8) '%rbp))
                                          acc))
                              acc))))
                   (emit-instructions init-insts port))
@@ -451,7 +452,7 @@
                              (let ((lbl (cdr pair)))
                                (display "    .balign 8\n" port)
                                (display (string-append (symbol->string lbl) "_slot:\n") port)
-                               (display "    .quad 79\n" port)))
+                               (display (string-append "    .quad " (number->string val-void) "\n") port)))
                            (car globals-box))
 
                  ;; Print scheme_global_roots table
@@ -492,7 +493,7 @@
                               (display "    .balign 8\n" port)
                               ;; String header
                               (let* ((len (string-length str))
-                                     (header (+ (* len 16) 2))) ;; TYPE_STRING = 2
+                                     (header (make-heap-header len heap-type-string)))
                                 (display "    .quad " port)
                                 (display header port)
                                 (display "\n" port))
@@ -507,7 +508,7 @@
                             (let ((val (car pair))
                                   (lbl (cdr pair)))
                               (display "    .balign 8\n" port)
-                              (display "    .quad 134\n" port)
+                              (display (string-append "    .quad " (number->string header-flonum) "\n") port)
                               (display (string-append (symbol->string lbl) ":\n") port)
                               (cond
                                 ((nan? val)

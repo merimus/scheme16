@@ -88,16 +88,45 @@ static inline int scheme_rt_cond_wait(pthread_cond_t* cond, scheme_rt_mutex_t* m
 #define SCHEME_OPTNONE __attribute__((noinline))
 #endif
 
+// Fixnum tagging layouts
+#define FIXNUM_TAG          0
+#define FIXNUM_MASK         7
+#define FIXNUM_SHIFT        3
+#define UNTAG_FIXNUM(v)     (((intptr_t)(v)) >> FIXNUM_SHIFT)
+#define TAG_FIXNUM(n)       (((intptr_t)(n)) << FIXNUM_SHIFT)
+
 // Heap tagging layouts
 #define HEAP_PTR_TAG        1
 #define HEAP_PTR_MASK       7
 #define CHAR_TAG            2
 #define CHAR_MASK           7
 
+// Heap pointer tagging and untagging
+#define UNTAG_HEAP_PTR(val)       ((void*)((intptr_t)(val) - HEAP_PTR_TAG))
+#define TAG_HEAP_PTR(ptr)         ((intptr_t)(ptr) | HEAP_PTR_TAG)
+
+// Header navigation from payload pointer (untagged)
+#define PAYLOAD_TO_HEADER_PTR(payload) ((uint64_t*)((char*)(payload) - sizeof(uint64_t)))
+#define PAYLOAD_TO_HEADER(payload)     (*PAYLOAD_TO_HEADER_PTR(payload))
+#define SET_PAYLOAD_HEADER(payload, h) (*PAYLOAD_TO_HEADER_PTR(payload) = (uint64_t)(h))
+
+// Header navigation directly from tagged Scheme heap pointer
+#define GET_HEADER_PTR(val)            PAYLOAD_TO_HEADER_PTR(UNTAG_HEAP_PTR(val))
+#define GET_OBJECT_HEADER(val)         (*GET_HEADER_PTR(val))
+#define SET_OBJECT_HEADER(val, h)      (*GET_HEADER_PTR(val) = (uint64_t)(h))
+
 // Heap object header layout (post 4-bit tag migration)
 #define HEAP_TYPE_SHIFT     4
 #define HEAP_TYPE_MASK      15
 #define GET_PAYLOAD_SIZE(header) (((header) >> HEAP_TYPE_SHIFT) & 0xFFFFFFFFULL)
+
+// Record Allocation Space Identifier (ASID) encoding
+#define RECORD_ASID_SHIFT   36
+#define ENCODE_ASID(asid)   (((uint64_t)(asid)) << RECORD_ASID_SHIFT)
+#define MAKE_HEADER(payload_size_bytes, type_tag, asid) \
+    ((((uint64_t)(payload_size_bytes)) << HEAP_TYPE_SHIFT) | \
+     (((uint64_t)(type_tag)) & HEAP_TYPE_MASK) | \
+     ENCODE_ASID(asid))
 
 // Type tags for heap objects
 #define TYPE_PAIR          0
@@ -115,6 +144,7 @@ static inline int scheme_rt_cond_wait(pthread_cond_t* cond, scheme_rt_mutex_t* m
 #define TYPE_CONDVAR       12
 #define TYPE_BIGNUM        13
 #define TYPE_DOWNWARD_CONTINUATION 14
+#define MAX_HEAP_TYPE      TYPE_DOWNWARD_CONTINUATION
 
 // Scheme immediate values
 #define SCHEME_FALSE_VAL   ((intptr_t)0x2F) // 47:  #f
@@ -123,6 +153,32 @@ static inline int scheme_rt_cond_wait(pthread_cond_t* cond, scheme_rt_mutex_t* m
 #define SCHEME_VOID_VAL    ((intptr_t)0x4F) // 79:  #<void>
 #define SCHEME_EOF_VAL     ((intptr_t)0x3F) // 63:  #<eof>
 #define SCHEME_FLONUM_HDR  ((uint64_t)134)  // (8 << 4) | TYPE_FLONUM = 128 + 6 = 134
+
+#define SCHEME_BOOL_VAL(b) ((b) ? SCHEME_TRUE_VAL : SCHEME_FALSE_VAL)
+
+// Full Continuation Frame Metadata Layout
+#define CONTINUATION_SLOT_RBP           0
+#define CONTINUATION_SLOT_RSP           1
+#define CONTINUATION_SLOT_STACK_BYTES   2
+#define CONTINUATION_SLOT_RET_ADDR      3
+#define CONTINUATION_SLOT_STACK_BOTTOM  4
+#define CONTINUATION_SLOT_SAVED_RBX     5
+#define CONTINUATION_SLOT_SAVED_R12     6
+#define CONTINUATION_SLOT_SAVED_R13     7
+#define CONTINUATION_SLOT_EX_HANDLER    8
+#define CONTINUATION_METADATA_WORDS     9
+#define CONTINUATION_SLOT_STACK_DATA    9
+
+// Downward Continuation Frame Layout
+#define DOWNWARD_CONT_SLOT_RBP          0
+#define DOWNWARD_CONT_SLOT_RSP          1
+#define DOWNWARD_CONT_SLOT_RET_ADDR     2
+#define DOWNWARD_CONT_SLOT_STACK_BOTTOM 3
+#define DOWNWARD_CONT_SLOT_EX_HANDLER   4
+#define DOWNWARD_CONT_SLOT_SAVED_RBX    5
+#define DOWNWARD_CONT_SLOT_SAVED_R12    6
+#define DOWNWARD_CONT_SLOT_SAVED_R13    7
+#define DOWNWARD_CONTINUATION_WORDS     8
 
 typedef enum {
     THREAD_RUNNING,

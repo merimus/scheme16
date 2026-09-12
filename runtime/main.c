@@ -31,14 +31,14 @@ intptr_t scheme_execute_repl_so(const char* so_path) {
     void* handle = dlopen(so_path, RTLD_NOW | RTLD_LOCAL);
     if (!handle) {
         fprintf(stderr, "REPL Error: Failed to load shared library: %s\n", dlerror());
-        return 79;
+        return SCHEME_VOID_VAL;
     }
     
     intptr_t (*entry)(void*, void*) = dlsym(handle, "scheme_entry");
     if (!entry) {
         fprintf(stderr, "REPL Error: Failed to find entry point: %s\n", dlerror());
         dlclose(handle);
-        return 79;
+        return SCHEME_VOID_VAL;
     }
     unlink(so_path);
     
@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
             intptr_t res = scheme_execute_repl_so(so_path);
             
             // Print result
-            if (res != 79) { // 79 is #<void>
+            if (res != SCHEME_VOID_VAL) {
                 print_value(res);
                 printf("\n");
             }
