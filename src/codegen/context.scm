@@ -1,37 +1,55 @@
 (define-library (codegen context)
   (export make-codegen-context
+          make-new-codegen-context
+          derive-lambda-codegen-context
           codegen-context?
           codegen-context-lambdas
           codegen-context-lambdas-set!
+          codegen-context-lambdas-val
+          codegen-context-clear-lambdas!
           codegen-context-stackmaps
           codegen-context-stackmaps-set!
+          codegen-context-stackmaps-val
           codegen-context-frame-size
           codegen-context-frame-size-set!
+          codegen-context-frame-size-val
+          codegen-context-set-frame-size-val!
           codegen-context-closure-metadata
           codegen-context-closure-metadata-set!
+          codegen-context-closure-metadata-val
           codegen-context-current-proc
           codegen-context-current-proc-set!
           codegen-context-asid-generator
           codegen-context-strings-list
           codegen-context-strings-list-set!
+          codegen-context-strings-val
+          codegen-context-intern-string!
           codegen-context-flonums-list
           codegen-context-flonums-list-set!
+          codegen-context-flonums-val
           codegen-context-symbols-list
           codegen-context-symbols-list-set!
+          codegen-context-symbols-val
           codegen-context-globals-list
           codegen-context-globals-list-set!
+          codegen-context-globals-val
           codegen-context-static-closures-list
           codegen-context-static-closures-list-set!
+          codegen-context-static-closures-val
           codegen-context-allocation-sites
           codegen-context-allocation-sites-set!
+          codegen-context-allocation-sites-val
           codegen-context-parent-cell
           codegen-context-parent-cell-set!
+          codegen-context-set-parent-cell-val!
           codegen-context-files-list
           codegen-context-files-list-set!
+          codegen-context-files-val
           get-allocation-site-id
           get-file-id)
   (import (scheme base)
-          (scheme cxr))
+          (scheme cxr)
+          (scheme16 compat))
   (begin
     (define-record-type CodegenContext
       (make-codegen-context lambdas stackmaps frame-size closure-metadata current-proc asid-generator strings-list flonums-list symbols-list globals-list static-closures-list allocation-sites parent-cell files-list)
@@ -50,6 +68,75 @@
       (allocation-sites codegen-context-allocation-sites codegen-context-allocation-sites-set!)
       (parent-cell codegen-context-parent-cell codegen-context-parent-cell-set!)
       (files-list codegen-context-files-list codegen-context-files-list-set!))
+
+    (define (make-new-codegen-context initial-word-count opt-source-file)
+      (let* ((asid-gen (let ((cnt 0)) (lambda (x) (set! cnt (+ cnt 1)) cnt)))
+             (initial-files (if (and (string? opt-source-file) (not (string=? opt-source-file "")))
+                                (list (cons opt-source-file 1))
+                                '())))
+        (make-codegen-context
+          (list '())
+          (list '())
+          (list initial-word-count 0 0)
+          (list '())
+          (list 'g16_main)
+          asid-gen
+          (list '())
+          (list '())
+          (list '())
+          (list '())
+          (list '())
+          (list '())
+          (list #f)
+          (list initial-files))))
+
+    (define (derive-lambda-codegen-context ctx frame-size-box current-proc-val new-parent-cell)
+      (make-codegen-context
+        (codegen-context-lambdas ctx)
+        (codegen-context-stackmaps ctx)
+        frame-size-box
+        (codegen-context-closure-metadata ctx)
+        current-proc-val
+        (codegen-context-asid-generator ctx)
+        (codegen-context-strings-list ctx)
+        (codegen-context-flonums-list ctx)
+        (codegen-context-symbols-list ctx)
+        (codegen-context-globals-list ctx)
+        (codegen-context-static-closures-list ctx)
+        (codegen-context-allocation-sites ctx)
+        new-parent-cell
+        (codegen-context-files-list ctx)))
+
+    ;; Value-level getters & mutators
+    (define (codegen-context-lambdas-val ctx) (car (codegen-context-lambdas ctx)))
+    (define (codegen-context-clear-lambdas! ctx) (set-car! (codegen-context-lambdas ctx) '()))
+    (define (codegen-context-stackmaps-val ctx) (car (codegen-context-stackmaps ctx)))
+    (define (codegen-context-frame-size-val ctx) (car (codegen-context-frame-size ctx)))
+    (define (codegen-context-set-frame-size-val! ctx val) (set-car! (codegen-context-frame-size ctx) val))
+    (define (codegen-context-closure-metadata-val ctx) (car (codegen-context-closure-metadata ctx)))
+    (define (codegen-context-strings-val ctx) (car (codegen-context-strings-list ctx)))
+    (define (codegen-context-flonums-val ctx) (car (codegen-context-flonums-list ctx)))
+    (define (codegen-context-symbols-val ctx) (car (codegen-context-symbols-list ctx)))
+    (define (codegen-context-globals-val ctx) (car (codegen-context-globals-list ctx)))
+    (define (codegen-context-static-closures-val ctx) (car (codegen-context-static-closures-list ctx)))
+    (define (codegen-context-allocation-sites-val ctx) (car (codegen-context-allocation-sites ctx)))
+    (define (codegen-context-set-parent-cell-val! ctx val) (set-car! (codegen-context-parent-cell ctx) val))
+    (define (codegen-context-files-val ctx) (car (codegen-context-files-list ctx)))
+
+    (define (codegen-context-intern-string! ctx str)
+      (let* ((box (codegen-context-strings-list ctx))
+             (lst (car box)))
+        (letrec ((loop (lambda (l)
+                         (cond
+                           ((null? l) #f)
+                           ((string=? (caar l) str) (cadar l))
+                           (else (loop (cdr l)))))))
+          (let ((existing (loop lst)))
+            (if existing
+                existing
+                (let ((new-lbl (gensym)))
+                  (set-car! box (cons (list str new-lbl) lst))
+                  new-lbl))))))
 
     (define (get-allocation-site-id type ctx)
       (let* ((curr (codegen-context-current-proc ctx))

@@ -52,15 +52,28 @@
           ast-lambda-rest-label-with-body-and-word-count
 
           ;; Core Nodes
+          ast-node-tag
+          assert-ast-tag!
+          ast-binding-var
+          ast-binding-val
           make-ast-program ast-program? ast-program-bindings ast-program-body ast-program-lifted
           make-ast-let ast-let? ast-let-bindings ast-let-body
           make-ast-letrec ast-letrec? ast-letrec-bindings ast-letrec-body ast-letrec-fvs
           make-ast-if ast-if? ast-if-test ast-if-consequent ast-if-alternate
           make-ast-setvar ast-setvar? ast-setvar-var ast-setvar-val
           make-ast-app ast-app? ast-app-proc ast-app-args
+          make-ast-begin ast-begin? ast-begin-exprs
           make-ast-make-closure ast-make-closure? ast-make-closure-label ast-make-closure-env-args
           make-ast-closure-call ast-closure-call? ast-closure-call-proc ast-closure-call-args
           make-ast-var ast-var? ast-var-name
+          make-ast-int ast-int? ast-int-val
+          make-ast-bool ast-bool? ast-bool-val
+          make-ast-flonum ast-flonum? ast-flonum-val
+          make-ast-litstr ast-litstr? ast-litstr-val
+          make-ast-litsym ast-litsym? ast-litsym-val
+          make-ast-char ast-char? ast-char-val
+          make-ast-null ast-null?
+          make-ast-void ast-void?
           parse-location-string
           extract-dwarf-loc
           extract-dwarf-name
@@ -349,52 +362,107 @@
                                        new-word-count))))
 
     ;; --- Common Core Node Accessors ---
-    (define (make-ast-program bindings body lifted) (list 'Program bindings body lifted))
+    (define (ast-node-tag node)
+      (and (pair? node) (car node)))
+
+    (define (assert-ast-tag! node expected-tag)
+      (if (and (pair? node) (eq? (car node) expected-tag))
+          node
+          (error 'assert-ast-tag!_mismatch expected-tag (if (pair? node) (car node) node))))
+
+    (define (ast-binding-var b) (car b))
+    (define (ast-binding-val b) (cadr b))
+
+    (define (make-ast-program bindings body . opt-lifted)
+      (if (null? opt-lifted)
+          (list 'Program bindings body)
+          (list 'Program bindings body (car opt-lifted))))
     (define (ast-program? node) (and (pair? node) (eq? (car node) 'Program)))
-    (define (ast-program-bindings node) (cadr node))
-    (define (ast-program-body node) (caddr node))
-    (define (ast-program-lifted node) (cadddr node))
+    (define (ast-program-bindings node) (cadr (assert-ast-tag! node 'Program)))
+    (define (ast-program-body node) (caddr (assert-ast-tag! node 'Program)))
+    (define (ast-program-lifted node)
+      (let ((n (assert-ast-tag! node 'Program)))
+        (if (> (length n) 3) (cadddr n) '())))
 
     (define (make-ast-let bindings body) (list 'Let bindings body))
     (define (ast-let? node) (and (pair? node) (eq? (car node) 'Let)))
-    (define (ast-let-bindings node) (cadr node))
-    (define (ast-let-body node) (caddr node))
+    (define (ast-let-bindings node) (cadr (assert-ast-tag! node 'Let)))
+    (define (ast-let-body node) (caddr (assert-ast-tag! node 'Let)))
 
-    (define (make-ast-letrec bindings body fvs) (list 'Letrec bindings body fvs))
+    (define (make-ast-letrec bindings body . opt-fvs)
+      (if (null? opt-fvs)
+          (list 'Letrec bindings body)
+          (list 'Letrec bindings body (car opt-fvs))))
     (define (ast-letrec? node) (and (pair? node) (eq? (car node) 'Letrec)))
-    (define (ast-letrec-bindings node) (cadr node))
-    (define (ast-letrec-body node) (caddr node))
-    (define (ast-letrec-fvs node) (cadddr node))
+    (define (ast-letrec-bindings node) (cadr (assert-ast-tag! node 'Letrec)))
+    (define (ast-letrec-body node) (caddr (assert-ast-tag! node 'Letrec)))
+    (define (ast-letrec-fvs node)
+      (let ((n (assert-ast-tag! node 'Letrec)))
+        (if (> (length n) 3) (cadddr n) '())))
 
     (define (make-ast-if test consequent alternate) (list 'If test consequent alternate))
     (define (ast-if? node) (and (pair? node) (eq? (car node) 'If)))
-    (define (ast-if-test node) (cadr node))
-    (define (ast-if-consequent node) (caddr node))
-    (define (ast-if-alternate node) (cadddr node))
+    (define (ast-if-test node) (cadr (assert-ast-tag! node 'If)))
+    (define (ast-if-consequent node) (caddr (assert-ast-tag! node 'If)))
+    (define (ast-if-alternate node) (cadddr (assert-ast-tag! node 'If)))
 
     (define (make-ast-setvar var val) (list 'SetVar var val))
     (define (ast-setvar? node) (and (pair? node) (eq? (car node) 'SetVar)))
-    (define (ast-setvar-var node) (cadr node))
-    (define (ast-setvar-val node) (caddr node))
+    (define (ast-setvar-var node) (cadr (assert-ast-tag! node 'SetVar)))
+    (define (ast-setvar-val node) (caddr (assert-ast-tag! node 'SetVar)))
 
     (define (make-ast-app proc args) (list 'App proc args))
     (define (ast-app? node) (and (pair? node) (eq? (car node) 'App)))
-    (define (ast-app-proc node) (cadr node))
-    (define (ast-app-args node) (caddr node))
+    (define (ast-app-proc node) (cadr (assert-ast-tag! node 'App)))
+    (define (ast-app-args node) (caddr (assert-ast-tag! node 'App)))
+
+    (define (make-ast-begin exprs) (list 'Begin exprs))
+    (define (ast-begin? node) (and (pair? node) (eq? (car node) 'Begin)))
+    (define (ast-begin-exprs node) (cadr (assert-ast-tag! node 'Begin)))
 
     (define (make-ast-make-closure label env-args) (list 'MakeClosure label env-args))
     (define (ast-make-closure? node) (and (pair? node) (eq? (car node) 'MakeClosure)))
-    (define (ast-make-closure-label node) (cadr node))
-    (define (ast-make-closure-env-args node) (caddr node))
+    (define (ast-make-closure-label node) (cadr (assert-ast-tag! node 'MakeClosure)))
+    (define (ast-make-closure-env-args node) (caddr (assert-ast-tag! node 'MakeClosure)))
 
     (define (make-ast-closure-call proc args) (list 'ClosureCall proc args))
     (define (ast-closure-call? node) (and (pair? node) (eq? (car node) 'ClosureCall)))
-    (define (ast-closure-call-proc node) (cadr node))
-    (define (ast-closure-call-args node) (caddr node))
+    (define (ast-closure-call-proc node) (cadr (assert-ast-tag! node 'ClosureCall)))
+    (define (ast-closure-call-args node) (caddr (assert-ast-tag! node 'ClosureCall)))
 
     (define (make-ast-var name) (list 'Var name))
     (define (ast-var? node) (and (pair? node) (eq? (car node) 'Var)))
-    (define (ast-var-name node) (cadr node))
+    (define (ast-var-name node) (cadr (assert-ast-tag! node 'Var)))
+
+    (define (make-ast-int val) (list 'Int val))
+    (define (ast-int? node) (and (pair? node) (eq? (car node) 'Int)))
+    (define (ast-int-val node) (cadr (assert-ast-tag! node 'Int)))
+
+    (define (make-ast-bool val) (list 'Bool val))
+    (define (ast-bool? node) (and (pair? node) (eq? (car node) 'Bool)))
+    (define (ast-bool-val node) (cadr (assert-ast-tag! node 'Bool)))
+
+    (define (make-ast-flonum val) (list 'Flonum val))
+    (define (ast-flonum? node) (and (pair? node) (eq? (car node) 'Flonum)))
+    (define (ast-flonum-val node) (cadr (assert-ast-tag! node 'Flonum)))
+
+    (define (make-ast-litstr val) (list 'LitStr val))
+    (define (ast-litstr? node) (and (pair? node) (eq? (car node) 'LitStr)))
+    (define (ast-litstr-val node) (cadr (assert-ast-tag! node 'LitStr)))
+
+    (define (make-ast-litsym val) (list 'LitSym val))
+    (define (ast-litsym? node) (and (pair? node) (eq? (car node) 'LitSym)))
+    (define (ast-litsym-val node) (cadr (assert-ast-tag! node 'LitSym)))
+
+    (define (make-ast-char val) (list 'Char val))
+    (define (ast-char? node) (and (pair? node) (eq? (car node) 'Char)))
+    (define (ast-char-val node) (cadr (assert-ast-tag! node 'Char)))
+
+    (define (make-ast-null) (list 'Null))
+    (define (ast-null? node) (and (pair? node) (eq? (car node) 'Null)))
+
+    (define (make-ast-void) (list 'Void))
+    (define (ast-void? node) (and (pair? node) (eq? (car node) 'Void)))
 
     ;; --- Mutated & SetVar Analysis ---
     (define (count-setvars ast)

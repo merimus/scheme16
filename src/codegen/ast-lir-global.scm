@@ -259,21 +259,11 @@
                                          (var-count (count-var-bindings lambda-env))
                                          (adjusted-si (- init-si (* var-count 8)))
                                          (frame-size-box (list word-count 0 var-count))
-                                         (lambda-ctx (make-codegen-context
-                                                       (codegen-context-lambdas ctx)
-                                                       (codegen-context-stackmaps ctx)
+                                         (lambda-ctx (derive-lambda-codegen-context
+                                                       ctx
                                                        frame-size-box
-                                                       (codegen-context-closure-metadata ctx)
                                                        (list label (max 0 (- (length args) 6)))
-                                                       (codegen-context-asid-generator ctx)
-                                                       (codegen-context-strings-list ctx)
-                                                       (codegen-context-flonums-list ctx)
-                                                       (codegen-context-symbols-list ctx)
-                                                       (codegen-context-globals-list ctx)
-                                                       (codegen-context-static-closures-list ctx)
-                                                       (codegen-context-allocation-sites ctx)
-                                                       new-parent-cell
-                                                       (codegen-context-files-list ctx))))
+                                                       new-parent-cell)))
                                     (let* ((body-lir (expr->lir body lambda-env init-si lambda-ctx #t))
                                            (final-word-count-raw (car frame-size-box))
                                            (final-word-count (if (= (remainder final-word-count-raw 2) 0)
@@ -363,21 +353,11 @@
                                          (var-count (count-var-bindings lambda-env))
                                          (adjusted-si (- init-si (* var-count 8)))
                                          (frame-size-box (list word-count 0 var-count))
-                                         (lambda-ctx (make-codegen-context
-                                                       (codegen-context-lambdas ctx)
-                                                       (codegen-context-stackmaps ctx)
+                                         (lambda-ctx (derive-lambda-codegen-context
+                                                       ctx
                                                        frame-size-box
-                                                       (codegen-context-closure-metadata ctx)
                                                        (list label (max 0 (- (length fixed-args) 5)))
-                                                       (codegen-context-asid-generator ctx)
-                                                       (codegen-context-strings-list ctx)
-                                                       (codegen-context-flonums-list ctx)
-                                                       (codegen-context-symbols-list ctx)
-                                                       (codegen-context-globals-list ctx)
-                                                       (codegen-context-static-closures-list ctx)
-                                                       (codegen-context-allocation-sites ctx)
-                                                       new-parent-cell
-                                                       (codegen-context-files-list ctx)))
+                                                       new-parent-cell))
                                          (label-arity-ok (gensym))
                                          (label-no-gc-check (gensym))
                                          (label-no-alloc (gensym))
