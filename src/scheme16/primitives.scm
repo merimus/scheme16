@@ -1,25 +1,66 @@
 (define-library (scheme16 primitives)
-  (export primitive-procedure-arity parse-primitive?)
+  (export primitive-procedure-arity
+          primitive-procedure?
+          core-syntax-keyword?
+          syntax-keyword?
+          parse-primitive?
+          direct-call-operator?
+          library-primitive?
+          prims-arity-0
+          prims-arity-1
+          prims-arity-2
+          prims-arity-3
+          prims-arity-4
+          prims-arity-5
+          prims-parse)
   (import (scheme base))
   (begin
-    (define prims-arity-0 '(gensym void collect-garbage %eof-object %current-second %current-jiffy sys-thread-yield! sys-get-active-winds sys-mutex-make sys-condvar-make))
-    (define prims-arity-1 '(add1 sub1 car cdr integer? char? boolean? symbol? pair? null? string? procedure?
-                            symbol->string %symbol-hash symbol-hash string->symbol string-length vector-length char->integer integer->char raise
-                            vector? bytevector? bytevector-length code->string file-exists? delete-file
-                            flonum? integer->flonum %heap-ptr? flonum->integer %sin %cos %tan %asin %acos
-                            %atan %log %exp %sqrt %nan? %infinite? %finite? %not list->vector sys-close
-                            %object-address %bignum? %bignum-sign %bignum-length bignum-normalize %bignum-abs
-                            sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-destroy! sys-exit sys-thread-make sys-thread-start! sys-thread-join!
-                            sys-condvar-broadcast! sys-condvar-signal! sys-set-active-winds!
-                            command-line get-environment-variable call/cc call-with-current-continuation %string-append-multi))
-    (define prims-arity-2 '(%bin+ %bin- %bin* %bin<= %bin>= %bin= %bin< %bin> cons eq? set-car! set-cdr!
-                            string-ref-int vector-ref bytevector-u8-ref %string-append %bignum-make %bignum-ref
-                            %heap-ref %atan2 %and %or %xor %ashift sys-read sys-write
-                            sys-condvar-wait! sys-open with-exception-handler call/dc call-with-downward-continuation))
-    (define prims-arity-3 '(vector-set! bytevector-u8-set! %heap-set! string-set-int! %bytevector-slice->string %bignum-set!))
-    (define prims-arity-5 '(%bytevector-copy!))
+    (define prims-arity-0
+      '(void gensym collect-garbage %eof-object %current-second %current-jiffy
+        command-line sys-thread-yield! sys-get-active-winds sys-mutex-make
+        sys-condvar-make trigger-stackmap-dump))
 
-    (define prims-parse '(add1 sub1 %bin+ %bin- %bin* %bin<= %bin>= let letrec if begin %bin= %bin< %bin> cons car cdr set-car! set-cdr! lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null? string? procedure? error quote gensym symbol->string %symbol-hash symbol-hash string->symbol string-length string-ref-int string-set-int! char->integer void integer->char call/cc call-with-current-continuation call/dc call-with-downward-continuation %primitive-call/dc with-exception-handler raise collect-garbage vector? vector-length vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set! %string-append %string-append-multi %bytevector-copy! code->string %bytevector-slice->string command-line get-environment-variable file-exists? delete-file quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum %primitive-call/cc set! allocate-raw-nursery-object %heap-ref %heap-set! %heap-ptr? %heap-tag %object-address %eof-object flonum->integer %sin %cos %tan %asin %acos %atan %atan2 %log %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy quasiquote unquote unquote-splicing %and %or %xor %not %ashift %bignum? %bignum-make %bignum-ref %bignum-set! %bignum-sign %bignum-length bignum-normalize %bignum-abs sys-open sys-read sys-write sys-close sys-exit sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait! sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds sys-set-active-winds!))
+    (define prims-arity-1
+      '(add1 sub1 car cdr integer? char? boolean? symbol? pair? null? string? procedure?
+        symbol->string %symbol-hash symbol-hash string->symbol string-length vector-length
+        char->integer integer->char raise vector? bytevector? bytevector-length code->string
+        file-exists? delete-file flonum? integer->flonum flonum->integer %heap-ptr? %heap-tag
+        %object-address %sin %cos %tan %asin %acos %atan %log %exp %sqrt %nan? %infinite?
+        %finite? %not %string-append-multi %bignum? %bignum-sign %bignum-length
+        bignum-normalize %bignum-abs sys-close sys-exit sys-thread-make sys-thread-start!
+        sys-thread-join! sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy!
+        sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-set-active-winds!
+        get-environment-variable call/cc call-with-current-continuation %primitive-call/cc
+        call/dc call-with-downward-continuation %primitive-call/dc list->vector))
+
+    (define prims-arity-2
+      '(%bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>= cons eq? set-car! set-cdr!
+        quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=
+        allocate-raw-nursery-object string-ref-int vector-ref bytevector-u8-ref
+        %string-append %bignum-make %bignum-ref %heap-ref %atan2 %and %or %xor
+        %ashift sys-condvar-wait! with-exception-handler))
+
+    (define prims-arity-3
+      '(vector-set! bytevector-u8-set! %heap-set! string-set-int! %bytevector-slice->string
+        %bignum-set! sys-open))
+
+    (define prims-arity-4
+      '(sys-read sys-write))
+
+    (define prims-arity-5
+      '(%bytevector-copy!))
+
+    (define core-syntax-keywords
+      '(begin let letrec if lambda set! quote quasiquote unquote unquote-splicing Program))
+
+    (define macro-syntax-keywords
+      '(cond and or let* guard define-record-type let-values let*-values parameterize
+        case when unless else =>))
+
+    ;; Extra operators that can be called directly as App in closure conversion
+    (define direct-call-extra-operators
+      '(+ - * = < > <= >= make-vector make-bytevector string-append code-color
+        string-ref guard append))
 
     (define (primitive-procedure-arity sym)
       (cond
@@ -27,9 +68,75 @@
         ((memq sym prims-arity-1) 1)
         ((memq sym prims-arity-2) 2)
         ((memq sym prims-arity-3) 3)
+        ((memq sym prims-arity-4) 4)
         ((memq sym prims-arity-5) 5)
         (else #f)))
 
+    (define (primitive-procedure? sym)
+      (if (or (primitive-procedure-arity sym)
+              (eq? sym 'error))
+          #t
+          #f))
+
+    (define (core-syntax-keyword? sym)
+      (if (memq sym core-syntax-keywords) #t #f))
+
+    (define (syntax-keyword? sym)
+      (if (or (memq sym core-syntax-keywords)
+              (memq sym macro-syntax-keywords))
+          #t
+          #f))
+
     (define (parse-primitive? sym)
-      (if (memq sym prims-parse) #t #f))
+      (if (or (primitive-procedure? sym)
+              (core-syntax-keyword? sym))
+          #t
+          #f))
+
+    (define (direct-call-operator? sym)
+      (if (or (primitive-procedure? sym)
+              (memq sym direct-call-extra-operators))
+          #t
+          #f))
+
+    ;; Symbols recognized as system primitives during library bundling and export resolution.
+    ;; Note: Procedures implemented in (scheme base) like /, make-vector, make-bytevector,
+    ;; string-ref, string-set!, write-char-int are intentionally excluded so they get properly
+    ;; prefixed (lib_scheme_base_*) and resolved by the library bundler.
+    (define library-primitives-list
+      '(begin add1 sub1 + - let letrec if = < > * <= >= cons car cdr set-car! set-cdr!
+        lambda trigger-stackmap-dump eq? integer? char? boolean? symbol? pair? null?
+        string? procedure? error quote gensym symbol->string %symbol-hash symbol-hash
+        string->symbol string-length string-ref-int string-set-int! char->integer void
+        integer->char with-exception-handler raise collect-garbage vector? vector-length
+        vector-ref vector-set! bytevector? bytevector-length bytevector-u8-ref bytevector-u8-set!
+        string-append %string-append %string-append-multi %bytevector-copy! code->string
+        %bytevector-slice->string command-line get-environment-variable file-exists? delete-file
+        call/cc call-with-current-continuation %primitive-call/cc
+        call/dc call-with-downward-continuation %primitive-call/dc
+        fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flonum? integer->flonum flonum->integer
+        allocate-raw-nursery-object quotient remainder modulo %heap-ref %heap-set! %heap-ptr?
+        %heap-tag %object-address %eof-object %sin %cos %tan %asin %acos %atan %atan2 %log
+        %exp %sqrt %nan? %infinite? %finite? %current-second %current-jiffy cond and or let*
+        guard define-record-type let-values let*-values parameterize case when unless
+        quasiquote unquote unquote-splicing append list->vector else => %and %or %xor %not
+        %ashift %bignum? %bignum-make %bignum-ref %bignum-set! %bignum-sign %bignum-length
+        bignum-normalize %bignum-abs sys-open sys-read sys-write sys-close sys-exit
+        sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make
+        sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait!
+        sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
+        sys-set-active-winds!))
+
+    (define (library-primitive? sym)
+      (if (memq sym library-primitives-list) #t #f))
+
+    (define prims-parse
+      (append prims-arity-0
+              prims-arity-1
+              prims-arity-2
+              prims-arity-3
+              prims-arity-4
+              prims-arity-5
+              core-syntax-keywords
+              '(error)))
   ))

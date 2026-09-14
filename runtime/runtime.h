@@ -156,6 +156,13 @@ static inline int scheme_rt_cond_wait(pthread_cond_t* cond, scheme_rt_mutex_t* m
 
 #define SCHEME_BOOL_VAL(b) ((b) ? SCHEME_TRUE_VAL : SCHEME_FALSE_VAL)
 
+// Linux x86-64 System Call Numbers (for reference / low-level runtime)
+#define SYS_READ_NR        0
+#define SYS_WRITE_NR       1
+#define SYS_OPEN_NR        2
+#define SYS_CLOSE_NR       3
+#define SYS_EXIT_NR        60
+
 // Full Continuation Frame Metadata Layout
 #define CONTINUATION_SLOT_RBP           0
 #define CONTINUATION_SLOT_RSP           1

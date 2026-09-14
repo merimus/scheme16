@@ -140,11 +140,8 @@
           ((string? datum) (list 'LitStr datum))
           ((char? datum) (list 'Char (char->integer datum)))
           ((symbol? datum)
-           (if (parse-primitive? datum)
-               (let ((arity (primitive-procedure-arity datum)))
-                 (if arity
-                     (list 'Var datum)
-                     (error 'parse_keyword_used_as_variable datum)))
+           (if (core-syntax-keyword? datum)
+               (error 'parse_keyword_used_as_variable datum)
                (list 'Var datum)))
         ((list? datum)
          (cond

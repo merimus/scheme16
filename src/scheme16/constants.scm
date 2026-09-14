@@ -64,6 +64,13 @@
     open-trunc
     open-output-flags
     file-mode-rw-all
+
+    ;; Linux x86-64 System Call Numbers (for reference / low-level emitters)
+    sys-read-nr
+    sys-write-nr
+    sys-open-nr
+    sys-close-nr
+    sys-exit-nr
   )
   (import (scheme base))
   (begin
@@ -134,4 +141,11 @@
     (define open-trunc  512)
     (define open-output-flags (+ open-wronly open-creat open-trunc)) ;; 577
     (define file-mode-rw-all 438) ;; 0666 octal
+
+    ;; Linux x86-64 System Call Numbers (for reference / low-level emitters)
+    (define sys-read-nr 0)
+    (define sys-write-nr 1)
+    (define sys-open-nr 2)
+    (define sys-close-nr 3)
+    (define sys-exit-nr 60)
   ))

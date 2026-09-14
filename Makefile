@@ -60,6 +60,10 @@ dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o
 	./build/stage-dev tests/test-flonum-unboxing.scm > build/test-flonum-unboxing.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie build/runtime_standalone.o build/test-flonum-unboxing.s -o build/test-flonum-unboxing -ldl -lm
 	./build/test-flonum-unboxing
+	@echo "--- Running First-Class Primitives Tests ---"
+	./build/stage-dev tests/test-first-class-primitives.scm > build/test-first-class-primitives.s
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie build/runtime_standalone.o build/test-first-class-primitives.s -o build/test-first-class-primitives -ldl -lm
+	./build/test-first-class-primitives
 	@echo "--- Running DWARF 5 Debug Information & Stepping Tests ---"
 	COMPILER=./build/stage-dev RUNTIME_OBJ=build/runtime_standalone.o ./tests/test-dwarf5.sh
 

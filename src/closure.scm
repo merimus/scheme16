@@ -7,7 +7,8 @@
           (scheme write)
           (analysis)
           (scheme16 compat)
-          (scheme16 ast-utils))
+          (scheme16 ast-utils)
+          (scheme16 primitives))
   (begin
 
     (define (collect-optimized-vars bindings)
@@ -174,17 +175,11 @@
                               ((and (pair? converted-proc) (eq? (car converted-proc) 'Var))
                                (let ((name (cadr converted-proc)))
                                  ;; Check if it is a primitive operator, a standard procedure, or a local optimized procedure
-                                 (if (or (memq name local-procs)
-                                         (memq name '(+ - * = < > <= >= eq? integer? boolean? symbol? pair? null? char? string? flonum? vector? bytevector?
-                                                      allocate-raw-nursery-object make-vector make-bytevector string-append code-color code->string
-                                                      vector-ref vector-set! bytevector-u8-ref bytevector-u8-set!
-                                                      string-ref string-length char->integer integer->char %bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>=
-                                                      %string-append %eof-object sys-exit sys-write sys-read sys-close
-                                                      collect-garbage trigger-stackmap-dump call/cc raise guard
-                                                      %bignum? %bignum-make %bignum-ref %bignum-set! %bignum-sign %bignum-length bignum-normalize %bignum-abs)))
-                                     (make-ast-app converted-proc converted-args)
-                                     ;; If it's a regular variable, we classify it as ClosureCall
-                                     (make-ast-closure-call converted-proc converted-args))))
+                                  (if (or (memq name local-procs)
+                                          (direct-call-operator? name))
+                                      (make-ast-app converted-proc converted-args)
+                                      ;; If it's a regular variable, we classify it as ClosureCall
+                                      (make-ast-closure-call converted-proc converted-args))))
                               (else
                                (make-ast-closure-call converted-proc converted-args))))))
 
