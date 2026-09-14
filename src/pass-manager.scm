@@ -4,12 +4,10 @@
           (scheme process-context)
           (box-convert)
           (simplify)
-          (escape-analysis)
           (scalar-replacement)
           (contify)
           (licm)
           (loop-unroll)
-          (type-inference)
           (scheme16 stats))
   (begin
     (define (get-opt-level)

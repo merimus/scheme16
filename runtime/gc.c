@@ -475,6 +475,34 @@ void refresh_nursery_registers(thread_t* self) {
     self->nursery_end_effective = nursery_end_effective;
 }
 
+static uint64_t gc_calculate_total_nursery_bytes(void) {
+    uint64_t total_nursery_size = 0;
+    scheme_rt_mutex_lock(&thread_table_mutex);
+    for (int i = 0; i < active_thread_count; i++) {
+        thread_t* t = active_threads[i];
+        if (t && t->initialized && t->nursery_start) {
+            total_nursery_size += (t->nursery_end - t->nursery_start);
+        }
+    }
+    scheme_rt_mutex_unlock(&thread_table_mutex);
+    return total_nursery_size;
+}
+
+static void gc_swap_old_gen_spaces(void) {
+    uint8_t* temp_start = old_gen_active_start;
+    uint8_t* temp_end = old_gen_active_end;
+
+    old_gen_active_start = old_gen_inactive_start;
+    old_gen_active_end = old_gen_inactive_end;
+    old_gen_active_free = old_gen_active_start;
+
+    old_gen_inactive_start = temp_start;
+    old_gen_inactive_end = temp_end;
+
+    old_gen_space1 = old_gen_active_start;
+    old_gen_space2 = old_gen_inactive_start;
+}
+
 void scheme_collect_garbage_internal() {
     uint8_t* initial_old_gen_active_free = old_gen_active_free;
     gc_cycle_count++;
@@ -805,13 +833,7 @@ void scheme_collect_garbage_internal() {
             }
         } else {
             uint64_t bytes_moved = old_gen_active_free - initial_old_gen_active_free;
-            uint64_t total_nursery_size = 0;
-            for (int i = 0; i < active_thread_count; i++) {
-                thread_t* t = active_threads[i];
-                if (t && t->initialized && t->nursery_start) {
-                    total_nursery_size += (t->nursery_end - t->nursery_start);
-                }
-            }
+            uint64_t total_nursery_size = gc_calculate_total_nursery_bytes();
             double combined_percent = total_nursery_size > 0 ? ((double)bytes_moved / total_nursery_size) * 100.0 : 0.0;
             char nursery_str[32];
             format_bytes(nursery_str, sizeof(nursery_str), total_nursery_size);
@@ -857,12 +879,7 @@ void scheme_collect_garbage() {
         scheme_rt_mutex_unlock(&resume_mutex);
     }
 
-    uint64_t total_nursery_size = 0;
-    scheme_rt_mutex_lock(&thread_table_mutex);
-    for (int i = 0; i < active_thread_count; i++) {
-        total_nursery_size += (active_threads[i]->nursery_end - active_threads[i]->nursery_start);
-    }
-    scheme_rt_mutex_unlock(&thread_table_mutex);
+    uint64_t total_nursery_size = gc_calculate_total_nursery_bytes();
 
     if ((uint64_t)(old_gen_active_end - old_gen_active_free) < total_nursery_size || old_gen_resize_pending) {
         if (old_gen_resize_pending) {
@@ -889,14 +906,7 @@ void scheme_collect_garbage_major() {
     gc_in_major_cycle = 1;
     
     uint64_t occupied = old_gen_active_free - old_gen_active_start;
-    uint64_t total_nursery_size = 0;
-    scheme_rt_mutex_lock(&thread_table_mutex);
-    for (int i = 0; i < active_thread_count; i++) {
-        if (active_threads[i] && active_threads[i]->initialized) {
-            total_nursery_size += (active_threads[i]->nursery_end - active_threads[i]->nursery_start);
-        }
-    }
-    scheme_rt_mutex_unlock(&thread_table_mutex);
+    uint64_t total_nursery_size = gc_calculate_total_nursery_bytes();
 
     if (occupied + total_nursery_size > old_gen_size) {
         old_gen_resize_pending = 1;
@@ -929,18 +939,7 @@ void scheme_collect_garbage_major() {
         old_gen_resize_pending = 0;
     }
     
-    uint8_t* temp_start = old_gen_active_start;
-    uint8_t* temp_end = old_gen_active_end;
-    
-    old_gen_active_start = old_gen_inactive_start;
-    old_gen_active_end = old_gen_inactive_end;
-    old_gen_active_free = old_gen_active_start;
-    
-    old_gen_inactive_start = temp_start;
-    old_gen_inactive_end = temp_end;
-    
-    old_gen_space1 = old_gen_active_start;
-    old_gen_space2 = old_gen_inactive_start;
+    gc_swap_old_gen_spaces();
     
     scheme_collect_garbage_internal();
 
@@ -1007,15 +1006,7 @@ intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
     if (is_major) {
         gc_in_major_cycle = 1;
         
-        uint8_t* temp_start = old_gen_active_start;
-        uint8_t* temp_end = old_gen_active_end;
-        
-        old_gen_active_start = old_gen_inactive_start;
-        old_gen_active_end = old_gen_inactive_end;
-        old_gen_active_free = old_gen_active_start;
-        
-        old_gen_inactive_start = temp_start;
-        old_gen_inactive_end = temp_end;
+        gc_swap_old_gen_spaces();
         
         scheme_collect_garbage_internal();
         
@@ -1027,13 +1018,7 @@ intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
                 fprintf(stderr, "[GC-DEBUG] Low Old Gen space. Escalating minor GC to Major GC...\n");
             }
             gc_in_major_cycle = 1;
-            uint8_t* temp_start = old_gen_active_start;
-            uint8_t* temp_end = old_gen_active_end;
-            old_gen_active_start = old_gen_inactive_start;
-            old_gen_active_end = old_gen_inactive_end;
-            old_gen_active_free = old_gen_active_start;
-            old_gen_inactive_start = temp_start;
-            old_gen_inactive_end = temp_end;
+            gc_swap_old_gen_spaces();
             
             scheme_collect_garbage_internal();
             gc_in_major_cycle = 0;

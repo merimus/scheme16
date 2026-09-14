@@ -627,77 +627,29 @@ intptr_t scheme_arithmetic_shift(intptr_t a, intptr_t b) {
     }
 }
 
-intptr_t scheme_sin(intptr_t x) {
+static inline intptr_t apply_unary_flonum_op(intptr_t x, double (*op)(double), const char* name) {
     if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
         uint64_t header = GET_OBJECT_HEADER(x);
         if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
             double val = *(double*)UNTAG_HEAP_PTR(x);
-            return allocate_flonum(sin(val), 0);
+            return allocate_flonum(op(val), 0);
         }
     }
-    fprintf(stderr, "Error: sin expects flonum\n");
+    fprintf(stderr, "Error: %s expects flonum\n", name);
     exit(1);
 }
 
-intptr_t scheme_cos(intptr_t x) {
-    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(x);
-        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
-            double val = *(double*)UNTAG_HEAP_PTR(x);
-            return allocate_flonum(cos(val), 0);
-        }
+#define DEFINE_UNARY_FLONUM_PRIM(name) \
+    intptr_t scheme_##name(intptr_t x) { \
+        return apply_unary_flonum_op(x, name, #name); \
     }
-    fprintf(stderr, "Error: cos expects flonum\n");
-    exit(1);
-}
 
-intptr_t scheme_tan(intptr_t x) {
-    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(x);
-        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
-            double val = *(double*)UNTAG_HEAP_PTR(x);
-            return allocate_flonum(tan(val), 0);
-        }
-    }
-    fprintf(stderr, "Error: tan expects flonum\n");
-    exit(1);
-}
-
-intptr_t scheme_asin(intptr_t x) {
-    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(x);
-        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
-            double val = *(double*)UNTAG_HEAP_PTR(x);
-            return allocate_flonum(asin(val), 0);
-        }
-    }
-    fprintf(stderr, "Error: asin expects flonum\n");
-    exit(1);
-}
-
-intptr_t scheme_acos(intptr_t x) {
-    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(x);
-        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
-            double val = *(double*)UNTAG_HEAP_PTR(x);
-            return allocate_flonum(acos(val), 0);
-        }
-    }
-    fprintf(stderr, "Error: acos expects flonum\n");
-    exit(1);
-}
-
-intptr_t scheme_atan(intptr_t x) {
-    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(x);
-        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
-            double val = *(double*)UNTAG_HEAP_PTR(x);
-            return allocate_flonum(atan(val), 0);
-        }
-    }
-    fprintf(stderr, "Error: atan expects flonum\n");
-    exit(1);
-}
+DEFINE_UNARY_FLONUM_PRIM(sin)
+DEFINE_UNARY_FLONUM_PRIM(cos)
+DEFINE_UNARY_FLONUM_PRIM(tan)
+DEFINE_UNARY_FLONUM_PRIM(asin)
+DEFINE_UNARY_FLONUM_PRIM(acos)
+DEFINE_UNARY_FLONUM_PRIM(atan)
 
 intptr_t scheme_atan2(intptr_t y, intptr_t x) {
     double dy = 0.0;
@@ -717,41 +669,9 @@ intptr_t scheme_atan2(intptr_t y, intptr_t x) {
     return allocate_flonum(atan2(dy, dx), 0);
 }
 
-intptr_t scheme_log(intptr_t x) {
-    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(x);
-        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
-            double val = *(double*)UNTAG_HEAP_PTR(x);
-            return allocate_flonum(log(val), 0);
-        }
-    }
-    fprintf(stderr, "Error: log expects flonum\n");
-    exit(1);
-}
-
-intptr_t scheme_exp(intptr_t x) {
-    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(x);
-        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
-            double val = *(double*)UNTAG_HEAP_PTR(x);
-            return allocate_flonum(exp(val), 0);
-        }
-    }
-    fprintf(stderr, "Error: exp expects flonum\n");
-    exit(1);
-}
-
-intptr_t scheme_sqrt(intptr_t x) {
-    if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(x);
-        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
-            double val = *(double*)UNTAG_HEAP_PTR(x);
-            return allocate_flonum(sqrt(val), 0);
-        }
-    }
-    fprintf(stderr, "Error: sqrt expects flonum\n");
-    exit(1);
-}
+DEFINE_UNARY_FLONUM_PRIM(log)
+DEFINE_UNARY_FLONUM_PRIM(exp)
+DEFINE_UNARY_FLONUM_PRIM(sqrt)
 
 intptr_t scheme_nan_p(intptr_t x) {
     if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
