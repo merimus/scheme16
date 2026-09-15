@@ -38,7 +38,7 @@
              (let ((moves (cons (list 'movq (list 'imm asid) '%rdi) moves)))
                (let ((call (list 'c-call-with-label "allocate_flonum" label local-count frame-size arg-count)))
                  (let ((post (if (eq? dest '%rax) '() (list (list 'movq '%rax dest)))))
-                   (append (reverse moves) (list call) post)))))))
+                   (lir->assembly (append (reverse moves) (list call) post) ctx)))))))
 
         (('unbox-flonum src dest)
          (if (symbol? src)
@@ -117,8 +117,8 @@
            '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11\n")
            '(raw "    movq %fs:(%r11), %r11\n")
            '(raw "    movq %rbp, 96(%r11)\n")
-           (list 'leaq (list 'offset label '%rip) '%rax)
-           '(raw "    movq %rax, 152(%r11)\n")
+           (list 'leaq (list 'offset label '%rip) '%r10)
+           '(raw "    movq %r10, 152(%r11)\n")
            
            ;; Save callee-saved registers to thread descriptor!
            '(raw "    movq %rbx, 128(%r11)\n")

@@ -382,6 +382,28 @@
     (define (parse-unquote-splicing-form datum loc override-dbg)
       (error 'parse_unquote-splicing_outside_quasiquote datum))
 
+    (define (encode-foreign-signature arg-types ret-type)
+      (let loop ((ts arg-types) (acc ""))
+        (if (null? ts)
+            (string->symbol (string-append acc "->" (symbol->string ret-type)))
+            (let ((sep (if (string=? acc "") "" ",")))
+              (loop (cdr ts) (string-append acc sep (symbol->string (car ts))))))))
+
+    (define (parse-foreign-call-form datum loc override-dbg)
+      (let* ((c-sym-raw (cadr datum))
+             (c-sym (if (string? c-sym-raw) c-sym-raw (symbol->string c-sym-raw)))
+             (arg-types-raw (caddr datum))
+             (arg-types (if (and (pair? arg-types-raw) (eq? (car arg-types-raw) 'quote))
+                            (cadr arg-types-raw)
+                            arg-types-raw))
+             (ret-type-raw (cadddr datum))
+             (ret-type (if (and (pair? ret-type-raw) (eq? (car ret-type-raw) 'quote))
+                           (cadr ret-type-raw)
+                           ret-type-raw))
+             (sig-sym (encode-foreign-signature arg-types ret-type))
+             (args (map (lambda (a) (parse a loc)) (cddddr datum))))
+        (cons 'ForeignCall (cons (list 'LitStr c-sym) (cons (list 'LitSym sig-sym) args)))))
+
     (define special-form-parse-table
       (let ((ht (make-hash-table 'eq?)))
         (for-each (lambda (p) (hash-table-set! ht (car p) (cdr p)))
@@ -399,7 +421,8 @@
                         (cons 'quote parse-quote-form)
                         (cons 'quasiquote parse-quasiquote-form)
                         (cons 'unquote parse-unquote-form)
-                        (cons 'unquote-splicing parse-unquote-splicing-form)))
+                        (cons 'unquote-splicing parse-unquote-splicing-form)
+                        (cons '%foreign-call parse-foreign-call-form)))
         ht))
 
     (define (parse datum . opt-args)

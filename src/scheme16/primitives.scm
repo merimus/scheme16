@@ -51,11 +51,11 @@
       '(%bytevector-copy!))
 
     (define core-syntax-keywords
-      '(begin let letrec if lambda set! quote quasiquote unquote unquote-splicing Program))
+      '(begin let letrec if lambda set! quote quasiquote unquote unquote-splicing Program %foreign-call))
 
     (define macro-syntax-keywords
       '(cond and or let* guard define-record-type let-values let*-values parameterize
-        case when unless else =>))
+        case when unless else => define-foreign))
 
     ;; Extra operators that can be called directly as App in closure conversion
     (define direct-call-extra-operators
@@ -125,7 +125,7 @@
         sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make
         sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
-        sys-set-active-winds!))
+        sys-set-active-winds! define-foreign %foreign-call))
 
     (define (library-primitive? sym)
       (if (memq sym library-primitives-list) #t #f))

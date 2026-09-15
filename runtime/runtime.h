@@ -144,7 +144,8 @@ static inline int scheme_rt_cond_wait(pthread_cond_t* cond, scheme_rt_mutex_t* m
 #define TYPE_CONDVAR       12
 #define TYPE_BIGNUM        13
 #define TYPE_DOWNWARD_CONTINUATION 14
-#define MAX_HEAP_TYPE      TYPE_DOWNWARD_CONTINUATION
+#define TYPE_C_POINTER     15
+#define MAX_HEAP_TYPE      TYPE_C_POINTER
 
 // Scheme immediate values
 #define SCHEME_FALSE_VAL   ((intptr_t)0x2F) // 47:  #f
@@ -227,6 +228,12 @@ typedef struct {
     int consecutive_high_promotions;
     uint64_t last_seen_gc_cycle;
     int blocking_call_depth;
+    void* ffi_saved_rbp[16];
+    void* ffi_saved_ret_addr[16];
+    intptr_t ffi_saved_rbx[16];
+    intptr_t ffi_saved_r12[16];
+    intptr_t ffi_saved_r13[16];
+    int ffi_depth;
 } thread_t;
 
 _Static_assert(offsetof(thread_t, last_scheme_rbp) == 96, "thread_t.last_scheme_rbp offset must be 96");

@@ -66,6 +66,11 @@ dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o
 	./build/test-first-class-primitives
 	@echo "--- Running DWARF 5 Debug Information & Stepping Tests ---"
 	COMPILER=./build/stage-dev RUNTIME_OBJ=build/runtime_standalone.o ./tests/test-dwarf5.sh
+	@echo "--- Running Native C FFI & Systems Interop Tests ---"
+	./build/stage-dev tests/test-ffi.scm > build/test-ffi.s
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime_standalone.o build/test-ffi.s -o build/test-ffi -ldl -lm
+	./build/test-ffi
+	SCHEME16_GC_VALIDATE=1 SCHEME16_GC_POISON=1 ./build/test-ffi
 
 build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
 	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@
@@ -83,7 +88,10 @@ promote: build/.dev_verification_ok
 	@echo "=== .bin/scheme16 cache updated successfully ==="
 
 # 2. C Runtime Objects
-RUNTIME_MODULE_OBJS = build/stackmap.o build/validator.o build/profiler.o build/primitives.o build/threads.o build/gc.o build/bignum.o
+RUNTIME_MODULE_OBJS = build/stackmap.o build/validator.o build/profiler.o build/primitives.o build/threads.o build/gc.o build/bignum.o build/ffi.o
+
+build/ffi.o: runtime/ffi.c runtime/ffi.h runtime/runtime.h | build-dir
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
 build/bignum.o: runtime/bignum.c runtime/bignum.h runtime/runtime.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
@@ -103,7 +111,7 @@ build/primitives.o: runtime/primitives.c runtime/primitives.h runtime/runtime.h 
 build/threads.o: runtime/threads.c runtime/threads.h runtime/stackmap.h runtime/validator.h runtime/runtime.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
-build/gc.o: runtime/gc.c runtime/gc.h runtime/threads.h runtime/primitives.h runtime/stackmap.h runtime/validator.h runtime/runtime.h | build-dir
+build/gc.o: runtime/gc.c runtime/gc.h runtime/ffi.h runtime/threads.h runtime/primitives.h runtime/stackmap.h runtime/validator.h runtime/runtime.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
 build/main.o: runtime/main.c runtime/runtime.h runtime/gc.h runtime/stackmap.h runtime/validator.h runtime/profiler.h runtime/primitives.h runtime/threads.h | build-dir
@@ -127,6 +135,7 @@ check-thread-safety:
 	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/gc.c -o /dev/null
 	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/validator.c -o /dev/null
 	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/bignum.c -o /dev/null
+	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/ffi.c -o /dev/null
 	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/main.c -o /dev/null
 	@echo "PASS: All runtime modules passed static thread safety analysis!"
 

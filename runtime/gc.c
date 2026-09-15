@@ -1,5 +1,6 @@
 #include "runtime.h"
 #include "gc.h"
+#include "ffi.h"
 #include "stackmap.h"
 #include "validator.h"
 #include "primitives.h"
@@ -699,19 +700,10 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
     return res;
 }
 
-void trace_stack_for_thread(thread_t* t, void* rbp_val) REQUIRES(thread_table_mutex) {
-    void* fake_frame[2];
-    void** callee_frame;
-    if (t->blocking_c_call_return_address) {
-        fake_frame[0] = t->last_scheme_rbp;
-        fake_frame[1] = t->blocking_c_call_return_address;
-        callee_frame = fake_frame;
-    } else {
-        callee_frame = (void**)rbp_val;
-    }
+static void trace_stack_chain(thread_t* t, void** callee_frame) REQUIRES(thread_table_mutex) {
     if (callee_frame == NULL) return;
     void** curr = (void**)callee_frame[0];
-    
+
     while (curr != NULL) {
         if (((uintptr_t)curr & 7) != 0 || (uintptr_t)curr < 0x1000) {
             break;
@@ -726,7 +718,7 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) REQUIRES(thread_table_mu
         }
         void* ret_addr = callee_frame[1];
         stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
-        
+
         if (sm != NULL) {
             if (gc_verbose == 1) {
                 fprintf(stderr, "[GC Trace Thread %p] Frame RBP: %p, RetAddr: %p, LocalSlots: %ld, FrameSize: %ld, ArgSlots: %ld\n",
@@ -750,7 +742,7 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) REQUIRES(thread_table_mu
                 }
             }
         }
-        
+
         if (saved_rbp == t->stack_bottom || saved_rbp == NULL) {
             break;
         }
@@ -759,6 +751,26 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) REQUIRES(thread_table_mu
         }
         callee_frame = curr;
         curr = (void**)saved_rbp;
+    }
+}
+
+void trace_stack_for_thread(thread_t* t, void* rbp_val) REQUIRES(thread_table_mutex) {
+    void* fake_frame[2];
+    void** callee_frame;
+    if (t->blocking_c_call_return_address) {
+        fake_frame[0] = t->last_scheme_rbp;
+        fake_frame[1] = t->blocking_c_call_return_address;
+        callee_frame = fake_frame;
+    } else {
+        callee_frame = (void**)rbp_val;
+    }
+    trace_stack_chain(t, callee_frame);
+
+    for (int d = 0; d < t->ffi_depth; d++) {
+        if (t->ffi_saved_rbp[d] && t->ffi_saved_ret_addr[d]) {
+            void* ffi_frame[2] = { t->ffi_saved_rbp[d], t->ffi_saved_ret_addr[d] };
+            trace_stack_chain(t, ffi_frame);
+        }
     }
 }
 
@@ -916,7 +928,7 @@ static void gc_scan_object_in_card_range(uint8_t* hdr_addr, uint8_t* card_start,
     uint64_t payload_size = GET_PAYLOAD_SIZE(header);
     uint64_t type = header & HEAP_TYPE_MASK;
 
-    if (type == TYPE_STRING || type == TYPE_BYTEVECTOR || type == TYPE_BIGNUM || type == TYPE_FLONUM) {
+    if (type == TYPE_STRING || type == TYPE_BYTEVECTOR || type == TYPE_BIGNUM || type == TYPE_FLONUM || type == TYPE_C_POINTER) {
         return; // Leaf object: contains no pointers
     }
 
@@ -1092,6 +1104,8 @@ void scheme_collect_garbage_internal() {
             active_threads[i]->bytes_promoted_this_cycle = 0;
         }
     }
+
+    gc_scan_ffi_roots();
 
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];

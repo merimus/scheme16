@@ -1079,6 +1079,9 @@ void print_value(intptr_t val) {
             }
             print_value(imag);
             printf("i");
+        } else if (type == TYPE_C_POINTER) {
+            void* ptr = *(void**)(val - HEAP_PTR_TAG);
+            printf("#<c-pointer %p>", ptr);
         } else {
             printf("#<procedure>");
         }
