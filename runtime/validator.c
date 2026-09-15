@@ -27,8 +27,8 @@ int is_valid_heap_address(uint8_t* ptr) REQUIRES(thread_table_mutex) {
             break;
         }
     }
-    int in_old_gen_active = (ptr >= old_gen_active_start && ptr < old_gen_active_end);
-    int in_old_gen_inactive = (ptr >= old_gen_inactive_start && ptr < old_gen_inactive_end);
+    int in_old_gen_active = (old_gen_active_start != NULL && ptr >= old_gen_active_start && ptr < old_gen_active_end);
+    int in_old_gen_inactive = (old_gen_inactive_start != NULL && ptr >= old_gen_inactive_start && ptr < old_gen_inactive_end);
     int in_static_segment = is_in_static_or_code_segment(ptr);
     
     return (in_nursery || in_old_gen_active || in_old_gen_inactive || in_static_segment);
@@ -83,8 +83,8 @@ int validate_heap_pointer(intptr_t val, const char* context_msg, void* slot_addr
                 if (((uintptr_t)f_ptr & 7) != 0) {
                     fprintf(stderr, "GC ERROR: Misaligned forwarding pointer 0x%lx in header at %p (%s)\n", (unsigned long)f_val, hdr_ptr, context_msg);
                     valid = 0;
-                } else if ((f_ptr < old_gen_space1 || f_ptr >= old_gen_space1 + old_gen_size) &&
-                           (f_ptr < old_gen_space2 || f_ptr >= old_gen_space2 + old_gen_size)) {
+                } else if ((f_ptr < old_gen_active_start || f_ptr >= old_gen_active_end) &&
+                           (!old_gen_inactive_start || f_ptr < old_gen_inactive_start || f_ptr >= old_gen_inactive_end)) {
                     fprintf(stderr, "GC ERROR: Forwarding pointer 0x%lx points outside Old Gen spaces in slot %p (%s)\n", (unsigned long)f_val, slot_addr, context_msg);
                     valid = 0;
                 }

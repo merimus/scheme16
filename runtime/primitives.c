@@ -96,12 +96,7 @@ intptr_t get_symbol(const char* name) {
 }
 
 static inline void add_to_remembered_set(intptr_t* slot) {
-    if (!remembered_set) return;
-    if (remembered_set_count >= remembered_set_capacity) {
-        scheme_remembered_set_overflow(slot);
-    } else {
-        remembered_set[remembered_set_count++] = slot;
-    }
+    gc_mark_card(slot);
 }
 
 intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
@@ -444,21 +439,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     scheme_enter_blocking_call();
     scheme_rt_mutex_lock(&thread_table_mutex);
 
-    if (old_gen_active_free + total_bytes > old_gen_active_end) {
-        scheme_collect_garbage_major();
-        if (old_gen_active_free + total_bytes > old_gen_active_end) {
-            fprintf(stderr, "[GC] Direct Old Gen allocation failed after Major GC. Forcing immediate Old Gen resize...\n");
-            old_gen_resize_pending = 1;
-            scheme_collect_garbage_major();
-            if (old_gen_active_free + total_bytes > old_gen_active_end) {
-                fprintf(stderr, "Fatal Error: Out of memory (Old Gen space too small for direct allocation of %ld bytes even after forced resizing).\n", total_bytes);
-                exit(1);
-            }
-        }
-    }
-
-    uint8_t* free_ptr = old_gen_active_free;
-    old_gen_active_free += total_bytes;
+    uint8_t* free_ptr = immix_allocate_old_gen((uint64_t)total_bytes);
 
     scheme_rt_mutex_unlock(&thread_table_mutex);
     scheme_exit_blocking_call();

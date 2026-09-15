@@ -226,64 +226,37 @@
            '(raw "    movq 176(%r11), %r15\n")
            '(raw "    movq 184(%r11), %r14\n")))
 
-        ;; 6. LIR Macro: GC Write Barrier
+        ;; 6. LIR Macro: GC Write Barrier (Biased Card Table)
         (('write-barrier val-reg slot-reg)
-         (let ((label-no-barrier (gensym))
-               (label-pop-done (gensym))
-               (label-overflow (gensym)))
+         (let ((label-done (gensym)))
            (list
-             ;; Preserve registers
              '(pushq %r10)
              '(pushq %r8)
-             '(pushq %r9)
 
-             ;; 1. Check if written value is a heap pointer
+             ;; 1. Check if written value is a heap pointer ((val & 7) == 1)
              (list 'movq val-reg '%r10)
              '(andq (imm 7) %r10)
              '(cmpq (imm 1) %r10)
-             (list 'jne label-pop-done)
+             (list 'jne label-done)
 
              ;; 2. Check if slot address is in Old Gen active space
              '(raw "    movq old_gen_active_start@GOTPCREL(%rip), %r10\n")
              (list 'cmpq '(offset 0 %r10) slot-reg)
-             (list 'jb label-pop-done)
+             (list 'jb label-done)
              '(raw "    movq old_gen_active_end@GOTPCREL(%rip), %r10\n")
              (list 'cmpq '(offset 0 %r10) slot-reg)
-             (list 'jae label-pop-done)
-             
-             ;; 3. Record slot address in remembered_set
-             '(raw "    movq remembered_set_count@gottpoff(%rip), %r10\n")
-             '(raw "    movq %fs:(%r10), %r8\n")
-             '(raw "    movq remembered_set_capacity@gottpoff(%rip), %r9\n")
-             '(raw "    movq %fs:(%r9), %r9\n")
-             '(cmpq %r9 %r8)
-             (list 'jae label-overflow)
-             '(raw "    movq remembered_set@gottpoff(%rip), %r9\n")
-             '(raw "    movq %fs:(%r9), %r9\n")
-             (list 'movq slot-reg (list 'offset 0 '%r9 '%r8 8))
-             '(raw "    incq %fs:(%r10)\n")
-             
-             ;; Normal exit from barrier code: pop and done
-             (list 'label label-pop-done)
-             '(popq %r9)
+             (list 'jae label-done)
+
+             ;; 3. Mark dirty byte in biased card table: gc_card_table_biased[slot >> 9] = 1
+             (list 'movq slot-reg '%r10)
+             '(shrq (imm 9) %r10)
+             '(raw "    movq gc_card_table_biased@GOTPCREL(%rip), %r8\n")
+             '(movq (offset 0 %r8) %r8)
+             '(movb (imm 1) (offset 0 %r8 %r10 1))
+
+             (list 'label label-done)
              '(popq %r8)
-             '(popq %r10)
-             (list 'jmp label-no-barrier)
-             
-             ;; Overflow handler
-             (list 'label label-overflow)
-             (list 'movq slot-reg '%rdi)
-             '(movq %rsp %r11)
-             '(subq (imm 8) %rsp)
-             '(andq (imm -16) %rsp)
-             '(movq %r11 (offset 0 %rsp))
-             '(call "scheme_remembered_set_overflow")
-             '(movq (offset 0 %rsp) %rsp)
-             '(popq %r9)
-             '(popq %r8)
-             '(popq %r10)
-             
-             (list 'label label-no-barrier))))
+             '(popq %r10))))
 
         ;; Default: 1-to-1 mapping for low level instructions
         (else (list insn))))

@@ -74,6 +74,7 @@ void report_call_error(intptr_t val, int error_id) {
 }
 
 void scheme_runtime_cleanup(void) {
+    gc_print_stats_summary();
     cleanup_all_native_handles();
     if (remembered_set) {
         free(remembered_set);
@@ -88,6 +89,7 @@ void scheme_runtime_cleanup(void) {
         free(nursery_start);
         nursery_start = NULL;
     }
+    gc_free_immix_metadata();
     if (old_gen_space1) {
         free(old_gen_space1);
         old_gen_space1 = NULL;
@@ -125,6 +127,7 @@ int main(int argc, char** argv) {
     if (env_old_gen) {
         old_gen_size = strtoull(env_old_gen, NULL, 10);
     }
+    old_gen_size = (old_gen_size + IMMIX_BLOCK_SIZE - 1) & ~(IMMIX_BLOCK_SIZE - 1);
     
     old_gen_max_size = 8ULL * 1024 * 1024 * 1024; // Default 8GB max
     char* env_max_old_gen = getenv("SCHEME16_MAX_OLD_GEN_SIZE");
@@ -132,22 +135,27 @@ int main(int argc, char** argv) {
         old_gen_max_size = strtoull(env_max_old_gen, NULL, 10);
     }
     
-    old_gen_space1 = malloc(old_gen_size);
-    old_gen_space2 = malloc(old_gen_size);
+    void* aligned_old_gen = NULL;
+    if (posix_memalign(&aligned_old_gen, IMMIX_BLOCK_SIZE, old_gen_size) != 0) {
+        aligned_old_gen = NULL;
+    }
+    old_gen_space1 = (uint8_t*)aligned_old_gen;
+    old_gen_space2 = NULL;
     
     old_gen_active_start = old_gen_space1;
     old_gen_active_free = old_gen_active_start;
     old_gen_active_end = old_gen_active_start + old_gen_size;
     
-    old_gen_inactive_start = old_gen_space2;
-    old_gen_inactive_end = old_gen_inactive_start + old_gen_size;
+    old_gen_inactive_start = NULL;
+    old_gen_inactive_end = NULL;
     
     remembered_set = malloc(remembered_set_capacity * sizeof(intptr_t*));
     
-    if (!nursery_start || !old_gen_space1 || !old_gen_space2 || !remembered_set) {
+    if (!nursery_start || !old_gen_space1 || !remembered_set) {
         fprintf(stderr, "Runtime Error: Failed to allocate heap.\n");
         return 1;
     }
+    gc_init_immix_heap(old_gen_active_start, old_gen_size);
     atexit(scheme_runtime_cleanup);
 
     // Initialize multi-threading infrastructure
