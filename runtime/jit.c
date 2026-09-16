@@ -2,6 +2,7 @@
 #include "gc.h"
 #include "jit.h"
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <dlfcn.h>
 #include <string.h>
 #include <stdio.h>
@@ -9,6 +10,26 @@
 #include <unistd.h>
 
 extern intptr_t scheme_entry_frame_size;
+
+intptr_t scheme_get_peak_rss_kb(void) {
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) == 0) {
+        return (intptr_t)ru.ru_maxrss;
+    }
+    return 0;
+}
+
+intptr_t scheme_get_current_rss_kb(void) {
+    FILE* fp = fopen("/proc/self/statm", "r");
+    if (!fp) return 0;
+    unsigned long size = 0, resident = 0;
+    int n = fscanf(fp, "%lu %lu", &size, &resident);
+    fclose(fp);
+    if (n == 2) {
+        return (intptr_t)(resident * (sysconf(_SC_PAGESIZE) / 1024));
+    }
+    return 0;
+}
 
 typedef struct {
     const char* name;
@@ -301,7 +322,9 @@ intptr_t scheme_jit_execute_module(
     uintptr_t cm_addr = lookup_jit_sym(&sym_tbl, "scheme_closure_maps", &has_cm);
     uintptr_t gr_addr = lookup_jit_sym(&sym_tbl, "scheme_global_roots", &has_gr);
 
+    int dynamic_idx = -1;
     if (has_sm && dynamic_so_count < MAX_DYNAMIC_SO) {
+        dynamic_idx = dynamic_so_count;
         dynamic_so_stackmaps[dynamic_so_count] = (uint64_t*)sm_addr;
         dynamic_so_closure_maps[dynamic_so_count] = has_cm ? (uint64_t*)cm_addr : NULL;
         dynamic_so_global_roots[dynamic_so_count] = has_gr ? (intptr_t**)gr_addr : NULL;
@@ -346,6 +369,14 @@ intptr_t scheme_jit_execute_module(
     intptr_t result = safe_call_scheme_entry(entry, cur_nursery_free, nursery_end_effective);
     scheme_stack_bottom = old_bottom;
     scheme_entry_frame_size = prev_entry_frame_size;
+
+    if (dynamic_idx >= 0) {
+        int is_closure = ((result & 7) == 1) &&
+                         ((GET_OBJECT_HEADER(result) & HEAP_TYPE_MASK) == TYPE_CLOSURE);
+        if (!is_closure) {
+            dynamic_so_global_roots[dynamic_idx] = NULL;
+        }
+    }
 
     if (self && prev_last_rbp) {
         if (self->ffi_depth > 0) {

@@ -59,6 +59,7 @@
 (assert-bytes-equal! "andq $-16, %rsp" (encode-single '(andq (imm -16) %rsp)) '(#x48 #x83 #xe4 #xf0))
 (assert-bytes-equal! "salq $3, %rax" (encode-single '(salq (imm 3) %rax)) '(#x48 #xc1 #xe0 #x03))
 (assert-bytes-equal! "sarq $3, %r12" (encode-single '(sarq (imm 3) %r12)) '(#x49 #xc1 #xfc #x03))
+(assert-bytes-equal! "imulq $24, %r10, %rcx" (encode-single '(imulq (imm 24) %r10 %rcx)) '(#x49 #x6b #xca #x18))
 
 ;; 6. Test SSE2 operations
 (assert-bytes-equal! "addsd %xmm1, %xmm0" (encode-single '(addsd %xmm1 %xmm0)) '(#xf2 #x0f #x58 #xc1))

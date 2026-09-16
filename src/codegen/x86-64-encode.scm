@@ -655,33 +655,48 @@
                      (asm-buf-emit-u8! buf #x84)
                      (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 src) (reg-low3 dst))))))))
 
-          ;; Multiplication: imulq src, dst
+          ;; Multiplication: imulq src, dst OR imulq imm, src, dst
           ((eq? op 'imulq)
-           (let ((src (cadr insn)) (dst (caddr insn)))
-             (let ((imm (extract-imm src)))
-               (if imm
-                   (begin
-                     (emit-rex! buf #t (reg-is-ext? dst) #f (reg-is-ext? dst))
-                     (if (fits-s8? imm)
-                         (begin
-                           (asm-buf-emit-u8! buf #x6b)
-                           (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 dst) (reg-low3 dst)))
-                           (asm-buf-emit-u8! buf imm))
-                         (begin
-                           (asm-buf-emit-u8! buf #x69)
-                           (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 dst) (reg-low3 dst)))
-                           (asm-buf-emit-u32! buf imm))))
-                   (if (symbol? src)
+           (if (= (length insn) 4)
+               (let* ((imm-op (cadr insn))
+                      (src (caddr insn))
+                      (dst (cadddr insn))
+                      (imm (extract-imm imm-op)))
+                 (emit-rex! buf #t (reg-is-ext? dst) #f (reg-is-ext? src))
+                 (if (fits-s8? imm)
+                     (begin
+                       (asm-buf-emit-u8! buf #x6b)
+                       (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 dst) (reg-low3 src)))
+                       (asm-buf-emit-u8! buf imm))
+                     (begin
+                       (asm-buf-emit-u8! buf #x69)
+                       (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 dst) (reg-low3 src)))
+                       (asm-buf-emit-u32! buf imm))))
+               (let ((src (cadr insn)) (dst (caddr insn)))
+                 (let ((imm (extract-imm src)))
+                   (if imm
                        (begin
-                         (emit-rex! buf #t (reg-is-ext? dst) #f (reg-is-ext? src))
-                         (asm-buf-emit-u8! buf #x0f)
-                         (asm-buf-emit-u8! buf #xaf)
-                         (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 dst) (reg-low3 src))))
-                       (begin
+                         (emit-rex! buf #t (reg-is-ext? dst) #f (reg-is-ext? dst))
+                         (if (fits-s8? imm)
+                             (begin
+                               (asm-buf-emit-u8! buf #x6b)
+                               (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 dst) (reg-low3 dst)))
+                               (asm-buf-emit-u8! buf imm))
+                             (begin
+                               (asm-buf-emit-u8! buf #x69)
+                               (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 dst) (reg-low3 dst)))
+                               (asm-buf-emit-u32! buf imm))))
+                       (if (symbol? src)
+                           (begin
+                             (emit-rex! buf #t (reg-is-ext? dst) #f (reg-is-ext? src))
+                             (asm-buf-emit-u8! buf #x0f)
+                             (asm-buf-emit-u8! buf #xaf)
+                             (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 dst) (reg-low3 src))))
+                           (begin
                          (emit-rex-mem! buf #t dst src)
                          (asm-buf-emit-u8! buf #x0f)
                          (asm-buf-emit-u8! buf #xaf)
-                         (emit-mem-modrm! buf ctx (reg-low3 dst) src)))))))
+                         (emit-mem-modrm! buf ctx (reg-low3 dst) src))))))))
 
           ;; Shifts: salq / shlq, sarq, shrq
           ((memq op '(salq shlq sarq shrq))
