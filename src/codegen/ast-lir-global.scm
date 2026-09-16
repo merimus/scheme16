@@ -302,6 +302,7 @@
                                             '())
                                         (initialize-local-slots final-frame-size)
                                         (emit-parameter-spills args 0)
+                                        (dbg-name->dwarf-directives dbg ctx)
                                         body-lir
                                         (list '(comment "procedure epilogue"))
                                         (if (> final-frame-size 0)

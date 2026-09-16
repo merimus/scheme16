@@ -1,7 +1,7 @@
 (define-library (scheme16 compat)
   (export string-ref-int code->string read-file gensym flonum? flonum->string flonum->integer
           %and %or %xor %not %ashift %bytevector-slice->string %symbol-hash
-          %string-append-multi %bytevector-copy!
+          %string-append-multi %bytevector-copy! %jit-execute-module
           get-symbol-lineage register-symbol-lineage!
           set-current-read-filename! get-current-read-filename
           fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=)
@@ -21,6 +21,16 @@
        (define (%symbol-hash sym) (symbol-hash sym))
        (define (flonum->integer x) (exact (truncate x))))))
   (begin
+    (define (%jit-execute-module text-bv rodata-bv data-bv sym-list reloc-list)
+      (cond-expand
+        (gauche
+         (error "%jit-execute-module requires native scheme16 binary"))
+        (else
+         (%foreign-call "scheme_jit_execute_module"
+                        '(scheme-val scheme-val scheme-val scheme-val scheme-val)
+                        'scheme-val
+                        text-bv rodata-bv data-bv sym-list reloc-list))))
+
     (define symbol-lineage-table (make-vector 256 '()))
 
     (define (register-symbol-lineage! sym orig-name)

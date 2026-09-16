@@ -1175,6 +1175,20 @@ void scheme_collect_garbage_internal() {
         }
     }
 
+    for (int j = 0; j < dynamic_so_count; j++) {
+        intptr_t** dyn_roots = dynamic_so_global_roots[j];
+        if (!dyn_roots) continue;
+        intptr_t dyn_count = (intptr_t)dyn_roots[0];
+        for (intptr_t i = 1; i <= dyn_count; i++) {
+            intptr_t* root_ptr = dyn_roots[i];
+            intptr_t val = *root_ptr;
+            if (is_heap_ptr(val)) {
+                validate_heap_pointer(val, "dynamic/JIT global variable root during GC", root_ptr);
+                *root_ptr = forward(val);
+            }
+        }
+    }
+
     if (!gc_in_major_cycle) {
         // Scan dirty cards via Card Table & Object Start Bitmap
         gc_scan_dirty_cards();

@@ -1,0 +1,326 @@
+#include "runtime.h"
+#include "gc.h"
+#include "jit.h"
+#include <sys/mman.h>
+#include <dlfcn.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+extern intptr_t scheme_entry_frame_size;
+
+typedef struct {
+    const char* name;
+    uintptr_t addr;
+    int sec_idx;
+    int type;
+    size_t size;
+} jit_sym_entry_t;
+
+static inline intptr_t pair_car(intptr_t p) {
+    return ((intptr_t*)UNTAG_HEAP_PTR(p))[0];
+}
+
+static inline intptr_t pair_cdr(intptr_t p) {
+    return ((intptr_t*)UNTAG_HEAP_PTR(p))[1];
+}
+
+static inline const char* scheme_str_ptr(intptr_t s) {
+    return (const char*)UNTAG_HEAP_PTR(s);
+}
+
+static intptr_t resolve_tls_tpoff(const char* name) {
+    intptr_t tp = (intptr_t)__builtin_thread_pointer();
+    if (strcmp(name, "gc_pending") == 0) return (intptr_t)&gc_pending - tp;
+    if (strcmp(name, "current_thread_descriptor") == 0) return (intptr_t)&current_thread_descriptor - tp;
+    if (strcmp(name, "in_c_runtime") == 0) return (intptr_t)&in_c_runtime - tp;
+    if (strcmp(name, "nursery_start") == 0) return (intptr_t)&nursery_start - tp;
+    if (strcmp(name, "nursery_end") == 0) return (intptr_t)&nursery_end - tp;
+    if (strcmp(name, "nursery_end_effective") == 0) return (intptr_t)&nursery_end_effective - tp;
+    if (strcmp(name, "scheme_stack_bottom") == 0) return (intptr_t)&scheme_stack_bottom - tp;
+    if (strcmp(name, "active_syscall_buffer") == 0) return (intptr_t)&active_syscall_buffer - tp;
+    if (strcmp(name, "remembered_set") == 0) return (intptr_t)&remembered_set - tp;
+    if (strcmp(name, "remembered_set_count") == 0) return (intptr_t)&remembered_set_count - tp;
+    if (strcmp(name, "remembered_set_capacity") == 0) return (intptr_t)&remembered_set_capacity - tp;
+    fprintf(stderr, "JIT Error: Unknown TLS symbol '%s'\n", name);
+    exit(1);
+}
+
+static void* resolve_external_symbol(const char* name) {
+    if (strcmp(name, "scheme_entry_frame_size") == 0) {
+        return (void*)&scheme_entry_frame_size;
+    }
+    void* addr = dlsym(RTLD_DEFAULT, name);
+    if (!addr) {
+        fprintf(stderr, "JIT Error: Undefined symbol '%s': %s\n", name, dlerror());
+        exit(1);
+    }
+    return addr;
+}
+
+static uintptr_t lookup_jit_sym(jit_sym_entry_t* syms, size_t count, const char* name, int* found_out) {
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(syms[i].name, name) == 0) {
+            if (found_out) *found_out = 1;
+            return syms[i].addr;
+        }
+    }
+    if (found_out) *found_out = 0;
+    return 0;
+}
+
+intptr_t scheme_jit_execute_module(
+    intptr_t text_bv,
+    intptr_t rodata_bv,
+    intptr_t data_bv,
+    intptr_t sym_list,
+    intptr_t reloc_list)
+{
+    uint64_t text_hdr = GET_OBJECT_HEADER(text_bv);
+    size_t text_len = GET_PAYLOAD_SIZE(text_hdr);
+    uint8_t* text_src = (uint8_t*)UNTAG_HEAP_PTR(text_bv);
+
+    uint64_t rodata_hdr = GET_OBJECT_HEADER(rodata_bv);
+    size_t rodata_len = GET_PAYLOAD_SIZE(rodata_hdr);
+    uint8_t* rodata_src = (uint8_t*)UNTAG_HEAP_PTR(rodata_bv);
+
+    uint64_t data_hdr = GET_OBJECT_HEADER(data_bv);
+    size_t data_len = GET_PAYLOAD_SIZE(data_hdr);
+    uint8_t* data_src = (uint8_t*)UNTAG_HEAP_PTR(data_bv);
+
+    // Count symbols and relocations
+    size_t num_syms = 0;
+    for (intptr_t cur = sym_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
+        num_syms++;
+    }
+    size_t num_relocs = 0;
+    for (intptr_t cur = reloc_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
+        num_relocs++;
+    }
+
+    size_t page_size = 4096;
+    size_t plt_max_size = (num_relocs + 1) * 8;
+    size_t got_max_size = (num_relocs + 1) * 8;
+
+    size_t text_total = ((text_len + plt_max_size + page_size - 1) / page_size) * page_size;
+    size_t rodata_aligned = (rodata_len + 7) & ~7ULL;
+    size_t got_offset_in_rodata = rodata_aligned;
+    size_t rodata_total = (rodata_aligned + got_max_size + 7) & ~7ULL;
+    size_t data_aligned = (data_len + 7) & ~7ULL;
+    size_t data_total = ((rodata_total + data_aligned + page_size - 1) / page_size) * page_size;
+
+    uint8_t* region = (uint8_t*)mmap(
+        NULL,
+        text_total + data_total,
+        PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_ANONYMOUS,
+        -1,
+        0);
+    if (region == MAP_FAILED) {
+        fprintf(stderr, "JIT Error: mmap failed for module size %zu\n", text_total + data_total);
+        exit(1);
+    }
+
+    uint8_t* text_base = region;
+    uint8_t* rodata_base = region + text_total;
+    uint8_t* data_base = rodata_base + rodata_total;
+
+    memset(region, 0, text_total + data_total);
+    memcpy(text_base, text_src, text_len);
+    memcpy(rodata_base, rodata_src, rodata_len);
+    memcpy(data_base, data_src, data_len);
+
+    size_t next_plt_off = (text_len + 7) & ~7ULL;
+    size_t next_got_off = got_offset_in_rodata;
+
+    // Populate symbol table
+    jit_sym_entry_t* syms = (jit_sym_entry_t*)malloc(sizeof(jit_sym_entry_t) * (num_syms + 1));
+    size_t idx = 0;
+    for (intptr_t cur = sym_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
+        intptr_t entry = pair_car(cur);
+        const char* name = scheme_str_ptr(pair_car(entry));
+        intptr_t r1 = pair_cdr(entry);
+        int sec_idx = (int)(pair_car(r1) >> 3);
+        intptr_t r2 = pair_cdr(r1);
+        size_t offset = (size_t)(pair_car(r2) >> 3);
+        intptr_t r3 = pair_cdr(r2);
+        intptr_t r4 = (r3 != SCHEME_NIL_VAL) ? pair_cdr(r3) : SCHEME_NIL_VAL;
+        int type = (r4 != SCHEME_NIL_VAL) ? (int)(pair_car(r4) >> 3) : 0;
+        intptr_t r5 = (r4 != SCHEME_NIL_VAL) ? pair_cdr(r4) : SCHEME_NIL_VAL;
+        size_t sz = (r5 != SCHEME_NIL_VAL) ? (size_t)(pair_car(r5) >> 3) : 0;
+
+        uintptr_t base = (sec_idx == 1) ? (uintptr_t)text_base
+                       : (sec_idx == 2) ? (uintptr_t)rodata_base
+                                        : (uintptr_t)data_base;
+        syms[idx].name = strdup(name);
+        syms[idx].addr = base + offset;
+        syms[idx].sec_idx = sec_idx;
+        syms[idx].type = type;
+        syms[idx].size = sz;
+        idx++;
+    }
+
+    // Apply relocations
+    for (intptr_t cur = reloc_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
+        intptr_t entry = pair_car(cur);
+        int sec_idx = (int)(pair_car(entry) >> 3);
+        intptr_t r1 = pair_cdr(entry);
+        size_t offset = (size_t)(pair_car(r1) >> 3);
+        intptr_t r2 = pair_cdr(r1);
+        const char* sym_name = scheme_str_ptr(pair_car(r2));
+        intptr_t r3 = pair_cdr(r2);
+        int type_code = (int)(pair_car(r3) >> 3);
+        intptr_t r4 = pair_cdr(r3);
+        intptr_t addend = (pair_car(r4) >> 3);
+
+        uint8_t* patch_ptr = (sec_idx == 1) ? (text_base + offset)
+                           : (sec_idx == 2) ? (rodata_base + offset)
+                                            : (data_base + offset);
+
+        int is_local = 0;
+        uintptr_t local_addr = lookup_jit_sym(syms, num_syms, sym_name, &is_local);
+
+        if (type_code == 1) {
+            // R_X86_64_64: 64-bit absolute
+            uintptr_t target = is_local ? local_addr : (uintptr_t)resolve_external_symbol(sym_name);
+            *(uint64_t*)patch_ptr = (uint64_t)(target + addend);
+        } else if (type_code == 2) {
+            // R_X86_64_PC32: 32-bit PC-relative
+            uintptr_t target = is_local ? local_addr : (uintptr_t)resolve_external_symbol(sym_name);
+            intptr_t disp = (intptr_t)(target + addend) - (intptr_t)patch_ptr;
+            *(int32_t*)patch_ptr = (int32_t)disp;
+        } else if (type_code == 4) {
+            // R_X86_64_PLT32: Procedure call
+            if (is_local) {
+                intptr_t disp = (intptr_t)(local_addr + addend) - (intptr_t)patch_ptr;
+                *(int32_t*)patch_ptr = (int32_t)disp;
+            } else {
+                uint64_t* got_slot = (uint64_t*)(rodata_base + next_got_off);
+                next_got_off += 8;
+                *got_slot = (uint64_t)resolve_external_symbol(sym_name);
+
+                uint8_t* plt_stub = text_base + next_plt_off;
+                next_plt_off += 8;
+                plt_stub[0] = 0xff;
+                plt_stub[1] = 0x25; // jmpq *disp32(%rip)
+                int32_t got_disp = (int32_t)((intptr_t)got_slot - (intptr_t)(plt_stub + 6));
+                *(int32_t*)(plt_stub + 2) = got_disp;
+                plt_stub[6] = 0x90;
+                plt_stub[7] = 0x90;
+
+                intptr_t call_disp = (intptr_t)((uintptr_t)plt_stub + addend) - (intptr_t)patch_ptr;
+                *(int32_t*)patch_ptr = (int32_t)call_disp;
+            }
+        } else if (type_code == 9) {
+            // R_X86_64_GOTPCREL: 32-bit PC-relative to GOT slot
+            uint64_t* got_slot = (uint64_t*)(rodata_base + next_got_off);
+            next_got_off += 8;
+            *got_slot = is_local ? (uint64_t)local_addr : (uint64_t)resolve_external_symbol(sym_name);
+            intptr_t disp = (intptr_t)((uintptr_t)got_slot + addend) - (intptr_t)patch_ptr;
+            *(int32_t*)patch_ptr = (int32_t)disp;
+        } else if (type_code == 22) {
+            // R_X86_64_GOTTPOFF: 32-bit PC-relative to GOT slot holding TLS offset
+            int64_t* got_slot = (int64_t*)(rodata_base + next_got_off);
+            next_got_off += 8;
+            *got_slot = (int64_t)resolve_tls_tpoff(sym_name);
+            intptr_t disp = (intptr_t)((uintptr_t)got_slot + addend) - (intptr_t)patch_ptr;
+            *(int32_t*)patch_ptr = (int32_t)disp;
+        } else {
+            fprintf(stderr, "JIT Error: Unsupported relocation type %d for '%s'\n", type_code, sym_name);
+            exit(1);
+        }
+    }
+
+    // Make .text executable
+    if (mprotect(text_base, text_total, PROT_READ | PROT_EXEC) != 0) {
+        fprintf(stderr, "JIT Error: mprotect(PROT_READ | PROT_EXEC) failed\n");
+        exit(1);
+    }
+
+    // Write perf map if SCHEME16_PERF_MAP is enabled
+    const char* perf_env = getenv("SCHEME16_PERF_MAP");
+    if (perf_env && strcmp(perf_env, "1") == 0) {
+        char path[128];
+        snprintf(path, sizeof(path), "/tmp/perf-%d.map", getpid());
+        FILE* fp = fopen(path, "a");
+        if (fp) {
+            for (size_t i = 0; i < num_syms; i++) {
+                if (syms[i].type == 2 && syms[i].size > 0) {
+                    fprintf(fp, "%lx %lx %s\n",
+                            (unsigned long)syms[i].addr,
+                            (unsigned long)syms[i].size,
+                            syms[i].name);
+                }
+            }
+            fclose(fp);
+        }
+    }
+
+    // Register dynamic stackmaps, closure maps, and global roots for GC
+    int has_sm = 0, has_cm = 0, has_gr = 0;
+    uintptr_t sm_addr = lookup_jit_sym(syms, num_syms, "scheme_stackmaps", &has_sm);
+    uintptr_t cm_addr = lookup_jit_sym(syms, num_syms, "scheme_closure_maps", &has_cm);
+    uintptr_t gr_addr = lookup_jit_sym(syms, num_syms, "scheme_global_roots", &has_gr);
+
+    if (has_sm && dynamic_so_count < MAX_DYNAMIC_SO) {
+        dynamic_so_stackmaps[dynamic_so_count] = (uint64_t*)sm_addr;
+        dynamic_so_closure_maps[dynamic_so_count] = has_cm ? (uint64_t*)cm_addr : NULL;
+        dynamic_so_global_roots[dynamic_so_count] = has_gr ? (intptr_t**)gr_addr : NULL;
+        dynamic_so_count++;
+    }
+
+    int has_entry = 0;
+    uintptr_t entry_addr = lookup_jit_sym(syms, num_syms, "scheme_entry", &has_entry);
+    if (!has_entry) {
+        fprintf(stderr, "JIT Error: 'scheme_entry' symbol not found in JIT module\n");
+        exit(1);
+    }
+
+    for (size_t i = 0; i < num_syms; i++) {
+        free((void*)syms[i].name);
+    }
+    free(syms);
+
+    intptr_t (*entry)(void*, void*) = (intptr_t (*)(void*, void*))entry_addr;
+    thread_t* self = current_thread_descriptor;
+    void* prev_last_rbp = self ? self->last_scheme_rbp : NULL;
+    void* prev_ret_addr = self ? self->blocking_c_call_return_address : NULL;
+    intptr_t prev_entry_frame_size = scheme_entry_frame_size;
+
+    if (self && prev_last_rbp) {
+        if (self->ffi_depth < 16) {
+            int d = self->ffi_depth;
+            self->ffi_saved_rbp[d] = prev_last_rbp;
+            self->ffi_saved_ret_addr[d] = prev_ret_addr;
+            self->ffi_saved_rbx[d] = self->saved_rbx;
+            self->ffi_saved_r12[d] = self->saved_r12;
+            self->ffi_saved_r13[d] = self->saved_r13;
+            self->ffi_depth = d + 1;
+        }
+        self->last_scheme_rbp = NULL;
+        self->blocking_c_call_return_address = NULL;
+    }
+
+    void* cur_nursery_free = (self && self->nursery_free) ? self->nursery_free : nursery_start;
+    void* old_bottom = scheme_stack_bottom;
+    intptr_t result = safe_call_scheme_entry(entry, cur_nursery_free, nursery_end_effective);
+    scheme_stack_bottom = old_bottom;
+    scheme_entry_frame_size = prev_entry_frame_size;
+
+    if (self && prev_last_rbp) {
+        if (self->ffi_depth > 0) {
+            self->ffi_depth--;
+            int d = self->ffi_depth;
+            self->last_scheme_rbp = self->ffi_saved_rbp[d];
+            self->blocking_c_call_return_address = self->ffi_saved_ret_addr[d];
+            self->saved_rbx = self->ffi_saved_rbx[d];
+            self->saved_r12 = self->ffi_saved_r12[d];
+            self->saved_r13 = self->ffi_saved_r13[d];
+        } else {
+            self->last_scheme_rbp = prev_last_rbp;
+            self->blocking_c_call_return_address = prev_ret_addr;
+        }
+    }
+    return result;
+}

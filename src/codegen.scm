@@ -14,6 +14,7 @@
           (codegen reg-alloc)
           (codegen emit-tables)
           (codegen emit-dwarf)
+          (codegen emit-elf)
           (analysis)
           (scheme16 constants)
           (srfi 1)
@@ -49,6 +50,9 @@
              (opt-source-file (if (and (pair? opt-args) (pair? (cdr opt-args)))
                                   (cadr opt-args)
                                   #f))
+             (opt-emit-obj (if (and (pair? opt-args) (pair? (cdr opt-args)) (pair? (cddr opt-args)))
+                               (caddr opt-args)
+                               #f))
              (main-depth (quotient (- 0 (max-stack-depth ast 0 '())) 8))
              (main-word-count (let ((w (max 4 (+ 2 main-depth))))
                                 (if (= (remainder w 2) 0) w (+ w 1))))
@@ -136,89 +140,100 @@
                                                            in-acc
                                                            (push-loop (cdr insns) (cons (car insns) in-acc))))))))))
                                   (compile-all-lambdas new-acc))))))))
-            (let ((all-lambdas-assembly (compile-all-lambdas '())))
+            (let* ((all-lambdas-assembly (compile-all-lambdas '()))
+                   (res (cond
+                          ((eq? opt-emit-obj 'jit)
+                           ;; In-Memory JIT Execution Backend
+                           (jit-execute-from-codegen ctx main-word-count main-assembly all-lambdas-assembly
+                                                     (car debug-proc-labels-box) (car subprograms-box)))
+                          (opt-emit-obj
+                           ;; Native ELF64 Relocatable Object (.o) Backend
+                           (emit-elf64-from-codegen opt-emit-obj ctx main-word-count main-assembly all-lambdas-assembly
+                                                    (car debug-proc-labels-box) (car subprograms-box) opt-source-file))
+                          (else
+                           ;; Standard AT&T Assembly Text (.s) Backend
+                           (begin
+                    ;; 3. Emit main .text section
+                    (reset-emitted-dwarf-files!)
 
-              ;; 3. Emit main .text section
-              (reset-emitted-dwarf-files!)
+                    (display ".globl scheme_entry\n" port)
+                    (display ".globl scheme_stackmaps\n" port)
+                    (display ".globl scheme_closure_maps\n" port)
+                    (display ".section .text\n" port)
+                    (display ".Lscheme16_text_start:\n" port)
+                    (let* ((files (codegen-context-files-val ctx))
+                           (p-filename (cond
+                                         ((and (string? opt-source-file) (not (string=? opt-source-file "")))
+                                          opt-source-file)
+                                         ((not (null? files))
+                                          (caar (reverse files)))
+                                         ((get-current-read-filename)
+                                          (get-current-read-filename))
+                                         (else "scheme_program.scm")))
+                           (p-file-id (if (and (string? opt-source-file) (not (string=? opt-source-file "")))
+                                          1
+                                          (if (null? files) 1 (cdar (reverse files))))))
+                      (display "    .file " port)
+                      (display p-file-id port)
+                      (display " \"" port)
+                      (display p-filename port)
+                      (display "\"\n" port)
+                      (mark-dwarf-file-emitted! p-file-id)
+                      (display "    .loc " port)
+                      (display p-file-id port)
+                      (display " 1 0\n" port))
+                    (display "    .type scheme_entry, @function\n" port)
 
-              (display ".globl scheme_entry\n" port)
-              (display ".globl scheme_stackmaps\n" port)
-              (display ".globl scheme_closure_maps\n" port)
-              (display ".section .text\n" port)
-              (display ".Lscheme16_text_start:\n" port)
-              (let* ((files (codegen-context-files-val ctx))
-                     (p-filename (cond
-                                   ((and (string? opt-source-file) (not (string=? opt-source-file "")))
-                                    opt-source-file)
-                                   ((not (null? files))
-                                    (caar (reverse files)))
-                                   ((get-current-read-filename)
-                                    (get-current-read-filename))
-                                   (else "scheme_program.scm")))
-                     (p-file-id (if (and (string? opt-source-file) (not (string=? opt-source-file "")))
-                                    1
-                                    (if (null? files) 1 (cdar (reverse files))))))
-                (display "    .file " port)
-                (display p-file-id port)
-                (display " \"" port)
-                (display p-filename port)
-                (display "\"\n" port)
-                (mark-dwarf-file-emitted! p-file-id)
-                (display "    .loc " port)
-                (display p-file-id port)
-                (display " 1 0\n" port))
-              (display "    .type scheme_entry, @function\n" port)
+                    ;; Write main procedure entry
+                    (display "scheme_entry:\n" port)
+                    (let ((total-frame-size (* main-word-count 8)))
+                      (emit-instructions (list '(cfi ".cfi_startproc")
+                                               '(pushq %rbp)
+                                               '(cfi ".cfi_def_cfa_offset 16")
+                                               '(cfi ".cfi_offset %rbp, -16")
+                                               '(movq %rsp %rbp)
+                                               '(cfi ".cfi_def_cfa_register %rbp")
+                                               (list 'subq (list 'imm total-frame-size) '%rsp)
+                                               (list 'movq '%r13 (list 'offset (- 0 total-frame-size) '%rbp))
+                                               (list 'cfi (string-append ".cfi_offset %r13, " (number->string (- 0 total-frame-size))))
+                                               '(movq %rbp %r13)) port))
+                    ;; Initialize all main frame slots to nil (val-nil) except the last slot reserved for %r13
+                    (let ((init-insts
+                           (let loop ((i 1) (acc '()))
+                             (if (< i main-word-count)
+                                 (loop (+ i 1)
+                                       (cons (list 'movq (list 'imm val-nil) (list 'offset (* i -8) '%rbp))
+                                             acc))
+                                 acc))))
+                      (emit-instructions init-insts port))
+                    (emit-instructions (list '(raw "    movq scheme_entry_frame_size@GOTPCREL(%rip), %rax\n")
+                                             (list 'movq (list 'imm main-word-count) '(offset 0 %rax))
+                                             '(movq %rdi %r15)
+                                             '(movq %rsi %r14)
+                                             '(call "scheme_init_symbols")) port)
 
-              ;; Write main procedure entry
-              (display "scheme_entry:\n" port)
-              (let ((total-frame-size (* main-word-count 8)))
-                (emit-instructions (list '(cfi ".cfi_startproc")
-                                         '(pushq %rbp)
-                                         '(cfi ".cfi_def_cfa_offset 16")
-                                         '(cfi ".cfi_offset %rbp, -16")
-                                         '(movq %rsp %rbp)
-                                         '(cfi ".cfi_def_cfa_register %rbp")
-                                         (list 'subq (list 'imm total-frame-size) '%rsp)
-                                         (list 'movq '%r13 (list 'offset (- 0 total-frame-size) '%rbp))
-                                         (list 'cfi (string-append ".cfi_offset %r13, " (number->string (- 0 total-frame-size))))
-                                         '(movq %rbp %r13)) port))
-              ;; Initialize all main frame slots to nil (val-nil) except the last slot reserved for %r13
-              (let ((init-insts
-                     (let loop ((i 1) (acc '()))
-                       (if (< i main-word-count)
-                           (loop (+ i 1)
-                                 (cons (list 'movq (list 'imm val-nil) (list 'offset (* i -8) '%rbp))
-                                       acc))
-                           acc))))
-                (emit-instructions init-insts port))
-              (emit-instructions (list '(raw "    movq scheme_entry_frame_size@GOTPCREL(%rip), %rax\n")
-                                       (list 'movq (list 'imm main-word-count) '(offset 0 %rax))
-                                       '(movq %rdi %r15)
-                                       '(movq %rsi %r14)
-                                       '(call "scheme_init_symbols")) port)
+                    ;; Print main assembly instructions
+                    (emit-instructions main-assembly port)
 
-              ;; Print main assembly instructions
-              (emit-instructions main-assembly port)
+                    ;; Print main procedure epilogue
+                    (emit-instructions (list (list 'movq (list 'offset (- 0 (* main-word-count 8)) '%rbp) '%r13)
+                                             '(cfi ".cfi_restore %r13")
+                                             '(movq %rbp %rsp)
+                                             '(popq %rbp)
+                                             '(cfi ".cfi_def_cfa %rsp, 8")
+                                             '(ret)
+                                             '(label .Lend_scheme_entry)
+                                             '(raw "    .size scheme_entry, .Lend_scheme_entry - scheme_entry\n")
+                                             '(cfi ".cfi_endproc")) port)
 
-              ;; Print main procedure epilogue
-              (emit-instructions (list (list 'movq (list 'offset (- 0 (* main-word-count 8)) '%rbp) '%r13)
-                                       '(cfi ".cfi_restore %r13")
-                                       '(movq %rbp %rsp)
-                                       '(popq %rbp)
-                                       '(cfi ".cfi_def_cfa %rsp, 8")
-                                       '(ret)
-                                       '(label .Lend_scheme_entry)
-                                       '(raw "    .size scheme_entry, .Lend_scheme_entry - scheme_entry\n")
-                                       '(cfi ".cfi_endproc")) port)
+                    ;; Print all procedures assembly
+                    (emit-instructions all-lambdas-assembly port)
 
-              ;; Print all procedures assembly
-              (emit-instructions all-lambdas-assembly port)
+                    ;; 4. Emit runtime tables, stackmaps, closure maps, symbols, globals, literals, debug symbols
+                    (emit-runtime-tables-and-literals ctx (car debug-proc-labels-box) port)
 
-              ;; 4. Emit runtime tables, stackmaps, closure maps, symbols, globals, literals, debug symbols
-              (emit-runtime-tables-and-literals ctx (car debug-proc-labels-box) port)
-
-              ;; 5. Emit DWARF 5 debug sections (.debug_abbrev, .debug_info, .debug_line)
-              (emit-dwarf5-sections ctx opt-source-file (car subprograms-box) port)
+                    ;; 5. Emit DWARF 5 debug sections (.debug_abbrev, .debug_info, .debug_line)
+                    (emit-dwarf5-sections ctx opt-source-file (car subprograms-box) port))))))
 
               ;; 6. Write debug AST/Env S-expression metadata
               (when opt-write-metadata
@@ -228,5 +243,6 @@
                     (newline out)
                     (write (list 'environments (codegen-context-closure-metadata-val ctx)) out)
                     (newline out)
-                    (close-port out))))))))))))
+                    (close-port out))))
+              res))))))))
 

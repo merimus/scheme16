@@ -70,11 +70,17 @@
         #f
         (make-port fd #t #f filename (make-bytevector 65536 0) 0 0 #f 0))))
 
+(define (open-binary-input-file filename)
+  (open-input-file filename))
+
 (define (open-output-file filename)
   (let ((fd (sys-open filename open-output-flags file-mode-rw-all)))
     (if (< fd 0)
         #f
         (make-port fd #f #f filename #f 0 0 (make-bytevector 65536 0) 0))))
+
+(define (open-binary-output-file filename)
+  (open-output-file filename))
 
 (define (close-port p)
   (if (port? p)
@@ -374,5 +380,30 @@
         (bytevector-copy! res 0 buf 0 len)
         res)
       (error 'get-output-bytevector_expects_output_memory_port p)))
+
+(define (write-u8 byte . opt-port)
+  (let ((p (if (null? opt-port) (current-output-port) (car opt-port))))
+    (write-char-to-port (integer->char (logand byte 255)) p)))
+
+(define (read-u8 . opt-port)
+  (let* ((p (if (null? opt-port) (current-input-port) (car opt-port)))
+         (c (read-char-from-port p)))
+    (if (eof-object? c)
+        c
+        (char->integer c))))
+
+(define (write-bytevector bv . args)
+  (let* ((port (if (null? args) (current-output-port) (car args)))
+         (args-tail (if (null? args) '() (cdr args)))
+         (start (if (null? args-tail) 0 (car args-tail)))
+         (args-tail2 (if (null? args-tail) '() (cdr args-tail)))
+         (end (if (null? args-tail2) (bytevector-length bv) (car args-tail2))))
+    (letrec ((loop (lambda (i)
+                     (if (< i end)
+                         (begin
+                           (write-u8 (bytevector-u8-ref bv i) port)
+                           (loop (+ i 1)))
+                         (void)))))
+      (loop start))))
 
 

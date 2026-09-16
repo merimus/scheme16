@@ -12,9 +12,9 @@
     rational? real? complex? numerator denominator real-part imag-part allocate-rational allocate-complex make-rectangular
     zero? positive? negative? odd? even? abs max min gcd lcm list list-tail list-ref write newline expt
     caar cdar cadr cddr caddr cdddr cadddr
-    open-input-file open-output-file close-port close-input-port close-output-port
+    open-input-file open-output-file open-binary-input-file open-binary-output-file close-port close-input-port close-output-port
     open-input-string open-output-string get-output-string open-input-bytevector open-output-bytevector get-output-bytevector
-    read-char read-char-from-port read-line peek-char peek-char-from-port write-char write-char-to-port write-string write-char-int flush-output-port port? input-port? output-port? eof-object eof-object? current-input-port current-output-port current-error-port
+    read-char read-char-from-port read-line peek-char peek-char-from-port write-char write-char-to-port write-string write-char-int write-u8 read-u8 write-bytevector flush-output-port port? input-port? output-port? eof-object eof-object? current-input-port current-output-port current-error-port
     vector->list list->vector vector vector-copy vector-fill! vector-map vector-for-each string->list list->string string-copy string-copy! string=? string<? string>? string<=? string>=? string-ci=? string-ci<? string-ci>? string-ci<=? string-ci>=? substring make-string string string-ref string-ref-int string-set! string-set-int! flonum->string
     char? char=? char<? char>? char<=? char>=? char-alphabetic? char-numeric? char-whitespace?
     char-upper-case? char-lower-case? char-upcase char-downcase char-ci=? char-ci<? char-ci>? char-ci<=? char-ci>=?

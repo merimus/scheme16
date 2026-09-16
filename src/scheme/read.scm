@@ -105,12 +105,49 @@
                            (loop (cons read-c acc))))))))
     (loop '())))
 
-;; Boolean Parsers
+;; Boolean & Radix Literal Parsers
+(define (parse-radix-integer str)
+  (let ((len (string-length str)))
+    (if (< len 3)
+        #f
+        (let ((r-char (char->integer (string-ref str 1))))
+          (let ((radix (cond
+                         ((or (= r-char 120) (= r-char 88)) 16) ; 'x' or 'X'
+                         ((or (= r-char 98) (= r-char 66)) 2)   ; 'b' or 'B'
+                         ((or (= r-char 111) (= r-char 79)) 8)  ; 'o' or 'O'
+                         ((or (= r-char 100) (= r-char 68)) 10) ; 'd' or 'D'
+                         (else #f))))
+            (if (not radix)
+                #f
+                (letrec ((loop (lambda (i acc sign)
+                                 (if (= i len)
+                                     (* acc sign)
+                                     (let ((val (char->integer (string-ref str i))))
+                                       (cond
+                                         ((and (= i 2) (= val 45)) ; '-'
+                                          (loop 3 0 -1))
+                                         ((and (= i 2) (= val 43)) ; '+'
+                                          (loop 3 0 1))
+                                         (else
+                                          (let ((d (cond
+                                                     ((and (>= val 48) (<= val 57)) (- val 48))
+                                                     ((and (>= val 97) (<= val 102)) (+ (- val 97) 10))
+                                                     ((and (>= val 65) (<= val 70)) (+ (- val 65) 10))
+                                                     (else -1))))
+                                            (if (and (>= d 0) (< d radix))
+                                                (loop (+ i 1) (+ (* acc radix) d) sign)
+                                                #f)))))))))
+                  (loop 2 0 1))))))))
+
 (define (parse-boolean str)
   (cond
     ((or (string=? str "#t") (string=? str "#true")) #t)
     ((or (string=? str "#f") (string=? str "#false")) #f)
-    (else #f)))
+    (else
+     (let ((rad-val (parse-radix-integer str)))
+       (if rad-val
+           rad-val
+           #f)))))
 
 ;; Numeric helper: Digit char to int
 (define (digit-char->integer c)

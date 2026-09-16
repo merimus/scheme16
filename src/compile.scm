@@ -179,19 +179,23 @@
 
 (define (main args)
   (reset-macro-env!)
-  (letrec ((parse-options (lambda (lst stats? files)
+  (letrec ((parse-options (lambda (lst stats? emit-obj files)
                             (cond
                               ((null? lst)
-                               (values stats? (reverse files)))
+                               (values stats? emit-obj (reverse files)))
                               ((string=? (car lst) "--stats")
-                               (parse-options (cdr lst) #t files))
+                               (parse-options (cdr lst) #t emit-obj files))
                               ((string=? (car lst) "--profile")
-                               (parse-options (cdr lst) stats? files))
+                               (parse-options (cdr lst) stats? emit-obj files))
+                              ((string=? (car lst) "--jit")
+                               (parse-options (cdr lst) stats? 'jit files))
+                              ((and (string=? (car lst) "--emit-obj") (pair? (cdr lst)))
+                               (parse-options (cddr lst) stats? (cadr lst) files))
                               (else
-                               (parse-options (cdr lst) stats? (cons (car lst) files)))))))
+                               (parse-options (cdr lst) stats? emit-obj (cons (car lst) files)))))))
     (call-with-values
-      (lambda () (parse-options (cdr args) #f '()))
-      (lambda (stats? files)
+      (lambda () (parse-options (cdr args) #f #f '()))
+      (lambda (stats? emit-obj files)
         (when stats?
           (stats-enabled-set! #t)
           (stats-reset!))
@@ -207,7 +211,7 @@
                    (anf-ast (ast->anf optimized))
                    (analyzed (analyze-ast anf-ast))
                    (ast (closure-convert analyzed)))
-              (codegen ast (current-output-port) #f "<stdin>")
+              (codegen ast (current-output-port) #f "<stdin>" emit-obj)
               (void))
             ;; Whole-Program Library Bundling Compilation
             (begin
@@ -228,7 +232,7 @@
                                (_ (write-debug-file "build/ast-5-analyzed.scm" analyzed))
                                (ast (stats-time-pass "Pass 8: closure-convert" (lambda () (closure-convert analyzed)))))
                           (write-debug-file "build/ast.scm" ast)
-                          (stats-time-pass "Pass 9: codegen" (lambda () (codegen ast (current-output-port) #t entry-file)))
+                          (stats-time-pass "Pass 9: codegen" (lambda () (codegen ast (current-output-port) #t entry-file emit-obj)))
                           (void)))))))))
          (when stats?
            (stats-dump))))))

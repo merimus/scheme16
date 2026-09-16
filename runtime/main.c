@@ -25,6 +25,7 @@ char** global_argv = NULL;
 #define MAX_DYNAMIC_SO 1024
 uint64_t* dynamic_so_stackmaps[MAX_DYNAMIC_SO];
 uint64_t* dynamic_so_closure_maps[MAX_DYNAMIC_SO];
+intptr_t** dynamic_so_global_roots[MAX_DYNAMIC_SO];
 int dynamic_so_count = 0;
 
 intptr_t scheme_execute_repl_so(const char* so_path) {

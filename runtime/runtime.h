@@ -325,6 +325,8 @@ extern uint8_t* old_gen_space1;
 extern uint8_t* old_gen_space2;
 
 extern uint64_t* dynamic_so_stackmaps[MAX_DYNAMIC_SO];
+extern uint64_t* dynamic_so_closure_maps[MAX_DYNAMIC_SO];
+extern intptr_t** dynamic_so_global_roots[MAX_DYNAMIC_SO];
 extern int dynamic_so_count;
 
 extern uint64_t scheme_stackmaps[];
