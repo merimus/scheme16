@@ -10,6 +10,7 @@
           (scheme file)
           (scheme cxr)
           (scheme write)
+          (srfi 69)
           (scheme16 compat)
           (codegen x86-64-encode))
   (begin
@@ -62,14 +63,14 @@
     (define (make-strtab)
       (let ((buf (make-asm-buf 256)))
         (asm-buf-emit-u8! buf 0) ;; index 0 is empty string ""
-        (cons buf '())))
+        (cons buf (make-hash-table string=? string-hash))))
 
     (define (strtab-intern! st str)
       (let ((buf (car st))
-            (table (cdr st)))
-        (let ((existing (assoc str table)))
+            (ht (cdr st)))
+        (let ((existing (hash-table-ref/default ht str #f)))
           (if existing
-              (cdr existing)
+              existing
               (let ((off (asm-buf-pos buf))
                     (len (string-length str)))
                 (let loop ((i 0))
@@ -78,7 +79,7 @@
                         (asm-buf-emit-u8! buf (string-ref-int str i))
                         (loop (+ i 1)))
                       (asm-buf-emit-u8! buf 0)))
-                (set-cdr! st (cons (cons str off) table))
+                (hash-table-set! ht str off)
                 off)))))
 
     (define (strtab->bytevector st)
@@ -123,20 +124,24 @@
                 (loop (+ i 1)))
               #f))))
 
-    ;; Builds an ELF64 object file bytevector given:
-    ;; - text-bv: bytevector for .text (section 1)
-    ;; - rodata-bv: bytevector for .rodata (section 2)
-    ;; - data-bv: bytevector for .data (section 3)
-    ;; - defined-symbols: list of (name-str section-idx offset is-global? type [size])
-    ;; - text-relocs: list of (offset sym-name-str reloc-type addend)
-    ;; - rodata-relocs: list of (offset sym-name-str reloc-type addend)
-    ;; - data-relocs: list of (offset sym-name-str reloc-type addend)
-    ;; - opt-dwarf-sections: optional list (eh-frame-bv eh-frame-relocs debug-abbrev-bv debug-info-bv debug-info-relocs debug-line-bv debug-line-relocs)
+    ;; Builds a complete ELF64 relocatable object (.o) bytevector
+    ;; Sections:
+    ;;   0: NULL
+    ;;   1: .text (SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR)
+    ;;   2: .rodata (SHT_PROGBITS, SHF_ALLOC)
+    ;;   3: .data (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE)
+    ;;   [Optional DWARF 5 / CFI sections when dwarf-sections is provided]:
+    ;;   4: .eh_frame (SHT_PROGBITS, SHF_ALLOC)
+    ;;   5: .debug_abbrev (SHT_PROGBITS, 0)
+    ;;   6: .debug_info (SHT_PROGBITS, 0)
+    ;;   7: .debug_line (SHT_PROGBITS, 0)
+    ;;   followed by .symtab, .strtab, .rela.*, and .shstrtab
     (define (build-elf64-object-bytevector text-bv rodata-bv data-bv
                                            defined-symbols
-                                           text-relocs rodata-relocs data-relocs . opt-dwarf-sections)
-      (let* ((has-dwarf? (not (null? opt-dwarf-sections)))
-             (dwarf-list (if has-dwarf? (car opt-dwarf-sections) '()))
+                                           text-relocs rodata-relocs data-relocs
+                                           . opt-dwarf)
+      (let* ((has-dwarf? (and (pair? opt-dwarf) (pair? (car opt-dwarf))))
+             (dwarf-list (if has-dwarf? (car opt-dwarf) '()))
              (eh-frame-bv      (if has-dwarf? (list-ref dwarf-list 0) (make-bytevector 0 0)))
              (eh-frame-relocs  (if has-dwarf? (list-ref dwarf-list 1) '()))
              (debug-abbrev-bv  (if has-dwarf? (list-ref dwarf-list 2) (make-bytevector 0 0)))
@@ -153,7 +158,7 @@
              (rela-eh-frame-buf (make-asm-buf 256))
              (rela-debug-info-buf (make-asm-buf 512))
              (rela-debug-line-buf (make-asm-buf 256))
-             (sym-index-map '())
+             (sym-index-map (make-hash-table string=? string-hash))
              (next-sym-idx 0))
 
         (define (add-sym! name-str bind type shndx value size)
@@ -162,14 +167,14 @@
             (emit-elf64-sym! symtab-buf name-off bind type shndx value size)
             (set! next-sym-idx (+ next-sym-idx 1))
             (if (not (string=? name-str ""))
-                (set! sym-index-map (cons (cons name-str idx) sym-index-map))
+                (hash-table-set! sym-index-map name-str idx)
                 #f)
             idx))
 
         (define (lookup-or-add-sym! name-str sym-type)
-          (let ((entry (assoc name-str sym-index-map)))
-            (if entry
-                (cdr entry)
+          (let ((existing (hash-table-ref/default sym-index-map name-str #f)))
+            (if existing
+                existing
                 (add-sym! name-str STB_GLOBAL sym-type 0 0 0))))
 
         ;; 1. Symbol 0: NULL symbol

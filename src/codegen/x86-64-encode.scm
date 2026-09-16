@@ -32,6 +32,7 @@
   (import (scheme base)
           (scheme cxr)
           (scheme write)
+          (srfi 69)
           (scheme16 compat))
   (begin
     (define (void) #f)
@@ -162,22 +163,23 @@
     ;; 2. Assembler Context (Labels, Relocations, Local Patches, Source Locs)
     ;; ========================================================================
     (define-record-type asm-context-rec
-      (%make-asm-context labels relocs patches locs)
+      (%make-asm-context labels label-ht relocs patches locs)
       asm-context?
       (labels asm-context-labels set-asm-context-labels!)
+      (label-ht asm-context-label-ht set-asm-context-label-ht!)
       (relocs asm-context-relocs set-asm-context-relocs!)
       (patches asm-context-patches set-asm-context-patches!)
       (locs asm-context-locs set-asm-context-locs!))
 
     (define (make-asm-context)
-      (%make-asm-context '() '() '() '()))
+      (%make-asm-context '() (make-hash-table eq?) '() '() '()))
 
     (define (asm-context-define-label! ctx sym offset)
+      (hash-table-set! (asm-context-label-ht ctx) sym offset)
       (set-asm-context-labels! ctx (cons (cons sym offset) (asm-context-labels ctx))))
 
     (define (asm-context-lookup-label ctx sym)
-      (let ((entry (assq sym (asm-context-labels ctx))))
-        (if entry (cdr entry) #f)))
+      (hash-table-ref/default (asm-context-label-ht ctx) sym #f))
 
     (define (split-symbol-addend sym-str)
       (let ((len (string-length sym-str)))

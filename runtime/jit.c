@@ -59,12 +59,49 @@ static void* resolve_external_symbol(const char* name) {
     return addr;
 }
 
-static uintptr_t lookup_jit_sym(jit_sym_entry_t* syms, size_t count, const char* name, int* found_out) {
+static uint64_t fnv1a_str_hash(const char* s) {
+    uint64_t h = 1469598103934665603ULL;
+    while (*s) {
+        h ^= (uint8_t)(*s++);
+        h *= 1099511628211ULL;
+    }
+    return h ? h : 1;
+}
+
+typedef struct {
+    jit_sym_entry_t* syms;
+    size_t count;
+    size_t* buckets;
+    size_t mask;
+} jit_sym_table_t;
+
+static void init_jit_sym_table(jit_sym_table_t* tbl, jit_sym_entry_t* syms, size_t count) {
+    tbl->syms = syms;
+    tbl->count = count;
+    size_t cap = 16;
+    while (cap < count * 2 + 8) cap <<= 1;
+    tbl->buckets = (size_t*)calloc(cap, sizeof(size_t)); // 0 = empty, i+1 = index i
+    tbl->mask = cap - 1;
     for (size_t i = 0; i < count; i++) {
-        if (strcmp(syms[i].name, name) == 0) {
-            if (found_out) *found_out = 1;
-            return syms[i].addr;
+        uint64_t h = fnv1a_str_hash(syms[i].name);
+        size_t pos = h & tbl->mask;
+        while (tbl->buckets[pos] != 0) {
+            pos = (pos + 1) & tbl->mask;
         }
+        tbl->buckets[pos] = i + 1;
+    }
+}
+
+static uintptr_t lookup_jit_sym(jit_sym_table_t* tbl, const char* name, int* found_out) {
+    uint64_t h = fnv1a_str_hash(name);
+    size_t pos = h & tbl->mask;
+    while (tbl->buckets[pos] != 0) {
+        size_t idx = tbl->buckets[pos] - 1;
+        if (strcmp(tbl->syms[idx].name, name) == 0) {
+            if (found_out) *found_out = 1;
+            return tbl->syms[idx].addr;
+        }
+        pos = (pos + 1) & tbl->mask;
     }
     if (found_out) *found_out = 0;
     return 0;
@@ -118,7 +155,7 @@ intptr_t scheme_jit_execute_module(
         -1,
         0);
     if (region == MAP_FAILED) {
-        fprintf(stderr, "JIT Error: mmap failed for module size %zu\n", text_total + data_total);
+        perror("JIT Error: mmap failed");
         exit(1);
     }
 
@@ -126,7 +163,6 @@ intptr_t scheme_jit_execute_module(
     uint8_t* rodata_base = region + text_total;
     uint8_t* data_base = rodata_base + rodata_total;
 
-    memset(region, 0, text_total + data_total);
     memcpy(text_base, text_src, text_len);
     memcpy(rodata_base, rodata_src, rodata_len);
     memcpy(data_base, data_src, data_len);
@@ -160,6 +196,8 @@ intptr_t scheme_jit_execute_module(
         syms[idx].size = sz;
         idx++;
     }
+    jit_sym_table_t sym_tbl;
+    init_jit_sym_table(&sym_tbl, syms, num_syms);
 
     // Apply relocations
     for (intptr_t cur = reloc_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
@@ -179,7 +217,7 @@ intptr_t scheme_jit_execute_module(
                                             : (data_base + offset);
 
         int is_local = 0;
-        uintptr_t local_addr = lookup_jit_sym(syms, num_syms, sym_name, &is_local);
+        uintptr_t local_addr = lookup_jit_sym(&sym_tbl, sym_name, &is_local);
 
         if (type_code == 1) {
             // R_X86_64_64: 64-bit absolute
@@ -259,9 +297,9 @@ intptr_t scheme_jit_execute_module(
 
     // Register dynamic stackmaps, closure maps, and global roots for GC
     int has_sm = 0, has_cm = 0, has_gr = 0;
-    uintptr_t sm_addr = lookup_jit_sym(syms, num_syms, "scheme_stackmaps", &has_sm);
-    uintptr_t cm_addr = lookup_jit_sym(syms, num_syms, "scheme_closure_maps", &has_cm);
-    uintptr_t gr_addr = lookup_jit_sym(syms, num_syms, "scheme_global_roots", &has_gr);
+    uintptr_t sm_addr = lookup_jit_sym(&sym_tbl, "scheme_stackmaps", &has_sm);
+    uintptr_t cm_addr = lookup_jit_sym(&sym_tbl, "scheme_closure_maps", &has_cm);
+    uintptr_t gr_addr = lookup_jit_sym(&sym_tbl, "scheme_global_roots", &has_gr);
 
     if (has_sm && dynamic_so_count < MAX_DYNAMIC_SO) {
         dynamic_so_stackmaps[dynamic_so_count] = (uint64_t*)sm_addr;
@@ -271,7 +309,7 @@ intptr_t scheme_jit_execute_module(
     }
 
     int has_entry = 0;
-    uintptr_t entry_addr = lookup_jit_sym(syms, num_syms, "scheme_entry", &has_entry);
+    uintptr_t entry_addr = lookup_jit_sym(&sym_tbl, "scheme_entry", &has_entry);
     if (!has_entry) {
         fprintf(stderr, "JIT Error: 'scheme_entry' symbol not found in JIT module\n");
         exit(1);
@@ -280,6 +318,7 @@ intptr_t scheme_jit_execute_module(
     for (size_t i = 0; i < num_syms; i++) {
         free((void*)syms[i].name);
     }
+    free(sym_tbl.buckets);
     free(syms);
 
     intptr_t (*entry)(void*, void*) = (intptr_t (*)(void*, void*))entry_addr;
