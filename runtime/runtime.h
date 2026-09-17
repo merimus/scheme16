@@ -299,7 +299,7 @@ intptr_t forward(intptr_t val) REQUIRES(thread_table_mutex);
 void scheme_enter_blocking_call(void);
 void scheme_exit_blocking_call(void);
 void scheme_collect_garbage(void);
-void scheme_collect_garbage_major(void);
+void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex);
 int is_heap_ptr(intptr_t val);
 int is_char(intptr_t val);
 void register_thread(thread_t* t);

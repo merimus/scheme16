@@ -146,6 +146,10 @@
                            ;; In-Memory JIT Execution Backend
                            (jit-execute-from-codegen ctx main-word-count main-assembly all-lambdas-assembly
                                                      (car debug-proc-labels-box) (car subprograms-box)))
+                          ((eq? opt-emit-obj 'jit-module)
+                           ;; In-Memory JIT Module Builder (returns (list text-bv rodata-bv data-bv sym-specs all-relocs))
+                           (jit-build-module-from-codegen ctx main-word-count main-assembly all-lambdas-assembly
+                                                          (car debug-proc-labels-box) (car subprograms-box)))
                           (opt-emit-obj
                            ;; Native ELF64 Relocatable Object (.o) Backend
                            (emit-elf64-from-codegen opt-emit-obj ctx main-word-count main-assembly all-lambdas-assembly

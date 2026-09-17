@@ -644,11 +644,10 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
 intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_start, void* nursery_end) {
     intptr_t res;
     asm volatile (
-        "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
-        "movq %%fs:(%%r11), %%r11\n\t"
-        "movq %%rbx, 192(%%r11)\n\t"
-        "movq %%r12, 200(%%r11)\n\t"
-        "movq %%r13, 208(%%r11)\n\t"
+        "pushq %%rbx\n\t"
+        "pushq %%r12\n\t"
+        "pushq %%r13\n\t"
+        "pushq %%r13\n\t"
         "xorq %%rbx, %%rbx\n\t"
         "xorq %%r12, %%r12\n\t"
         "xorq %%r13, %%r13\n\t"
@@ -656,12 +655,13 @@ intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_s
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
         "movq %%r15, 176(%%r11)\n\t"
-        "movq 192(%%r11), %%rbx\n\t"
-        "movq 200(%%r11), %%r12\n\t"
-        "movq 208(%%r11), %%r13\n\t"
+        "popq %%r13\n\t"
+        "popq %%r13\n\t"
+        "popq %%r12\n\t"
+        "popq %%rbx\n\t"
         : "=a"(res), "+D"(nursery_start), "+S"(nursery_end)
-        : "r"(entry)
-        : "rcx", "rdx", "r8", "r9", "r10", "r11", "r14", "r15"
+        : "d"(entry)
+        : "rcx", "r8", "r9", "r10", "r11", "r14", "r15", "memory"
     );
     return res;
 }
@@ -676,11 +676,12 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
     
     intptr_t res;
     asm volatile (
+        "pushq %%rbx\n\t"
+        "pushq %%r12\n\t"
+        "pushq %%r13\n\t"
+        "pushq %%r13\n\t"
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
-        "movq %%rbx, 192(%%r11)\n\t"
-        "movq %%r12, 200(%%r11)\n\t"
-        "movq %%r13, 208(%%r11)\n\t"
         "movq 176(%%r11), %%r15\n\t"
         "movq 184(%%r11), %%r14\n\t"
         "xorq %%rbx, %%rbx\n\t"
@@ -690,12 +691,13 @@ intptr_t call_scheme_procedure(intptr_t proc_val) {
         "movq current_thread_descriptor@gottpoff(%%rip), %%r11\n\t"
         "movq %%fs:(%%r11), %%r11\n\t"
         "movq %%r15, 176(%%r11)\n\t"
-        "movq 192(%%r11), %%rbx\n\t"
-        "movq 200(%%r11), %%r12\n\t"
-        "movq 208(%%r11), %%r13\n\t"
+        "popq %%r13\n\t"
+        "popq %%r13\n\t"
+        "popq %%r12\n\t"
+        "popq %%rbx\n\t"
         : "=a"(res), "+r"(r10_val), "+r"(rdx_val)
         : "r"(rax_val)
-        : "rcx", "rsi", "rdi", "r8", "r9", "r11", "r14", "r15"
+        : "rcx", "rsi", "rdi", "r8", "r9", "r11", "r14", "r15", "memory"
     );
     return res;
 }
@@ -746,6 +748,16 @@ static void trace_stack_chain(thread_t* t, void** callee_frame) REQUIRES(thread_
         if (saved_rbp == t->stack_bottom || saved_rbp == NULL) {
             break;
         }
+        int is_ffi_saved = 0;
+        for (int d = 0; d < t->ffi_depth; d++) {
+            if (saved_rbp == t->ffi_saved_rbp[d]) {
+                is_ffi_saved = 1;
+                break;
+            }
+        }
+        if (is_ffi_saved) {
+            break;
+        }
         if (((uintptr_t)saved_rbp & 7) != 0 || (uintptr_t)saved_rbp < 0x1000) {
             break;
         }
@@ -755,6 +767,7 @@ static void trace_stack_chain(thread_t* t, void** callee_frame) REQUIRES(thread_
 }
 
 void trace_stack_for_thread(thread_t* t, void* rbp_val) REQUIRES(thread_table_mutex) {
+    if (t->stack_bottom == NULL) return;
     void* fake_frame[2];
     void** callee_frame;
     if (t->blocking_c_call_return_address) {
@@ -804,16 +817,14 @@ void refresh_nursery_registers(thread_t* self) {
     self->nursery_end_effective = nursery_end_effective;
 }
 
-static uint64_t gc_calculate_total_nursery_bytes(void) {
+static uint64_t gc_calculate_total_nursery_bytes(void) REQUIRES(thread_table_mutex) {
     uint64_t total_nursery_size = 0;
-    scheme_rt_mutex_lock(&thread_table_mutex);
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
         if (t && t->initialized && t->nursery_start) {
             total_nursery_size += (t->nursery_end - t->nursery_start);
         }
     }
-    scheme_rt_mutex_unlock(&thread_table_mutex);
     return total_nursery_size;
 }
 
@@ -1064,7 +1075,7 @@ static void immix_sweep_after_major_gc(void) REQUIRES(thread_table_mutex) {
     old_gen_active_free = old_gen_active_start + immix_total_allocated_bytes;
 }
 
-void scheme_collect_garbage_internal() {
+void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex) {
     struct timespec t_start, t_end;
     clock_gettime(CLOCK_MONOTONIC, &t_start);
 
@@ -1083,8 +1094,6 @@ void scheme_collect_garbage_internal() {
         fprintf(stderr, "[GC] Collection cycle started (Major=%d). Active Old Gen Free/End: %p/%p\n",
                 gc_in_major_cycle, old_gen_active_free, old_gen_active_end);
     }
-
-    suspend_all_threads();
 
     if (gc_in_major_cycle && !gc_in_compacting_resize) {
         uint64_t limit_b = immix_highest_used_block + 1;
@@ -1175,8 +1184,10 @@ void scheme_collect_garbage_internal() {
         }
     }
 
-    for (int j = 0; j < dynamic_so_count; j++) {
-        intptr_t** dyn_roots = dynamic_so_global_roots[j];
+    int dyn_so_limit = __atomic_load_n(&dynamic_so_count, __ATOMIC_ACQUIRE);
+    if (dyn_so_limit > MAX_DYNAMIC_SO) dyn_so_limit = MAX_DYNAMIC_SO;
+    for (int j = 0; j < dyn_so_limit; j++) {
+        intptr_t** dyn_roots = __atomic_load_n(&dynamic_so_global_roots[j], __ATOMIC_ACQUIRE);
         if (!dyn_roots) continue;
         intptr_t dyn_count = (intptr_t)dyn_roots[0];
         for (intptr_t i = 1; i <= dyn_count; i++) {
@@ -1323,17 +1334,13 @@ void scheme_collect_garbage_internal() {
         gc_stats_minor_time_ms += elapsed_ms;
         if (elapsed_ms > gc_stats_minor_max_ms) gc_stats_minor_max_ms = elapsed_ms;
     }
-
-    resume_all_threads();
 }
 
-void scheme_collect_garbage() {
+static int begin_gc_session(void) {
     thread_t* self = current_thread_descriptor;
     if (self) {
         scheme_rt_mutex_lock(&resume_mutex);
         if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
-            self->state = THREAD_SUSPENDED;
-
             void* rbp_val;
             void* rsp_val;
             asm("movq %%rbp, %0" : "=r"(rbp_val));
@@ -1341,19 +1348,36 @@ void scheme_collect_garbage() {
             self->saved_rbp = rbp_val;
             self->saved_rsp = rsp_val;
 
-            sem_post(&suspend_ack_sem);
+            thread_state_t expected = THREAD_SUSPEND_PENDING;
+            int need_ack = __atomic_compare_exchange_n(&self->state, &expected, THREAD_SUSPENDED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+            if (!need_ack) {
+                __atomic_store_n(&self->state, THREAD_SUSPENDED, __ATOMIC_SEQ_CST);
+            }
+            if (need_ack) {
+                sem_post(&suspend_ack_sem);
+            }
 
             while (self->state == THREAD_SUSPENDED) {
                 scheme_rt_cond_wait(&resume_cond, &resume_mutex);
             }
+            gc_pending = 0;
             scheme_rt_mutex_unlock(&resume_mutex);
 
             refresh_nursery_registers(self);
             self->last_seen_gc_cycle = gc_cycle_count;
-            return;
+            return 0;
         }
+        __atomic_store_n(&gc_in_progress, 1, __ATOMIC_SEQ_CST);
         scheme_rt_mutex_unlock(&resume_mutex);
     }
+    return 1;
+}
+
+void scheme_collect_garbage() {
+    if (!begin_gc_session()) {
+        return;
+    }
+    suspend_all_threads();
 
     uint64_t total_nursery_size = gc_calculate_total_nursery_bytes();
 
@@ -1376,12 +1400,14 @@ void scheme_collect_garbage() {
                 exit(1);
             }
         }
+        resume_all_threads();
         return;
     }
     scheme_collect_garbage_internal();
+    resume_all_threads();
 }
 
-void scheme_collect_garbage_major() {
+void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex) {
     gc_in_major_cycle = 1;
 
     uint64_t total_nursery_size = gc_calculate_total_nursery_bytes();
@@ -1447,6 +1473,11 @@ intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
     int is_major = (type != get_symbol("minor") && type != SCHEME_FALSE_VAL);
     int is_debug = (debug_val == SCHEME_TRUE_VAL);
 
+    if (!begin_gc_session()) {
+        return SCHEME_VOID_VAL;
+    }
+    suspend_all_threads();
+
     if (is_debug) {
         fprintf(stderr, "[GC-DEBUG] Manual GC Triggered: Type=%s, Debug=True\n", is_major ? "MAJOR" : "MINOR");
         uint64_t nursery_size = nursery_end - nursery_start;
@@ -1492,5 +1523,6 @@ intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
         fprintf(stderr, "[GC-DEBUG] After GC: Nursery Used: %lu/%lu B, Old Gen Used: %lu/%lu B\n", 
                 (unsigned long)nursery_used, (unsigned long)nursery_size, (unsigned long)old_gen_used, (unsigned long)old_gen_total);
     }
+    resume_all_threads();
     return SCHEME_VOID_VAL;
 }

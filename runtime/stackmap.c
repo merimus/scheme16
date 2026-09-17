@@ -105,8 +105,11 @@ stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
         }
     }
     
-    for (int j = 0; j < dynamic_so_count; j++) {
-        uint64_t* maps = dynamic_so_stackmaps[j];
+    int dyn_count = __atomic_load_n(&dynamic_so_count, __ATOMIC_ACQUIRE);
+    if (dyn_count > MAX_DYNAMIC_SO) dyn_count = MAX_DYNAMIC_SO;
+    for (int j = 0; j < dyn_count; j++) {
+        uint64_t* maps = __atomic_load_n(&dynamic_so_stackmaps[j], __ATOMIC_ACQUIRE);
+        if (!maps) continue;
         uint64_t dynamic_count = maps[0];
         stackmap_entry_t* d_entries = (stackmap_entry_t*)&maps[1];
         for (uint64_t i = 0; i < dynamic_count; i++) {

@@ -90,7 +90,11 @@ __attribute__((noinline)) void check_gc_pending() {
     }
     if (gc_pending || self->state == THREAD_SUSPEND_PENDING) {
         gc_pending = 0;
-        self->state = THREAD_SUSPENDED;
+        thread_state_t expected = THREAD_SUSPEND_PENDING;
+        int need_ack = __atomic_compare_exchange_n(&self->state, &expected, THREAD_SUSPENDED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+        if (!need_ack) {
+            __atomic_store_n(&self->state, THREAD_SUSPENDED, __ATOMIC_SEQ_CST);
+        }
         
         // Capture register context
         void* rbp_val;
@@ -100,7 +104,9 @@ __attribute__((noinline)) void check_gc_pending() {
         self->saved_rbp = rbp_val;
         self->saved_rsp = rsp_val;
         
-        sem_post(&suspend_ack_sem);
+        if (need_ack) {
+            sem_post(&suspend_ack_sem);
+        }
         
         while (self->state == THREAD_SUSPENDED) {
             scheme_rt_cond_wait(&resume_cond, &resume_mutex);
@@ -188,9 +194,10 @@ __attribute__((noinline)) void scheme_exit_blocking_call() {
 }
 
 void suspend_all_threads() {
+    scheme_rt_mutex_lock(&thread_table_mutex);
+    scheme_rt_mutex_lock(&resume_mutex);
     __atomic_store_n(&gc_in_progress, 1, __ATOMIC_SEQ_CST);
     
-    scheme_rt_mutex_lock(&thread_table_mutex);
     int targets = 0;
     thread_t* self = current_thread_descriptor;
     for (int i = 0; i < active_thread_count; i++) {
@@ -205,6 +212,7 @@ void suspend_all_threads() {
             }
         }
     }
+    scheme_rt_mutex_unlock(&resume_mutex);
     
     for (int i = 0; i < targets; i++) {
         sem_wait(&suspend_ack_sem);
@@ -282,6 +290,10 @@ void* scheme_thread_entry(void* arg) {
     __atomic_store_n(&self->state, THREAD_RUNNING, __ATOMIC_SEQ_CST);
     
     self->result = call_scheme_procedure(self->thunk);
+    self->stack_bottom = NULL;
+    self->last_scheme_rbp = NULL;
+    self->blocking_c_call_return_address = NULL;
+    scheme_collect_garbage();
     
     // Atomically transition to THREAD_TERMINATED to prevent GC race deadlocks
     while (1) {

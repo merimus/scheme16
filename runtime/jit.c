@@ -1,5 +1,6 @@
 #include "runtime.h"
 #include "gc.h"
+#include "threads.h"
 #include "jit.h"
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -101,7 +102,8 @@ static void init_jit_sym_table(jit_sym_table_t* tbl, jit_sym_entry_t* syms, size
     tbl->count = count;
     size_t cap = 16;
     while (cap < count * 2 + 8) cap <<= 1;
-    tbl->buckets = (size_t*)calloc(cap, sizeof(size_t)); // 0 = empty, i+1 = index i
+    size_t buckets_bytes = ((cap * sizeof(size_t)) + 4095) & ~4095ULL;
+    tbl->buckets = (size_t*)mmap(NULL, buckets_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     tbl->mask = cap - 1;
     for (size_t i = 0; i < count; i++) {
         uint64_t h = fnv1a_str_hash(syms[i].name);
@@ -192,9 +194,10 @@ intptr_t scheme_jit_execute_module(
     size_t next_got_off = got_offset_in_rodata;
 
     // Populate symbol table
-    jit_sym_entry_t* syms = (jit_sym_entry_t*)malloc(sizeof(jit_sym_entry_t) * (num_syms + 1));
+    size_t syms_bytes = ((sizeof(jit_sym_entry_t) * (num_syms + 1)) + 4095) & ~4095ULL;
+    jit_sym_entry_t* syms = (jit_sym_entry_t*)mmap(NULL, syms_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     size_t idx = 0;
-    for (intptr_t cur = sym_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
+    for (intptr_t cur = sym_list; cur != SCHEME_NIL_VAL && idx < num_syms; cur = pair_cdr(cur)) {
         intptr_t entry = pair_car(cur);
         const char* name = scheme_str_ptr(pair_car(entry));
         intptr_t r1 = pair_cdr(entry);
@@ -210,7 +213,7 @@ intptr_t scheme_jit_execute_module(
         uintptr_t base = (sec_idx == 1) ? (uintptr_t)text_base
                        : (sec_idx == 2) ? (uintptr_t)rodata_base
                                         : (uintptr_t)data_base;
-        syms[idx].name = strdup(name);
+        syms[idx].name = name;
         syms[idx].addr = base + offset;
         syms[idx].sec_idx = sec_idx;
         syms[idx].type = type;
@@ -218,7 +221,7 @@ intptr_t scheme_jit_execute_module(
         idx++;
     }
     jit_sym_table_t sym_tbl;
-    init_jit_sym_table(&sym_tbl, syms, num_syms);
+    init_jit_sym_table(&sym_tbl, syms, idx);
 
     // Apply relocations
     for (intptr_t cur = reloc_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
@@ -323,12 +326,14 @@ intptr_t scheme_jit_execute_module(
     uintptr_t gr_addr = lookup_jit_sym(&sym_tbl, "scheme_global_roots", &has_gr);
 
     int dynamic_idx = -1;
-    if (has_sm && dynamic_so_count < MAX_DYNAMIC_SO) {
-        dynamic_idx = dynamic_so_count;
-        dynamic_so_stackmaps[dynamic_so_count] = (uint64_t*)sm_addr;
-        dynamic_so_closure_maps[dynamic_so_count] = has_cm ? (uint64_t*)cm_addr : NULL;
-        dynamic_so_global_roots[dynamic_so_count] = has_gr ? (intptr_t**)gr_addr : NULL;
-        dynamic_so_count++;
+    if (has_sm) {
+        int slot = __atomic_fetch_add(&dynamic_so_count, 1, __ATOMIC_ACQ_REL);
+        if (slot < MAX_DYNAMIC_SO) {
+            dynamic_idx = slot;
+            __atomic_store_n(&dynamic_so_stackmaps[slot], (uint64_t*)sm_addr, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_closure_maps[slot], has_cm ? (uint64_t*)cm_addr : NULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_global_roots[slot], has_gr ? (intptr_t**)gr_addr : NULL, __ATOMIC_RELEASE);
+        }
     }
 
     int has_entry = 0;
@@ -338,11 +343,14 @@ intptr_t scheme_jit_execute_module(
         exit(1);
     }
 
-    for (size_t i = 0; i < num_syms; i++) {
-        free((void*)syms[i].name);
+    size_t buckets_bytes = (((sym_tbl.mask + 1) * sizeof(size_t)) + 4095) & ~4095ULL;
+    munmap(sym_tbl.buckets, buckets_bytes);
+    munmap(syms, syms_bytes);
+
+    if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST) || gc_pending) {
+        scheme_enter_blocking_call();
+        scheme_exit_blocking_call();
     }
-    free(sym_tbl.buckets);
-    free(syms);
 
     intptr_t (*entry)(void*, void*) = (intptr_t (*)(void*, void*))entry_addr;
     thread_t* self = current_thread_descriptor;
@@ -374,7 +382,7 @@ intptr_t scheme_jit_execute_module(
         int is_closure = ((result & 7) == 1) &&
                          ((GET_OBJECT_HEADER(result) & HEAP_TYPE_MASK) == TYPE_CLOSURE);
         if (!is_closure) {
-            dynamic_so_global_roots[dynamic_idx] = NULL;
+            __atomic_store_n(&dynamic_so_global_roots[dynamic_idx], NULL, __ATOMIC_RELEASE);
         }
     }
 

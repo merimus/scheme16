@@ -86,9 +86,9 @@ void refresh_nursery_registers(thread_t* self);
 
 // Stack tracing & collector entry points
 void trace_stack_for_thread(thread_t* t, void* rbp_val);
-void scheme_collect_garbage_internal(void);
+void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex);
 void scheme_collect_garbage(void);
-void scheme_collect_garbage_major(void);
+void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex);
 intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val);
 
 // Exception & dynamic wind handlers

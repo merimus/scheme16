@@ -4,6 +4,7 @@
 (define-library (codegen emit-elf)
   (export emit-elf64-from-codegen
           codegen->memory-module
+          jit-build-module-from-codegen
           jit-execute-from-codegen)
   (import (scheme base)
           (scheme file)
@@ -407,8 +408,8 @@
                                  text-relocs rodata-relocs data-relocs
                                  dwarf-sections)))
 
-    ;; In-memory JIT Execution Engine
-    (define (jit-execute-from-codegen ctx main-word-count main-assembly all-lambdas-assembly debug-proc-labels subprograms)
+    ;; In-memory JIT Module Builder (returns (list text-bv rodata-bv data-bv sym-specs all-relocs))
+    (define (jit-build-module-from-codegen ctx main-word-count main-assembly all-lambdas-assembly debug-proc-labels subprograms)
       (let* ((mod (codegen->memory-module ctx main-word-count main-assembly all-lambdas-assembly debug-proc-labels subprograms))
              (text-bv (list-ref mod 0))
              (rodata-bv (list-ref mod 1))
@@ -424,5 +425,15 @@
              (all-relocs (append (tag-relocs 1 text-relocs)
                                  (tag-relocs 2 rodata-relocs)
                                  (tag-relocs 3 data-relocs))))
-        (%jit-execute-module text-bv rodata-bv data-bv sym-specs all-relocs)))))
+        (list text-bv rodata-bv data-bv sym-specs all-relocs)))
+
+    ;; In-memory JIT Execution Engine
+    (define (jit-execute-from-codegen ctx main-word-count main-assembly all-lambdas-assembly debug-proc-labels subprograms)
+      (let ((mod (jit-build-module-from-codegen ctx main-word-count main-assembly all-lambdas-assembly debug-proc-labels subprograms)))
+        (%jit-execute-module (list-ref mod 0)
+                             (list-ref mod 1)
+                             (list-ref mod 2)
+                             (list-ref mod 3)
+                             (list-ref mod 4))))))
+
 
