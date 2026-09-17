@@ -15,12 +15,23 @@ scheme_rt_mutex_t resume_mutex = SCHEME_RT_MUTEX_INITIALIZER;
 pthread_cond_t resume_cond = PTHREAD_COND_INITIALIZER;
 volatile int gc_in_progress = 0;
 
+static int next_thread_index = 0;
+
 void register_thread(thread_t* t) {
     scheme_enter_blocking_call();
     scheme_rt_mutex_lock(&thread_table_mutex);
     if (active_thread_count >= MAX_THREADS) {
         fprintf(stderr, "Fatal Error: Maximum thread limit exceeded!\n");
         exit(1);
+    }
+    if (t == &main_thread) {
+        t->thread_index = 0;
+        strncpy(t->active_task_label, "main", sizeof(t->active_task_label) - 1);
+        strncpy(t->active_phase_label, "coord", sizeof(t->active_phase_label) - 1);
+    } else if (t->thread_index == 0) {
+        t->thread_index = ++next_thread_index;
+        snprintf(t->active_task_label, sizeof(t->active_task_label), "worker-%d", t->thread_index);
+        strncpy(t->active_phase_label, "idle", sizeof(t->active_phase_label) - 1);
     }
     active_threads[active_thread_count++] = t;
     scheme_rt_mutex_unlock(&thread_table_mutex);

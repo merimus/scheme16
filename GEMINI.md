@@ -473,4 +473,60 @@ Or as part of the fast dev suite:
 make dev-test
 ```
 
+---
+
+## 29. Multithreaded GC & Per-Thread Nursery Visualization
+
+Scheme16 includes a built-in telemetry tracer (`SCHEME16_GC_TRACE`) and an interactive HTML5/Perfetto visualization generator (`tools/gc_visualize.py`) to inspect the concurrent behavior of the shared Immix Old Generation heap and every native thread's private nursery (`%r15` bump-pointer allocator) during a run.
+
+For the complete reference manual, see [docs/gc_visualization.md](file:///usr/local/google/home/merimus/gemini/scheme16/docs/gc_visualization.md).
+
+### 1. Visualizing Parallel R7RS Benchmarks (`make gc-viz-r7rs` & `make gc-viz-jit`)
+
+ Two Makefile targets are provided to trace and visualize the R7RS benchmark suite executing in parallel across 8 worker threads (`T1..T8`) and the main coordinator thread (`T0`):
+
+- **Two-Stage Pre-Compiled Parallel Benchmark Run (`make gc-viz-r7rs`)**:
+  Pre-compiles the R7RS benchmarks into native closures in Stage 1, triggers a Major GC (`EXEC_PHASE_START` marker) to sweep compiler AST/LIR garbage, and then runs the pure compiled benchmark kernels in parallel across 8 threads in Stage 2:
+  ```bash
+  # Run all 57 R7RS benchmarks in parallel:
+  make gc-viz-r7rs
+
+  # Or run a specific subset of benchmarks across 8 threads:
+  make gc-viz-r7rs ARGS="paraffins earley gcbench nboyer sboyer peval dynamic browse"
+  ```
+  Outputs:
+  - Interactive HTML5 Dashboard: `build/gc-visualization-r7rs.html`
+  - Chrome / Perfetto Trace: `build/gc-perfetto-r7rs.json`
+
+- **Concurrent JIT Compile + Run (`make gc-viz-jit`)**:
+  Traces both `jit-eval` compilation and benchmark execution interleaved across 8 worker threads:
+  ```bash
+  make gc-viz-jit ARGS="paraffins earley gcbench nboyer sboyer peval dynamic browse"
+  ```
+  Outputs:
+  - Interactive HTML5 Dashboard: `build/gc-visualization.html`
+  - Chrome / Perfetto Trace: `build/gc-perfetto.json`
+
+### 2. Tracing Any Compiled Scheme16 Binary
+
+Set `SCHEME16_GC_TRACE=<output.jsonl>` when running any compiled Scheme16 executable:
+```bash
+SCHEME16_GC_TRACE=build/my_trace.jsonl \
+SCHEME16_GC_TRACE_SAMPLE_MS=15 \
+SCHEME16_NURSERY_SIZE=33554432 \
+SCHEME16_OLD_GEN_SIZE=536870912 \
+./build/my_program
+
+python3 tools/gc_visualize.py \
+  --trace build/my_trace.jsonl \
+  --html build/my_gc_viz.html \
+  --perfetto build/my_gc_perfetto.json
+```
+
+### 3. Automated Verification Test
+```bash
+./tests/test-gc-trace.sh
+```
+
+
 

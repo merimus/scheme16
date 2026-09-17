@@ -101,6 +101,11 @@ intptr_t scheme_get_current_handler(void);
 intptr_t scheme_get_active_winds(void);
 void scheme_set_active_winds(intptr_t winds);
 
+// GC Visualization & Telemetry Trace Engine
+void gc_trace_init(void);
+void gc_trace_shutdown(void);
+intptr_t scheme_gc_trace_phase(intptr_t worker_id_val, intptr_t bench_str_val, intptr_t phase_str_val);
+
 // Continuation capture & restoration
 intptr_t scheme_capture_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr, uint64_t asid);
 intptr_t scheme_capture_downward_continuation(intptr_t* scheme_rbp, intptr_t* scheme_rsp, intptr_t ret_addr, uint64_t asid);

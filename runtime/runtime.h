@@ -236,6 +236,11 @@ typedef struct {
     int ffi_depth;
     void* ffi_entry_bottom_rbp[16];
     intptr_t entry_frame_size;
+    int thread_index;
+    char active_task_label[64];
+    char active_phase_label[32];
+    uint64_t nursery_used_at_gc_start;
+    uint64_t nursery_cap_at_gc_start;
 } thread_t;
 
 _Static_assert(offsetof(thread_t, last_scheme_rbp) == 96, "thread_t.last_scheme_rbp offset must be 96");

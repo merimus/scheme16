@@ -74,8 +74,14 @@
               (loop (cdr l) acc)
               (loop (cdr l) (cons f acc)))))))
 
+(define (trace-phase! worker-id bench-name phase-str)
+  (%foreign-call "scheme_gc_trace_phase"
+                 '(scheme-val scheme-val scheme-val)
+                 'scheme-val
+                 worker-id bench-name phase-str))
+
 ;; Construct the self-contained S-expression program for `jit-eval`
-(define (build-jit-benchmark-expr bench-name)
+(define (build-jit-benchmark-expr worker-id bench-name)
   (mutex-lock! io-mutex)
   (let* ((prelude-path "r7rs-benchmarks/src/Scheme16-prelude.scm")
          (src-path (string-append "r7rs-benchmarks/src/" bench-name ".scm"))
@@ -91,6 +97,10 @@
                (lambda (v i)
                  ((vector-ref v i) x))))
             (define (run-r7rs-benchmark name count thunk ok?)
+              (%foreign-call "scheme_gc_trace_phase"
+                             '(scheme-val scheme-val scheme-val)
+                             'scheme-val
+                             ,worker-id ,bench-name "run")
               (let* ((j/s (inexact (jiffies-per-second)))
                      (j0 (inexact (current-jiffy)))
                      (comp-secs (/ (- j0 (inexact __jit_compile_start_jiffy)) j/s)))
@@ -119,8 +129,10 @@
        ,@harness-forms)))
 
 (define (run-single-jit-benchmark worker-id bench-name)
-  (let* ((expr (build-jit-benchmark-expr bench-name))
+  (trace-phase! worker-id bench-name "compile")
+  (let* ((expr (build-jit-benchmark-expr worker-id bench-name))
          (res (jit-eval expr))
+         (_ (trace-phase! worker-id "idle" "idle"))
          (full-name (if (and (pair? res) (string? (car res))) (car res) bench-name))
          (count (if (and (pair? res) (pair? (cdr res))) (cadr res) 0))
          (compile-secs (if (and (pair? res) (pair? (cdr res)) (pair? (cddr res)))
@@ -214,6 +226,81 @@
                  out))
       (close-output-port out))))
 
+(define (build-precompiled-benchmark-expr bench-name)
+  (mutex-lock! io-mutex)
+  (let* ((prelude-path "r7rs-benchmarks/src/Scheme16-prelude.scm")
+         (src-path (string-append "r7rs-benchmarks/src/" bench-name ".scm"))
+         (input-path (string-append "r7rs-benchmarks/inputs/" bench-name ".input"))
+         (prelude-forms (read-file prelude-path))
+         (bench-forms (strip-top-imports (read-file src-path)))
+         (harness-forms
+          `((define (hide r x)
+              (call-with-values
+               (lambda ()
+                 (values (vector values (lambda (x) x))
+                         (if (< r 100) 0 1)))
+               (lambda (v i)
+                 ((vector-ref v i) x))))
+            (define (run-r7rs-benchmark name count thunk ok?)
+              (let* ((j/s (inexact (jiffies-per-second)))
+                     (j0 (inexact (current-jiffy))))
+                (let loop ((i 0)
+                           (result #f))
+                  (cond ((< i count)
+                         (loop (+ i 1) (thunk)))
+                        ((ok? result)
+                         (let* ((j1 (inexact (current-jiffy)))
+                                (run-secs (/ (- j1 j0) j/s)))
+                           (list name count 0.0 run-secs #t)))
+                        (else
+                         (let* ((j1 (inexact (current-jiffy)))
+                                (run-secs (/ (- j1 j0) j/s)))
+                           (list name count 0.0 run-secs #f)))))))
+            (lambda (worker-id)
+              (%foreign-call "scheme_gc_trace_phase"
+                             '(scheme-val scheme-val scheme-val)
+                             'scheme-val
+                             worker-id ,bench-name "run")
+              (with-input-from-file ,input-path
+                (lambda ()
+                  (parameterize ((current-output-port (open-output-string)))
+                    (run-benchmark))))))))
+    (mutex-unlock! io-mutex)
+    `(begin
+       (import (scheme base) (scheme file) (scheme cxr) (scheme char)
+               (scheme inexact) (scheme complex) (scheme read) (scheme write) (scheme time))
+       ,@prelude-forms
+       ,@bench-forms
+       ,@harness-forms)))
+
+(define (precompile-single-benchmark worker-id bench-name)
+  (trace-phase! worker-id bench-name "precompile")
+  (let* ((j/s (inexact (jiffies-per-second)))
+         (j0 (inexact (current-jiffy)))
+         (expr (build-precompiled-benchmark-expr bench-name))
+         (proc (jit-eval expr))
+         (j1 (inexact (current-jiffy)))
+         (comp-secs (/ (- j1 j0) j/s)))
+    (begin
+      (trace-phase! worker-id "idle" "idle")
+      (cons proc comp-secs))))
+
+(define (run-precompiled-benchmark worker-id bench-name proc comp-secs)
+  (let* ((res (proc worker-id))
+         (_ (trace-phase! worker-id "idle" "idle"))
+         (full-name (if (and (pair? res) (string? (car res))) (car res) bench-name))
+         (count (if (and (pair? res) (pair? (cdr res))) (cadr res) 0))
+         (run-secs (if (and (pair? res) (pair? (cdr res)) (pair? (cddr res)) (pair? (cdddr res)))
+                       (inexact (cadddr res))
+                       0.0))
+         (passed? (if (and (pair? res) (pair? (cdr res)) (pair? (cddr res)) (pair? (cdddr res)) (pair? (cddddr res)))
+                      (car (cddddr res))
+                      #f))
+         (total-secs (+ comp-secs run-secs))
+         (cur-rss-kb (get-current-rss-kb))
+         (peak-rss-kb (get-peak-rss-kb)))
+    (list bench-name full-name count comp-secs run-secs total-secs cur-rss-kb peak-rss-kb passed? worker-id)))
+
 (define (make-indexed-queue lst)
   (let loop ((l lst) (i 0) (acc '()))
     (if (null? l)
@@ -222,13 +309,55 @@
 
 (define (main)
   (let* ((raw-args (cdr (command-line)))
-         (benchmarks (cond ((null? raw-args) default-benchmarks)
-                           ((string=? (car raw-args) "--all") all-r7rs-benchmarks)
-                           (else raw-args)))
+         (precompile-mode? (and (pair? raw-args) (string=? (car raw-args) "--precompile")))
+         (filtered-args (if precompile-mode? (cdr raw-args) raw-args))
+         (benchmarks (cond ((null? filtered-args) default-benchmarks)
+                           ((string=? (car filtered-args) "--all") all-r7rs-benchmarks)
+                           (else filtered-args)))
          (total-count (length benchmarks))
          (num-workers (min max-parallel-threads total-count))
          (queue-box (cons (make-indexed-queue benchmarks) '()))
+         (precompiled-vec (make-vector total-count #f))
          (results-vec (make-vector total-count #f)))
+    (begin
+      (when precompile-mode?
+        (display "======================================================================================================================\n")
+        (display (string-append "  Stage 1: Parallel Pre-Compilation of " (number->string total-count)
+                                " R7RS Benchmarks across " (number->string num-workers) " Threads...\n"))
+        (display "======================================================================================================================\n")
+        (flush-output-port (current-output-port))
+        (trace-phase! 0 "PRECOMPILE_START" "marker")
+        (let ((comp-workers
+               (let spawn-comp ((wid 1) (acc '()))
+                 (if (> wid num-workers)
+                     (reverse acc)
+                     (let ((thr (make-thread
+                                 (lambda ()
+                                   (let comp-loop ()
+                                     (mutex-lock! queue-mutex)
+                                     (let ((q (car queue-box)))
+                                       (if (null? q)
+                                           (begin
+                                             (mutex-unlock! queue-mutex)
+                                             #t)
+                                           (let ((item (car q)))
+                                             (set-car! queue-box (cdr q))
+                                             (mutex-unlock! queue-mutex)
+                                             (let* ((idx (car item))
+                                                    (bench-name (cdr item))
+                                                    (compiled-pair (precompile-single-benchmark wid bench-name)))
+                                               (begin
+                                                 (mutex-lock! print-mutex)
+                                                 (vector-set! precompiled-vec idx compiled-pair)
+                                                 (mutex-unlock! print-mutex)
+                                                 (comp-loop)))))))))))
+                       (thread-start! thr)
+                       (spawn-comp (+ wid 1) (cons thr acc)))))))
+          (begin
+            (for-each thread-join! comp-workers)
+            (collect-garbage 'major)
+            (trace-phase! 0 "EXEC_PHASE_START" "marker")
+            (set-car! queue-box (make-indexed-queue benchmarks)))))
 
     (display "======================================================================================================================\n")
     (display (string-append "          Scheme16 Multithreaded In-Memory JIT (`jit-eval`) Benchmark Suite Runner ("
@@ -273,7 +402,10 @@
                                           (mutex-unlock! queue-mutex)
                                           (let* ((idx (car item))
                                                  (bench-name (cdr item))
-                                                 (row (run-single-jit-benchmark wid bench-name)))
+                                                 (row (if precompile-mode?
+                                                          (let ((cp (vector-ref precompiled-vec idx)))
+                                                            (run-precompiled-benchmark wid bench-name (car cp) (cdr cp)))
+                                                          (run-single-jit-benchmark wid bench-name))))
                                             (begin
                                               (mutex-lock! print-mutex)
                                               (vector-set! results-vec idx row)
@@ -364,6 +496,6 @@
                           (+ total-compile c-secs)
                           (+ total-run r-secs)
                           (+ total-cpu t-secs)
-                          (if ok? (+ pass-count 1) pass-count))))))))))
+                          (if ok? (+ pass-count 1) pass-count)))))))))))
 
 (main)

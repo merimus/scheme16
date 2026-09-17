@@ -556,3 +556,21 @@ jit-benchmark: build/jit-bench-driver
 	rm -rf outputs inputs; \
 	exit $$status
 
+gc-viz-jit: build/jit-bench-driver
+	@ln -sfn r7rs-benchmarks/inputs inputs
+	@mkdir -p outputs build
+	SCHEME16_GC_TRACE=build/gc_trace_jit.jsonl SCHEME16_GC_TRACE_SAMPLE_MS=15 SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=33554432 ./build/jit-bench-driver $(ARGS); \
+	status=$$?; \
+	rm -rf outputs inputs; \
+	python3 tools/gc_visualize.py --trace build/gc_trace_jit.jsonl --html build/gc-visualization.html --perfetto build/gc-perfetto.json; \
+	exit $$status
+
+gc-viz-r7rs: build/jit-bench-driver
+	@ln -sfn r7rs-benchmarks/inputs inputs
+	@mkdir -p outputs build
+	SCHEME16_GC_TRACE=build/gc_trace_r7rs.jsonl SCHEME16_GC_TRACE_SAMPLE_MS=15 SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=33554432 ./build/jit-bench-driver --precompile $(ARGS); \
+	status=$$?; \
+	rm -rf outputs inputs; \
+	python3 tools/gc_visualize.py --trace build/gc_trace_r7rs.jsonl --html build/gc-visualization-r7rs.html --perfetto build/gc-perfetto-r7rs.json; \
+	exit $$status
+

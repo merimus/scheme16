@@ -76,6 +76,7 @@ void report_call_error(intptr_t val, int error_id) {
 }
 
 void scheme_runtime_cleanup(void) {
+    gc_trace_shutdown();
     gc_print_stats_summary();
     cleanup_all_native_handles();
     if (remembered_set) {
@@ -201,12 +202,13 @@ int main(int argc, char** argv) {
     extern void sigusr1_handler(int sig, siginfo_t* info, void* context);
     struct sigaction sa;
     sa.sa_sigaction = sigusr1_handler;
-    sa.sa_flags = SA_SIGINFO;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
     sigemptyset(&sa.sa_mask);
     if (sigaction(SIGUSR1, &sa, NULL) != 0) {
         perror("Failed to set up SIGUSR1 handler");
         return 1;
     }
+    gc_trace_init();
 
     extern void sigsegv_handler(int sig, siginfo_t* info, void* context);
     struct sigaction sa_segv;
