@@ -53,18 +53,26 @@
         str
         (string-append (make-string (- width len) #\space) str))))
 
-(define default-benchmarks
-  '("fib" "tak" "cpstak" "ack" "sum" "sumfp"
-    "diviter" "divrec" "primes" "nqueens"
-    "takl" "destruc" "deriv" "triangl" "quicksort"))
-
 (define all-r7rs-benchmarks
-  '("browse" "deriv" "destruc" "diviter" "divrec" "puzzle" "triangl" "tak" "takl" "ntakl" "cpstak" "ctak"
-    "fib" "fibc" "fibfp" "sum" "sumfp" "fft" "mbrot" "mbrotZ" "nucleic" "pi" "pnpoly" "ray" "simplex"
-    "ack" "array1" "string" "sum1" "cat" "tail" "wc" "read1"
-    "compiler" "conform" "dynamic" "earley" "graphs" "lattice" "matrix" "maze" "mazefun" "nqueens" "paraffins" "parsing" "peval" "primes" "quicksort" "scheme" "slatex" "chudnovsky"
-    "nboyer" "sboyer" "gcbench" "mperm"
-    "equal" "bv2string"))
+  '("mbrotZ" "pnpoly" "lattice" "slatex" "parsing" "mperm" "ray" "nucleic"
+    "simplex" "dynamic" "graphs" "nqueens" "paraffins" "ack" "cpstak" "gcbench"
+    "sum" "scheme" "array1" "takl" "fib" "earley" "fibfp" "destruc"
+    "ntakl" "mazefun" "cat" "nboyer" "read1" "quicksort" "conform" "matrix"
+    "deriv" "peval" "compiler" "tak" "divrec" "triangl" "mbrot" "maze"
+    "puzzle" "sum1" "wc" "browse" "sboyer" "equal" "diviter" "fft"
+    "bv2string" "pi" "fibc" "primes" "sumfp" "tail" "ctak" "chudnovsky"
+    "string"))
+
+(define default-benchmarks all-r7rs-benchmarks)
+
+(define (strip-top-imports forms)
+  (let loop ((l forms) (acc '()))
+    (if (null? l)
+        (reverse acc)
+        (let ((f (car l)))
+          (if (and (pair? f) (eq? (car f) 'import))
+              (loop (cdr l) acc)
+              (loop (cdr l) (cons f acc)))))))
 
 ;; Construct the self-contained S-expression program for `jit-eval`
 (define (build-jit-benchmark-expr bench-name)
@@ -73,7 +81,7 @@
          (src-path (string-append "r7rs-benchmarks/src/" bench-name ".scm"))
          (input-path (string-append "r7rs-benchmarks/inputs/" bench-name ".input"))
          (prelude-forms (read-file prelude-path))
-         (bench-forms (read-file src-path))
+         (bench-forms (strip-top-imports (read-file src-path)))
          (harness-forms
           `((define (hide r x)
               (call-with-values
@@ -100,10 +108,12 @@
                            (list name count comp-secs run-secs #f)))))))
             (with-input-from-file ,input-path
               (lambda ()
-                (run-benchmark))))))
+                (parameterize ((current-output-port (open-output-string)))
+                  (run-benchmark)))))))
     (mutex-unlock! io-mutex)
     `(begin
-       (import (scheme base) (scheme file) (scheme read) (scheme write) (scheme time))
+       (import (scheme base) (scheme file) (scheme cxr) (scheme char)
+               (scheme inexact) (scheme complex) (scheme read) (scheme write) (scheme time))
        ,@prelude-forms
        ,@bench-forms
        ,@harness-forms)))

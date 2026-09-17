@@ -368,7 +368,12 @@ intptr_t scheme_thread_make(intptr_t thunk, uint64_t asid) {
 
 intptr_t scheme_thread_start(intptr_t thread_obj) {
     thread_t* t = *(thread_t**)UNTAG_HEAP_PTR(thread_obj);
-    if (pthread_create(&t->sys_thread, NULL, scheme_thread_entry, t) != 0) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 64 * 1024 * 1024);
+    int rc = pthread_create(&t->sys_thread, &attr, scheme_thread_entry, t);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
         fprintf(stderr, "Fatal Error: Failed to create pthread!\n");
         exit(1);
     }

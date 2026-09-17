@@ -522,6 +522,7 @@ benchmark: $(BENCHMARK_TARGETS)
 	@for log in build/bench_*.log; do \
 		grep "\+!CSVLINE\!\+" "$$log" >> r7rs-benchmarks/results.Scheme16 2>/dev/null || true; \
 	done
+	@rm -rf r7rs-benchmarks/outputs/*
 	@python3 tools/report_benchmark_deltas.py
 
 test-lir-unit:
@@ -530,7 +531,7 @@ test-lir-unit:
 	$(GOSH) -Isrc tests/test-ast-lir-floats.scm
 
 clean:
-	rm -rf build/
+	rm -rf build/ outputs/ inputs r7rs-benchmarks/outputs/*
 
 clean-all: clean
 	rm -rf .bin/
@@ -548,5 +549,10 @@ build/jit-bench-driver: build/runtime_standalone.o build/jit-bench-driver.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 jit-benchmark: build/jit-bench-driver
-	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=67108864 ./build/jit-bench-driver $(ARGS)
+	@ln -sfn r7rs-benchmarks/inputs inputs
+	@mkdir -p outputs
+	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=67108864 ./build/jit-bench-driver $(ARGS); \
+	status=$$?; \
+	rm -rf outputs inputs; \
+	exit $$status
 
