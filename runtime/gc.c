@@ -85,6 +85,30 @@ static void gc_push_scan_worklist(uint8_t* hdr_addr) {
     gc_scan_worklist[gc_scan_worklist_count++] = hdr_addr;
 }
 
+static pthread_mutex_t immix_alloc_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int active_local_minor_gcs = 0;
+static pthread_cond_t local_gc_done_cond = PTHREAD_COND_INITIALIZER;
+
+static void gc_reset_all_thread_tlabs(void) REQUIRES(thread_table_mutex) {
+    main_thread.immix_local_block = 0;
+    main_thread.immix_local_cursor = NULL;
+    main_thread.immix_local_limit = NULL;
+    main_thread.immix_local_overflow_block = 0;
+    main_thread.immix_local_overflow_cursor = NULL;
+    main_thread.immix_local_overflow_limit = NULL;
+    for (int i = 0; i < active_thread_count; i++) {
+        thread_t* t = active_threads[i];
+        if (t) {
+            t->immix_local_block = 0;
+            t->immix_local_cursor = NULL;
+            t->immix_local_limit = NULL;
+            t->immix_local_overflow_block = 0;
+            t->immix_local_overflow_cursor = NULL;
+            t->immix_local_overflow_limit = NULL;
+        }
+    }
+}
+
 void gc_init_immix_heap(uint8_t* start, uint64_t size_bytes) {
     gc_card_table_size = (size_bytes + GC_CARD_SIZE - 1) >> GC_CARD_SHIFT;
     immix_block_count = (size_bytes + IMMIX_BLOCK_SIZE - 1) >> IMMIX_BLOCK_SHIFT;
@@ -110,6 +134,12 @@ void gc_init_immix_heap(uint8_t* start, uint64_t size_bytes) {
     immix_cursor = NULL;
     immix_limit = NULL;
     immix_total_allocated_bytes = 0;
+    main_thread.immix_local_block = 0;
+    main_thread.immix_local_cursor = NULL;
+    main_thread.immix_local_limit = NULL;
+    main_thread.immix_local_overflow_block = 0;
+    main_thread.immix_local_overflow_cursor = NULL;
+    main_thread.immix_local_overflow_limit = NULL;
 }
 
 void gc_free_immix_metadata(void) {
@@ -118,9 +148,28 @@ void gc_free_immix_metadata(void) {
     if (gc_mark_bitmap) { free(gc_mark_bitmap); gc_mark_bitmap = NULL; }
     if (immix_blocks) { free(immix_blocks); immix_blocks = NULL; }
     if (gc_scan_worklist) { free(gc_scan_worklist); gc_scan_worklist = NULL; gc_scan_worklist_cap = 0; }
+    if (main_thread.local_scan_worklist) {
+        free(main_thread.local_scan_worklist);
+        main_thread.local_scan_worklist = NULL;
+        main_thread.local_scan_worklist_cap = 0;
+    }
 }
 
 void gc_mark_card(void* slot) {
+    thread_t* self = current_thread_descriptor;
+    if (self && self->nursery_start && slot) {
+        intptr_t val = *(intptr_t*)slot;
+        if ((val & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
+            uint8_t* ptr = (uint8_t*)UNTAG_HEAP_PTR(val);
+            if (ptr >= self->nursery_start && ptr < self->nursery_end &&
+                ((uint8_t*)slot < self->nursery_start || (uint8_t*)slot >= self->nursery_end)) {
+                if (self->remembered_set_base && self->remembered_set_count_ptr &&
+                    *(self->remembered_set_count_ptr) < remembered_set_capacity) {
+                    self->remembered_set_base[(*(self->remembered_set_count_ptr))++] = (intptr_t*)slot;
+                }
+            }
+        }
+    }
     if ((uint8_t*)slot >= old_gen_active_start && (uint8_t*)slot < old_gen_active_end) {
         gc_card_table_biased[(uintptr_t)slot >> GC_CARD_SHIFT] = 1;
     }
@@ -131,7 +180,7 @@ void gc_record_object_start(uint8_t* hdr_addr) {
         uintptr_t off = hdr_addr - old_gen_active_start;
         uint64_t card_idx = off >> GC_CARD_SHIFT;
         uint64_t bit_idx = (off >> 3) & 63;
-        gc_obj_start_bitmap[card_idx] |= (1ULL << bit_idx);
+        __atomic_fetch_or(&gc_obj_start_bitmap[card_idx], (1ULL << bit_idx), __ATOMIC_RELAXED);
     }
 }
 
@@ -189,21 +238,40 @@ static inline void immix_mark_lines_for_major_gc(uint8_t* hdr_addr, uint64_t tot
     }
 }
 
-uint8_t* immix_allocate_old_gen(uint64_t total_object_size) {
+uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size) {
     total_object_size = (total_object_size + 7) & ~7;
+    if (!self) self = &main_thread;
 
-    // 1. Fast path: bump allocate inside current hole/block cursor (no per-object line marking overhead!)
-    if (__builtin_expect(immix_cursor != NULL && immix_cursor + total_object_size <= immix_limit, 1)) {
-        uint8_t* res = immix_cursor;
-        immix_cursor += total_object_size;
+    // 1. Fast path: lock-free bump allocate inside thread-local primary hole/block cursor
+    if (__builtin_expect(self->immix_local_cursor != NULL &&
+                         self->immix_local_cursor + total_object_size <= self->immix_local_limit, 1)) {
+        uint8_t* res = self->immix_local_cursor;
+        self->immix_local_cursor += total_object_size;
+        *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
         uintptr_t off = res - old_gen_active_start;
-        gc_obj_start_bitmap[off >> GC_CARD_SHIFT] |= (1ULL << ((off >> 3) & 63));
-        immix_total_allocated_bytes += total_object_size;
-        old_gen_active_free = old_gen_active_start + immix_total_allocated_bytes;
+        __atomic_fetch_or(&gc_obj_start_bitmap[off >> GC_CARD_SHIFT], (1ULL << ((off >> 3) & 63)), __ATOMIC_RELEASE);
+        uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
+        old_gen_active_free = old_gen_active_start + new_tot;
         return res;
     }
 
-    // 2. Slow path for objects <= 32KB: find next recyclable hole or free block
+    // 1b. Medium-object overflow buffer fast path
+    if (total_object_size <= IMMIX_BLOCK_SIZE &&
+        self->immix_local_overflow_cursor != NULL &&
+        self->immix_local_overflow_cursor + total_object_size <= self->immix_local_overflow_limit) {
+        uint8_t* res = self->immix_local_overflow_cursor;
+        self->immix_local_overflow_cursor += total_object_size;
+        *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
+        uintptr_t off = res - old_gen_active_start;
+        __atomic_fetch_or(&gc_obj_start_bitmap[off >> GC_CARD_SHIFT], (1ULL << ((off >> 3) & 63)), __ATOMIC_RELEASE);
+        uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
+        old_gen_active_free = old_gen_active_start + new_tot;
+        return res;
+    }
+
+    pthread_mutex_lock(&immix_alloc_mutex);
+
+    // 2. Slow path for objects <= 32KB: claim next recyclable hole or free block for this thread
     if (total_object_size <= IMMIX_BLOCK_SIZE) {
         for (int pass = 0; pass < 2; pass++) {
             uint64_t start_b = (pass == 0) ? immix_current_block : 0;
@@ -215,15 +283,28 @@ uint8_t* immix_allocate_old_gen(uint64_t total_object_size) {
                     memset(immix_blocks[b].line_marks, 1, IMMIX_LINES_PER_BLOCK);
                     immix_blocks[b].marked_line_count = IMMIX_LINES_PER_BLOCK;
                     if (b > immix_highest_used_block) immix_highest_used_block = b;
-                    immix_current_block = b;
-                    immix_cursor = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT);
-                    immix_limit = immix_cursor + IMMIX_BLOCK_SIZE;
-                    uint8_t* res = immix_cursor;
-                    immix_cursor += total_object_size;
+                    immix_current_block = b + 1;
+                    if (immix_current_block >= immix_block_count) immix_current_block = 0;
+
+                    uint8_t* blk_start = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT);
+                    uint8_t* res = blk_start;
+                    if (self->immix_local_cursor != NULL &&
+                        (uint64_t)(self->immix_local_limit - self->immix_local_cursor) >= GC_LINE_SIZE &&
+                        total_object_size > GC_LINE_SIZE) {
+                        self->immix_local_overflow_block = b;
+                        self->immix_local_overflow_cursor = blk_start + total_object_size;
+                        self->immix_local_overflow_limit = blk_start + IMMIX_BLOCK_SIZE;
+                    } else {
+                        self->immix_local_block = b;
+                        self->immix_local_cursor = blk_start + total_object_size;
+                        self->immix_local_limit = blk_start + IMMIX_BLOCK_SIZE;
+                    }
+                    *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
                     uintptr_t off = res - old_gen_active_start;
-                    gc_obj_start_bitmap[off >> GC_CARD_SHIFT] |= (1ULL << ((off >> 3) & 63));
-                    immix_total_allocated_bytes += total_object_size;
-                    old_gen_active_free = old_gen_active_start + immix_total_allocated_bytes;
+                    __atomic_fetch_or(&gc_obj_start_bitmap[off >> GC_CARD_SHIFT], (1ULL << ((off >> 3) & 63)), __ATOMIC_RELEASE);
+                    uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
+                    old_gen_active_free = old_gen_active_start + new_tot;
+                    pthread_mutex_unlock(&immix_alloc_mutex);
                     return res;
                 } else if (immix_blocks[b].state == IMMIX_BLOCK_RECYCLABLE) {
                     uint16_t l = immix_blocks[b].next_hole_line;
@@ -247,14 +328,17 @@ uint8_t* immix_allocate_old_gen(uint64_t total_object_size) {
                             memset(&immix_blocks[b].line_marks[hole_start], 1, hole_lines);
                             immix_blocks[b].marked_line_count += hole_lines;
                             if (b > immix_highest_used_block) immix_highest_used_block = b;
-                            immix_cursor = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT) + ((uint64_t)hole_start << GC_LINE_SHIFT);
-                            immix_limit = immix_cursor + hole_bytes;
-                            uint8_t* res = immix_cursor;
-                            immix_cursor += total_object_size;
+                            uint8_t* hole_ptr = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT) + ((uint64_t)hole_start << GC_LINE_SHIFT);
+                            self->immix_local_block = b;
+                            self->immix_local_cursor = hole_ptr + total_object_size;
+                            self->immix_local_limit = hole_ptr + hole_bytes;
+                            uint8_t* res = hole_ptr;
+                            *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
                             uintptr_t off = res - old_gen_active_start;
-                            gc_obj_start_bitmap[off >> GC_CARD_SHIFT] |= (1ULL << ((off >> 3) & 63));
-                            immix_total_allocated_bytes += total_object_size;
-                            old_gen_active_free = old_gen_active_start + immix_total_allocated_bytes;
+                            __atomic_fetch_or(&gc_obj_start_bitmap[off >> GC_CARD_SHIFT], (1ULL << ((off >> 3) & 63)), __ATOMIC_RELEASE);
+                            uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
+                            old_gen_active_free = old_gen_active_start + new_tot;
+                            pthread_mutex_unlock(&immix_alloc_mutex);
                             return res;
                         }
                     }
@@ -282,18 +366,25 @@ uint8_t* immix_allocate_old_gen(uint64_t total_object_size) {
                     immix_blocks[b + k].state = IMMIX_BLOCK_FULL;
                 }
                 uint8_t* res = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT);
+                *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
                 immix_mark_lines_occupied(res, total_object_size);
                 gc_record_object_start(res);
-                immix_total_allocated_bytes += total_object_size;
-                old_gen_active_free = old_gen_active_start + immix_total_allocated_bytes;
+                uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
+                old_gen_active_free = old_gen_active_start + new_tot;
+                pthread_mutex_unlock(&immix_alloc_mutex);
                 return res;
             }
         }
     }
 
+    pthread_mutex_unlock(&immix_alloc_mutex);
     fprintf(stderr, "Fatal Error: Out of memory in Immix Old Gen allocator (Needed %lu bytes)\n",
             (unsigned long)total_object_size);
     exit(1);
+}
+
+uint8_t* immix_allocate_old_gen(uint64_t total_object_size) {
+    return immix_allocate_old_gen_local(current_thread_descriptor ? current_thread_descriptor : &main_thread, total_object_size);
 }
 
 static uint64_t immix_get_available_bytes(void) {
@@ -464,7 +555,7 @@ intptr_t forward(intptr_t val) REQUIRES(thread_table_mutex) {
             uint64_t card_idx = off >> GC_CARD_SHIFT;
             uint64_t bit_idx = (off >> 3) & 63;
             uint64_t mask = (1ULL << bit_idx);
-            if ((gc_mark_bitmap[card_idx] & mask) == 0) {
+            if ((gc_obj_start_bitmap[card_idx] & mask) != 0 && (gc_mark_bitmap[card_idx] & mask) == 0) {
                 gc_mark_bitmap[card_idx] |= mask;
                 gc_stats_objects_marked_in_place++;
                 uint64_t header = *old_hdr_ptr;
@@ -493,6 +584,13 @@ intptr_t forward(intptr_t val) REQUIRES(thread_table_mutex) {
         uint64_t type = header & HEAP_TYPE_MASK;
         uint64_t alloc_size = get_object_alloc_size(type, payload_size);
         uint64_t total_object_size = alloc_size + 8;
+        if (total_object_size > 256ULL * 1024 * 1024 || type > MAX_HEAP_TYPE) {
+            fprintf(stderr, "\n[GC-DIAG] forward() corrupt header=0x%lx (type=%lu, payload=%lu) at old_hdr_ptr=%p (val=0x%lx, in_nursery=%d, in_compacting_old=%d, major=%d, old_active=[%p..%p], old_inactive=[%p..%p])\n",
+                    (unsigned long)header, (unsigned long)type, (unsigned long)payload_size, old_hdr_ptr, (unsigned long)val,
+                    in_nursery, in_compacting_old, gc_in_major_cycle,
+                    old_gen_active_start, old_gen_active_end, old_gen_inactive_start, old_gen_inactive_end);
+            _exit(1);
+        }
 
         if (in_nursery) {
             gc_stats_objects_promoted++;
@@ -812,7 +910,7 @@ static void trace_stack_chain(thread_t* t, void** callee_frame) REQUIRES(thread_
                 }
             }
         } else if (curr == t->stack_bottom) {
-            intptr_t eff_frame_size = (t->entry_frame_size > 0) ? t->entry_frame_size : scheme_entry_frame_size;
+            intptr_t eff_frame_size = (t->entry_frame_size > 0) ? t->entry_frame_size : ((t == &main_thread) ? scheme_entry_frame_size : 0);
             for (intptr_t i = 1; i < eff_frame_size; i++) {
                 intptr_t* slot_ptr = (intptr_t*)((uint8_t*)curr - (i * 8));
                 intptr_t val = *slot_ptr;
@@ -1117,7 +1215,7 @@ static void immix_sweep_after_major_gc(void) REQUIRES(thread_table_mutex) {
                 }
             }
         }
-        memcpy(gc_obj_start_bitmap, gc_mark_bitmap, limit_cards * sizeof(uint64_t));
+        memcpy(gc_obj_start_bitmap, gc_mark_bitmap, gc_card_table_size * sizeof(uint64_t));
     }
 
     uint64_t total_live_lines = 0;
@@ -1154,6 +1252,7 @@ static void immix_sweep_after_major_gc(void) REQUIRES(thread_table_mutex) {
     immix_limit = NULL;
     immix_total_allocated_bytes = total_live_lines * GC_LINE_SIZE;
     old_gen_active_free = old_gen_active_start + immix_total_allocated_bytes;
+    gc_reset_all_thread_tlabs();
 }
 
 static FILE* gc_trace_fp = NULL;
@@ -1345,15 +1444,12 @@ void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex) {
                 gc_in_major_cycle, old_gen_active_free, old_gen_active_end);
     }
 
-    if (gc_in_major_cycle && !gc_in_compacting_resize) {
-        uint64_t limit_b = immix_highest_used_block + 1;
-        if (limit_b > immix_block_count) limit_b = immix_block_count;
-        uint64_t limit_cards = limit_b * (IMMIX_BLOCK_SIZE / GC_CARD_SIZE);
-        if (limit_cards > gc_card_table_size) limit_cards = gc_card_table_size;
+    gc_reset_all_thread_tlabs();
 
-        memset(gc_mark_bitmap, 0, limit_cards * sizeof(uint64_t));
-        memset(gc_card_table, 0, limit_cards);
-        for (uint64_t b = 0; b < limit_b; b++) {
+    if (gc_in_major_cycle && !gc_in_compacting_resize) {
+        memset(gc_mark_bitmap, 0, gc_card_table_size * sizeof(uint64_t));
+        memset(gc_card_table, 0, gc_card_table_size);
+        for (uint64_t b = 0; b < immix_block_count; b++) {
             memset(immix_blocks[b].mark_line_marks, 0, IMMIX_LINES_PER_BLOCK);
         }
     }
@@ -1393,6 +1489,13 @@ void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex) {
         if (is_heap_ptr(t->result)) {
             validate_heap_pointer(t->result, "thread result root during GC", &t->result);
             t->result = forward(t->result);
+        }
+        if (t->local_gc_extra_roots && t->local_gc_extra_root_count > 0) {
+            for (int er = 0; er < t->local_gc_extra_root_count; er++) {
+                if (is_heap_ptr(t->local_gc_extra_roots[er])) {
+                    t->local_gc_extra_roots[er] = forward(t->local_gc_extra_roots[er]);
+                }
+            }
         }
         if (t->saved_context) {
             greg_t* gregs = t->saved_context->uc_mcontext.gregs;
@@ -1463,23 +1566,30 @@ void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex) {
     if (!gc_in_major_cycle) {
         // Scan dirty cards via Card Table & Object Start Bitmap
         gc_scan_dirty_cards();
+    }
 
-        // Drain any legacy remembered set slots
-        for (int t_idx = 0; t_idx < active_thread_count; t_idx++) {
-            thread_t* t = active_threads[t_idx];
-            if (t->remembered_set_ptr && t->remembered_set_count_ptr) {
-                intptr_t** rem_set = *(t->remembered_set_ptr);
-                intptr_t rem_count = *(t->remembered_set_count_ptr);
-                for (intptr_t i = 0; i < rem_count; i++) {
-                    intptr_t* slot_ptr = rem_set[i];
-                    intptr_t val = *slot_ptr;
-                    if (is_heap_ptr(val) && is_in_nursery((void*)(val - HEAP_PTR_TAG))) {
-                        validate_heap_pointer(val, "remembered set slot during GC", slot_ptr);
-                        *slot_ptr = forward(val);
+    // Drain per-thread remembered set slots (for Major GC, only static .data slots outside Old Gen need root scanning; all counts must be cleared!)
+    for (int t_idx = 0; t_idx < active_thread_count; t_idx++) {
+        thread_t* t = active_threads[t_idx];
+        if (t && t->remembered_set_base && t->remembered_set_count_ptr) {
+            intptr_t** rem_set = t->remembered_set_base;
+            intptr_t rem_count = *(t->remembered_set_count_ptr);
+            for (intptr_t i = 0; i < rem_count; i++) {
+                intptr_t* slot_ptr = rem_set[i];
+                if (gc_in_major_cycle) {
+                    int in_active_old = ((uint8_t*)slot_ptr >= old_gen_active_start && (uint8_t*)slot_ptr < old_gen_active_end);
+                    int in_inactive_old = (old_gen_inactive_start && (uint8_t*)slot_ptr >= old_gen_inactive_start && (uint8_t*)slot_ptr < old_gen_inactive_end);
+                    if (in_active_old || in_inactive_old) {
+                        continue;
                     }
                 }
-                *(t->remembered_set_count_ptr) = 0;
+                intptr_t val = *slot_ptr;
+                if (is_heap_ptr(val) && is_in_nursery((void*)(val - HEAP_PTR_TAG))) {
+                    validate_heap_pointer(val, "remembered set slot during GC", slot_ptr);
+                    *slot_ptr = forward(val);
+                }
             }
+            *(t->remembered_set_count_ptr) = 0;
         }
     }
 
@@ -1546,13 +1656,13 @@ void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex) {
                             t->nursery_start = new_ptr;
                             t->nursery_end = new_ptr + new_nursery_size;
                             t->nursery_free = new_ptr;
+                            uint64_t margin = new_nursery_size / 8;
+                            if (margin > 8 * 1024 * 1024) margin = 8 * 1024 * 1024;
+                            t->nursery_end_effective = t->nursery_end - margin;
                             if (t == &main_thread) {
                                 nursery_start = new_ptr;
                                 nursery_end = t->nursery_end;
-                                uint64_t margin = new_nursery_size / 8;
-                                if (margin > 8 * 1024 * 1024) margin = 8 * 1024 * 1024;
-                                nursery_end_effective = t->nursery_end - margin;
-                                t->nursery_end_effective = nursery_end_effective;
+                                nursery_end_effective = t->nursery_end_effective;
                             }
                             char sz_str[32];
                             format_bytes(sz_str, sizeof(sz_str), new_nursery_size);
@@ -1728,44 +1838,267 @@ void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex) {
     }
 }
 
+static void gc_push_local_scan_worklist(thread_t* self, uint8_t* hdr_addr) {
+    if (self->local_scan_worklist_count >= self->local_scan_worklist_cap) {
+        uint64_t new_cap = self->local_scan_worklist_cap == 0 ? 8192 : self->local_scan_worklist_cap * 2;
+        uint8_t** new_list = (uint8_t**)realloc(self->local_scan_worklist, new_cap * sizeof(uint8_t*));
+        if (!new_list) {
+            fprintf(stderr, "Fatal: Out of memory growing local GC scan worklist\n");
+            exit(1);
+        }
+        self->local_scan_worklist = new_list;
+        self->local_scan_worklist_cap = new_cap;
+    }
+    self->local_scan_worklist[self->local_scan_worklist_count++] = hdr_addr;
+}
+
+intptr_t evacuate_value_local(thread_t* self, intptr_t val) {
+    if (!is_heap_ptr(val)) return val;
+    void* old_ptr = UNTAG_HEAP_PTR(val);
+    if ((uint8_t*)old_ptr < self->nursery_start || (uint8_t*)old_ptr >= self->nursery_end) {
+        return val;
+    }
+
+    uint64_t* old_hdr_ptr = PAYLOAD_TO_HEADER_PTR(old_ptr);
+    uint64_t header = *old_hdr_ptr;
+    if (header & (1ULL << 63)) {
+        return (intptr_t)(header & ~(1ULL << 63));
+    }
+
+    uint64_t payload_size = GET_PAYLOAD_SIZE(header);
+    uint64_t type = header & HEAP_TYPE_MASK;
+    uint64_t alloc_size = get_object_alloc_size(type, payload_size);
+    uint64_t total_object_size = alloc_size + 8;
+    if (total_object_size > 256ULL * 1024 * 1024 || type > MAX_HEAP_TYPE) {
+        fprintf(stderr, "\n[GC-DIAG] evacuate_value_local(tid=%d, bench=%s) corrupt header=0x%lx (type=%lu, payload=%lu) at old_hdr_ptr=%p (val=0x%lx, nursery=[%p..%p], free=%p)\n",
+                self->thread_index, self->active_task_label,
+                (unsigned long)header, (unsigned long)type, (unsigned long)payload_size, old_hdr_ptr, (unsigned long)val,
+                self->nursery_start, self->nursery_end, self->nursery_free);
+        _exit(1);
+    }
+
+    __atomic_fetch_add(&gc_stats_objects_promoted, 1, __ATOMIC_RELAXED);
+    self->bytes_promoted_this_cycle += total_object_size;
+
+    uint8_t* target_addr = immix_allocate_old_gen_local(self, total_object_size);
+    if (__builtin_expect(total_object_size == 24, 1)) {
+        uint64_t* dst64 = (uint64_t*)target_addr;
+        dst64[0] = old_hdr_ptr[0];
+        dst64[1] = old_hdr_ptr[1];
+        dst64[2] = old_hdr_ptr[2];
+    } else {
+        memcpy(target_addr, old_hdr_ptr, total_object_size);
+    }
+
+    intptr_t new_val = TAG_HEAP_PTR(target_addr + 8);
+    *old_hdr_ptr = ((uint64_t)new_val) | (1ULL << 63);
+    gc_push_local_scan_worklist(self, target_addr);
+    return new_val;
+}
+
+static void gc_scan_single_object_local(thread_t* self, uint8_t* scan) {
+    uint64_t header = *(uint64_t*)scan;
+    uint64_t payload_size = GET_PAYLOAD_SIZE(header);
+    uint64_t type = header & HEAP_TYPE_MASK;
+    intptr_t* payload = (intptr_t*)(scan + 8);
+
+    if (type == TYPE_PAIR || type == TYPE_RATIONAL || type == TYPE_COMPLEX) {
+        if (is_heap_ptr(payload[0])) payload[0] = evacuate_value_local(self, payload[0]);
+        if (is_heap_ptr(payload[1])) payload[1] = evacuate_value_local(self, payload[1]);
+    } else if (type == TYPE_CLOSURE) {
+        uint64_t captured_count = (payload_size / 8) - 1;
+        for (uint64_t i = 0; i < captured_count; i++) {
+            if (is_heap_ptr(payload[1 + i])) {
+                payload[1 + i] = evacuate_value_local(self, payload[1 + i]);
+            }
+        }
+    } else if (type == TYPE_CONTINUATION) {
+        if (is_heap_ptr(payload[CONTINUATION_SLOT_EX_HANDLER])) {
+            payload[CONTINUATION_SLOT_EX_HANDLER] = evacuate_value_local(self, payload[CONTINUATION_SLOT_EX_HANDLER]);
+        }
+        intptr_t* scheme_rbp = (intptr_t*)payload[CONTINUATION_SLOT_RBP];
+        intptr_t* scheme_rsp = (intptr_t*)payload[CONTINUATION_SLOT_RSP];
+        uint8_t* stack_buf = (uint8_t*)&payload[CONTINUATION_SLOT_STACK_DATA];
+        intptr_t stack_offset = stack_buf - (uint8_t*)scheme_rsp;
+        void* cont_stack_bottom = (void*)payload[CONTINUATION_SLOT_STACK_BOTTOM];
+
+        void** w_curr = (void**)scheme_rbp;
+        void* curr_ret_addr = (void*)payload[CONTINUATION_SLOT_RET_ADDR];
+
+        while (w_curr != NULL) {
+            void** curr_copied = (void**)((uint8_t*)w_curr + stack_offset);
+            if (w_curr == (void**)cont_stack_bottom) {
+                break;
+            }
+            void* next_ret_addr = curr_copied[1];
+            stackmap_entry_t* sm = get_stackmap_entry(curr_ret_addr);
+            if (sm != NULL) {
+                for (uint64_t j = 0; j < sm->local_count; j++) {
+                    intptr_t* slot_ptr = (intptr_t*)curr_copied - 1 - j;
+                    if (is_heap_ptr(*slot_ptr)) *slot_ptr = evacuate_value_local(self, *slot_ptr);
+                }
+                for (uint64_t j = 0; j < sm->arg_count; j++) {
+                    intptr_t* slot_ptr = (intptr_t*)curr_copied - sm->frame_size_in_words - 1 - j;
+                    if (is_heap_ptr(*slot_ptr)) *slot_ptr = evacuate_value_local(self, *slot_ptr);
+                }
+            }
+            curr_ret_addr = next_ret_addr;
+            w_curr = (void**)curr_copied[0];
+        }
+    } else if (type == TYPE_DOWNWARD_CONTINUATION) {
+        if (is_heap_ptr(payload[DOWNWARD_CONT_SLOT_EX_HANDLER])) {
+            payload[DOWNWARD_CONT_SLOT_EX_HANDLER] = evacuate_value_local(self, payload[DOWNWARD_CONT_SLOT_EX_HANDLER]);
+        }
+    } else if (type == TYPE_VECTOR) {
+        uint64_t element_count = payload_size / 8;
+        for (uint64_t i = 0; i < element_count; i++) {
+            if (is_heap_ptr(payload[i])) payload[i] = evacuate_value_local(self, payload[i]);
+        }
+    } else if (type == TYPE_PORT) {
+        if (is_heap_ptr(payload[1])) payload[1] = evacuate_value_local(self, payload[1]);
+    } else if (type == TYPE_THREAD) {
+        if (is_heap_ptr(payload[1])) payload[1] = evacuate_value_local(self, payload[1]);
+    }
+}
+
+static void gc_drain_local_scan_worklist(thread_t* self) {
+    while (self->local_scan_worklist_head < self->local_scan_worklist_count) {
+        uint8_t* hdr_addr = self->local_scan_worklist[self->local_scan_worklist_head++];
+        gc_scan_single_object_local(self, hdr_addr);
+    }
+    self->local_scan_worklist_head = 0;
+    self->local_scan_worklist_count = 0;
+}
+
+static void trace_stack_chain_local(thread_t* t, void** callee_frame) {
+    if (callee_frame == NULL) return;
+    void** curr = (void**)callee_frame[0];
+
+    while (curr != NULL) {
+        if (((uintptr_t)curr & 7) != 0 || (uintptr_t)curr < 0x1000) {
+            break;
+        }
+        if (curr == (void**)t->stack_bottom) {
+            break;
+        }
+        void* saved_rbp = curr[0];
+        void* ret_addr = callee_frame[1];
+        stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
+
+        if (sm != NULL) {
+            for (uint64_t j = 0; j < sm->local_count; j++) {
+                intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
+                intptr_t val = *slot_ptr;
+                if (is_heap_ptr(val)) {
+                    *slot_ptr = evacuate_value_local(t, val);
+                }
+            }
+            for (uint64_t j = 0; j < sm->arg_count; j++) {
+                intptr_t* slot_ptr = (intptr_t*)curr - sm->frame_size_in_words - 1 - j;
+                intptr_t val = *slot_ptr;
+                if (is_heap_ptr(val)) {
+                    *slot_ptr = evacuate_value_local(t, val);
+                }
+            }
+        } else if (curr == t->stack_bottom) {
+            intptr_t eff_frame_size = (t->entry_frame_size > 0) ? t->entry_frame_size : ((t == &main_thread) ? scheme_entry_frame_size : 0);
+            for (intptr_t i = 1; i < eff_frame_size; i++) {
+                intptr_t* slot_ptr = (intptr_t*)((uint8_t*)curr - (i * 8));
+                intptr_t val = *slot_ptr;
+                if (is_heap_ptr(val)) {
+                    *slot_ptr = evacuate_value_local(t, val);
+                }
+            }
+        }
+
+        if (saved_rbp == t->stack_bottom || saved_rbp == NULL) {
+            break;
+        }
+        int is_ffi_saved = 0;
+        for (int d = 0; d < t->ffi_depth; d++) {
+            if (saved_rbp == t->ffi_saved_rbp[d] || saved_rbp == t->ffi_entry_bottom_rbp[d]) {
+                is_ffi_saved = 1;
+                break;
+            }
+        }
+        if (is_ffi_saved) {
+            break;
+        }
+        if (((uintptr_t)saved_rbp & 7) != 0 || (uintptr_t)saved_rbp < 0x1000) {
+            break;
+        }
+        callee_frame = curr;
+        curr = (void**)saved_rbp;
+    }
+}
+
+static void trace_stack_for_thread_local(thread_t* t, void* rbp_val) {
+    if (t->stack_bottom == NULL) return;
+    void* fake_frame[2];
+    void** callee_frame;
+    if (t->blocking_c_call_return_address) {
+        fake_frame[0] = t->last_scheme_rbp;
+        fake_frame[1] = t->blocking_c_call_return_address;
+        callee_frame = fake_frame;
+    } else {
+        callee_frame = (void**)rbp_val;
+    }
+    trace_stack_chain_local(t, callee_frame);
+
+    for (int d = 0; d < t->ffi_depth; d++) {
+        if (t->ffi_saved_rbp[d] && t->ffi_saved_ret_addr[d]) {
+            void* ffi_frame[2] = { t->ffi_saved_rbp[d], t->ffi_saved_ret_addr[d] };
+            trace_stack_chain_local(t, ffi_frame);
+        }
+    }
+}
+
+static void wait_for_stw_gc_under_resume_mutex(thread_t* self) REQUIRES(resume_mutex) {
+    void* rbp_val;
+    void* rsp_val;
+    asm("movq %%rbp, %0" : "=r"(rbp_val));
+    asm("movq %%rsp, %0" : "=r"(rsp_val));
+    self->saved_rbp = rbp_val;
+    self->saved_rsp = rsp_val;
+
+    thread_state_t expected = THREAD_SUSPEND_PENDING;
+    int need_ack = __atomic_compare_exchange_n(&self->state, &expected, THREAD_SUSPENDED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    if (!need_ack) {
+        __atomic_store_n(&self->state, THREAD_SUSPENDED, __ATOMIC_SEQ_CST);
+    }
+    if (need_ack) {
+        sem_post(&suspend_ack_sem);
+    }
+
+    while (self->state == THREAD_SUSPENDED) {
+        scheme_rt_cond_wait(&resume_cond, &resume_mutex);
+    }
+    gc_pending = 0;
+    refresh_nursery_registers(self);
+    r15 = self->nursery_start;
+    r14 = self->nursery_end_effective;
+    self->last_seen_gc_cycle = gc_cycle_count;
+}
+
 static int begin_gc_session(void) {
     thread_t* self = current_thread_descriptor;
     if (self) {
         scheme_rt_mutex_lock(&resume_mutex);
         if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
-            void* rbp_val;
-            void* rsp_val;
-            asm("movq %%rbp, %0" : "=r"(rbp_val));
-            asm("movq %%rsp, %0" : "=r"(rsp_val));
-            self->saved_rbp = rbp_val;
-            self->saved_rsp = rsp_val;
-
-            thread_state_t expected = THREAD_SUSPEND_PENDING;
-            int need_ack = __atomic_compare_exchange_n(&self->state, &expected, THREAD_SUSPENDED, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-            if (!need_ack) {
-                __atomic_store_n(&self->state, THREAD_SUSPENDED, __ATOMIC_SEQ_CST);
-            }
-            if (need_ack) {
-                sem_post(&suspend_ack_sem);
-            }
-
-            while (self->state == THREAD_SUSPENDED) {
-                scheme_rt_cond_wait(&resume_cond, &resume_mutex);
-            }
-            gc_pending = 0;
+            wait_for_stw_gc_under_resume_mutex(self);
             scheme_rt_mutex_unlock(&resume_mutex);
-
-            refresh_nursery_registers(self);
-            self->last_seen_gc_cycle = gc_cycle_count;
             return 0;
         }
         __atomic_store_n(&gc_in_progress, 1, __ATOMIC_SEQ_CST);
+        while (active_local_minor_gcs > 0) {
+            scheme_rt_cond_wait(&local_gc_done_cond, &resume_mutex);
+        }
         scheme_rt_mutex_unlock(&resume_mutex);
     }
     return 1;
 }
 
-void scheme_collect_garbage() {
+static void scheme_collect_garbage_stw(void) {
     if (!begin_gc_session()) {
         return;
     }
@@ -1793,10 +2126,265 @@ void scheme_collect_garbage() {
             }
         }
         resume_all_threads();
+        if (current_thread_descriptor) {
+            refresh_nursery_registers(current_thread_descriptor);
+            r15 = current_thread_descriptor->nursery_start;
+            r14 = current_thread_descriptor->nursery_end_effective;
+            current_thread_descriptor->last_seen_gc_cycle = gc_cycle_count;
+        }
         return;
     }
     scheme_collect_garbage_internal();
     resume_all_threads();
+    if (current_thread_descriptor) {
+        refresh_nursery_registers(current_thread_descriptor);
+        r15 = current_thread_descriptor->nursery_start;
+        r14 = current_thread_descriptor->nursery_end_effective;
+        current_thread_descriptor->last_seen_gc_cycle = gc_cycle_count;
+    }
+}
+
+void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roots, int extra_root_count) {
+    if (!self) self = current_thread_descriptor;
+    if (!self || !self->initialized || !self->nursery_start) {
+        scheme_collect_garbage_stw();
+        return;
+    }
+
+    intptr_t* prev_extra_roots = self->local_gc_extra_roots;
+    int prev_extra_count = self->local_gc_extra_root_count;
+    self->local_gc_extra_roots = extra_roots;
+    self->local_gc_extra_root_count = extra_root_count;
+
+    scheme_rt_mutex_lock(&resume_mutex);
+    if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
+        wait_for_stw_gc_under_resume_mutex(self);
+        scheme_rt_mutex_unlock(&resume_mutex);
+        self->local_gc_extra_roots = prev_extra_roots;
+        self->local_gc_extra_root_count = prev_extra_count;
+        return;
+    }
+
+    uint64_t self_nursery_sz = (uint64_t)(self->nursery_end - self->nursery_start);
+    if (immix_get_available_bytes() < self_nursery_sz * 4 ||
+        old_gen_resize_pending) {
+        scheme_rt_mutex_unlock(&resume_mutex);
+        scheme_collect_garbage_stw();
+        self->local_gc_extra_roots = prev_extra_roots;
+        self->local_gc_extra_root_count = prev_extra_count;
+        return;
+    }
+
+    active_local_minor_gcs++;
+    scheme_rt_mutex_unlock(&resume_mutex);
+
+    struct timespec t_start, t_end;
+    clock_gettime(CLOCK_MONOTONIC, &t_start);
+
+    if (gc_poison == -1) gc_poison = getenv("SCHEME16_GC_POISON") ? 1 : 0;
+    if (gc_verbose == -1) gc_verbose = getenv("SCHEME16_GC_VERBOSE") ? 1 : 0;
+
+    uint64_t old_gen_used_before = old_gen_active_free >= old_gen_active_start
+                                   ? (uint64_t)(old_gen_active_free - old_gen_active_start)
+                                   : immix_total_allocated_bytes;
+    uint64_t promoted_objs_before = __atomic_load_n(&gc_stats_objects_promoted, __ATOMIC_RELAXED);
+
+    uint8_t* cur_free = (r15 >= self->nursery_start && r15 <= self->nursery_end) ? r15 : self->nursery_free;
+    uint64_t used_before = (cur_free >= self->nursery_start && cur_free <= self->nursery_end)
+                           ? (uint64_t)(cur_free - self->nursery_start) : 0;
+    uint64_t cap_before = self_nursery_sz;
+    self->bytes_promoted_this_cycle = 0;
+
+    // 1. Forward explicit C extra roots
+    for (int i = 0; i < extra_root_count; i++) {
+        if (is_heap_ptr(extra_roots[i])) {
+            extra_roots[i] = evacuate_value_local(self, extra_roots[i]);
+        }
+    }
+    if (prev_extra_roots && prev_extra_count > 0) {
+        for (int i = 0; i < prev_extra_count; i++) {
+            if (is_heap_ptr(prev_extra_roots[i])) {
+                prev_extra_roots[i] = evacuate_value_local(self, prev_extra_roots[i]);
+            }
+        }
+    }
+
+    // 2. Forward self's thread descriptor roots
+    if (is_heap_ptr(self->exception_handler)) self->exception_handler = evacuate_value_local(self, self->exception_handler);
+    if (is_heap_ptr(self->active_wind_handlers)) self->active_wind_handlers = evacuate_value_local(self, self->active_wind_handlers);
+    if (is_heap_ptr(self->thunk)) self->thunk = evacuate_value_local(self, self->thunk);
+    if (is_heap_ptr(self->result)) self->result = evacuate_value_local(self, self->result);
+    if (self->active_syscall_buffer_ptr && *(self->active_syscall_buffer_ptr)) {
+        intptr_t* root_ptr = *(self->active_syscall_buffer_ptr);
+        if (is_heap_ptr(*root_ptr)) *root_ptr = evacuate_value_local(self, *root_ptr);
+    }
+
+    // 3. Walk self's Scheme call stack
+    if (self->stack_bottom != NULL) {
+        void* rbp_val;
+        asm("movq %%rbp, %0" : "=r"(rbp_val));
+        trace_stack_for_thread_local(self, rbp_val);
+    }
+
+    // 4. Scan self's per-thread remembered set (Old/Global -> Young_i slots)
+    if (self->remembered_set_base && self->remembered_set_count_ptr) {
+        intptr_t** rem_set = self->remembered_set_base;
+        intptr_t rem_count = *(self->remembered_set_count_ptr);
+        for (intptr_t i = 0; i < rem_count; i++) {
+            intptr_t* slot_ptr = rem_set[i];
+            intptr_t val = *slot_ptr;
+            if (is_heap_ptr(val)) {
+                uint8_t* ptr = (uint8_t*)UNTAG_HEAP_PTR(val);
+                if (ptr >= self->nursery_start && ptr < self->nursery_end) {
+                    *slot_ptr = evacuate_value_local(self, val);
+                }
+            }
+        }
+        *(self->remembered_set_count_ptr) = 0;
+    }
+
+    // 5. Scan global roots and dynamic JIT .so global roots for pointers into self's nursery
+    extern intptr_t* scheme_global_roots[];
+    intptr_t global_roots_count = (intptr_t)scheme_global_roots[0];
+    for (intptr_t i = 1; i <= global_roots_count; i++) {
+        intptr_t* root_ptr = scheme_global_roots[i];
+        intptr_t val = *root_ptr;
+        if (is_heap_ptr(val)) {
+            uint8_t* ptr = (uint8_t*)UNTAG_HEAP_PTR(val);
+            if (ptr >= self->nursery_start && ptr < self->nursery_end) {
+                *root_ptr = evacuate_value_local(self, val);
+            }
+        }
+    }
+
+    int dyn_so_limit = __atomic_load_n(&dynamic_so_count, __ATOMIC_ACQUIRE);
+    if (dyn_so_limit > MAX_DYNAMIC_SO) dyn_so_limit = MAX_DYNAMIC_SO;
+    for (int j = 0; j < dyn_so_limit; j++) {
+        intptr_t** dyn_roots = __atomic_load_n(&dynamic_so_global_roots[j], __ATOMIC_ACQUIRE);
+        if (!dyn_roots) continue;
+        intptr_t dyn_count = (intptr_t)dyn_roots[0];
+        for (intptr_t i = 1; i <= dyn_count; i++) {
+            intptr_t* root_ptr = dyn_roots[i];
+            intptr_t val = *root_ptr;
+            if (is_heap_ptr(val)) {
+                uint8_t* ptr = (uint8_t*)UNTAG_HEAP_PTR(val);
+                if (ptr >= self->nursery_start && ptr < self->nursery_end) {
+                    *root_ptr = evacuate_value_local(self, val);
+                }
+            }
+        }
+    }
+
+    gc_scan_ffi_roots_local(self);
+
+    // 6. Drain self's transitive graph worklist
+    gc_drain_local_scan_worklist(self);
+
+    // 7. Reset self's nursery
+    if (gc_poison == 1) {
+        memset(self->nursery_start, 0x55, self->nursery_end - self->nursery_start);
+    }
+    self->nursery_free = self->nursery_start;
+
+    // 8. Adaptive per-thread nursery sizing (only evaluated when nursery was >= 50% full)
+    if (used_before >= (cap_before / 2)) {
+        double percent_moved = cap_before > 0 ? ((double)self->bytes_promoted_this_cycle / cap_before) * 100.0 : 0.0;
+        uint64_t max_allowed_nursery = 64ULL * 1024 * 1024;
+        if (old_gen_size / 8 < max_allowed_nursery) {
+            max_allowed_nursery = old_gen_size / 8;
+        }
+        if (percent_moved > 30.0 && cap_before * 2 <= max_allowed_nursery) {
+            self->consecutive_high_promotions++;
+            if (self->consecutive_high_promotions >= 2) {
+                uint64_t new_nursery_size = cap_before * 2;
+                uint8_t* new_ptr = (uint8_t*)malloc(new_nursery_size);
+                if (new_ptr) {
+                    scheme_rt_mutex_lock(&thread_table_mutex);
+                    free(self->nursery_start);
+                    self->nursery_start = new_ptr;
+                    self->nursery_end = new_ptr + new_nursery_size;
+                    self->nursery_free = new_ptr;
+                    scheme_rt_mutex_unlock(&thread_table_mutex);
+                }
+                self->consecutive_high_promotions = 0;
+            }
+        } else {
+            self->consecutive_high_promotions = 0;
+        }
+    }
+
+    refresh_nursery_registers(self);
+    r15 = self->nursery_start;
+    r14 = self->nursery_end_effective;
+
+    clock_gettime(CLOCK_MONOTONIC, &t_end);
+    double elapsed_ms = (t_end.tv_sec - t_start.tv_sec) * 1000.0 + (t_end.tv_nsec - t_start.tv_nsec) / 1000000.0;
+    uint64_t my_cycle = __atomic_add_fetch(&gc_cycle_count, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&gc_stats_minor_count, 1, __ATOMIC_RELAXED);
+
+    if (gc_trace_fp) {
+        double ts_start_ms = gc_trace_rel_ms(&t_start);
+        double ts_end_ms = gc_trace_rel_ms(&t_end);
+        uint64_t cap_after = (uint64_t)(self->nursery_end - self->nursery_start);
+        uint64_t old_gen_used = old_gen_active_free >= old_gen_active_start
+                                ? (uint64_t)(old_gen_active_free - old_gen_active_start)
+                                : immix_total_allocated_bytes;
+        uint64_t old_gen_total = (uint64_t)(old_gen_active_end - old_gen_active_start);
+        uint64_t promoted_objs_delta = __atomic_load_n(&gc_stats_objects_promoted, __ATOMIC_RELAXED) - promoted_objs_before;
+        char trig_bench[64], trig_phase[32];
+        gc_trace_sanitize_str(trig_bench, sizeof(trig_bench), self->active_task_label);
+        gc_trace_sanitize_str(trig_phase, sizeof(trig_phase), self->active_phase_label);
+
+        uint64_t limit_b = immix_highest_used_block + 1;
+        if (limit_b > immix_block_count) limit_b = immix_block_count;
+        uint64_t free_blks = (immix_block_count > limit_b) ? (immix_block_count - limit_b) : 0;
+        uint64_t rec_blks = 0;
+        uint64_t full_blks = limit_b;
+
+        pthread_mutex_lock(&gc_trace_mutex);
+        gc_stats_minor_time_ms += elapsed_ms;
+        if (elapsed_ms > gc_stats_minor_max_ms) gc_stats_minor_max_ms = elapsed_ms;
+        if (gc_trace_fp) {
+            fprintf(gc_trace_fp,
+                    "{\"event\":\"gc\",\"cycle\":%lu,\"type\":\"LOCAL_MINOR\",\"ts_start_ms\":%.3f,\"ts_end_ms\":%.3f,\"pause_ms\":%.3f,"
+                    "\"trigger_tid\":%d,\"trigger_bench\":\"%s\",\"trigger_phase\":\"%s\","
+                    "\"dirty_cards\":0,\"objects_promoted\":%lu,\"objects_marked\":0,\"bytes_promoted_total\":%lu,"
+                    "\"old_gen_before\":%lu,\"old_gen_after\":%lu,\"old_gen_cap\":%lu,"
+                    "\"immix_blocks\":{\"free\":%lu,\"recyclable\":%lu,\"full\":%lu,\"highest_used\":%lu,\"total\":%lu},"
+                    "\"threads\":[{\"tid\":%d,\"state\":%d,\"bench\":\"%s\",\"phase\":\"%s\","
+                    "\"used_before\":%lu,\"cap_before\":%lu,\"cap_after\":%lu,\"promoted\":%lu}]}\n",
+                    (unsigned long)my_cycle, ts_start_ms, ts_end_ms, elapsed_ms,
+                    self->thread_index, trig_bench, trig_phase,
+                    (unsigned long)promoted_objs_delta, (unsigned long)self->bytes_promoted_this_cycle,
+                    (unsigned long)old_gen_used_before, (unsigned long)old_gen_used, (unsigned long)old_gen_total,
+                    (unsigned long)free_blks, (unsigned long)rec_blks, (unsigned long)full_blks,
+                    (unsigned long)immix_highest_used_block, (unsigned long)immix_block_count,
+                    self->thread_index, (int)self->state, trig_bench, trig_phase,
+                    (unsigned long)used_before, (unsigned long)cap_before, (unsigned long)cap_after,
+                    (unsigned long)self->bytes_promoted_this_cycle);
+        }
+        pthread_mutex_unlock(&gc_trace_mutex);
+    }
+
+    scheme_rt_mutex_lock(&resume_mutex);
+    active_local_minor_gcs--;
+    if (active_local_minor_gcs == 0) {
+        pthread_cond_broadcast(&local_gc_done_cond);
+    }
+    if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
+        wait_for_stw_gc_under_resume_mutex(self);
+    }
+    self->local_gc_extra_roots = prev_extra_roots;
+    self->local_gc_extra_root_count = prev_extra_count;
+    scheme_rt_mutex_unlock(&resume_mutex);
+}
+
+void scheme_collect_garbage_local(void) {
+    scheme_collect_garbage_local_with_roots(current_thread_descriptor, NULL, 0);
+}
+
+void scheme_collect_garbage() {
+    scheme_collect_garbage_local_with_roots(current_thread_descriptor, NULL, 0);
 }
 
 void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex) {
@@ -1837,6 +2425,7 @@ void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex) {
                 old_gen_size = new_size;
 
                 gc_init_immix_heap(new_space, new_size);
+                gc_reset_all_thread_tlabs();
 
                 gc_in_compacting_resize = 1;
                 scheme_collect_garbage_internal();

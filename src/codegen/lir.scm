@@ -226,9 +226,11 @@
            '(raw "    movq 176(%r11), %r15\n")
            '(raw "    movq 184(%r11), %r14\n")))
 
-        ;; 6. LIR Macro: GC Write Barrier (Biased Card Table)
+        ;; 6. LIR Macro: GC Write Barrier (Per-Thread Nursery Filter + Remembered Set + Biased Card Table)
         (('write-barrier val-reg slot-reg)
-         (let ((label-done (gensym)))
+         (let ((label-done (gensym))
+               (label-record (gensym))
+               (label-mark-card (gensym)))
            (list
              '(pushq %r10)
              '(pushq %r8)
@@ -239,7 +241,41 @@
              '(cmpq (imm 1) %r10)
              (list 'jne label-done)
 
-             ;; 2. Check if slot address is in Old Gen active space
+             ;; 2. Load current_thread_descriptor into %r8 while preserving %r11 (which may be slot-reg)
+             '(pushq %r11)
+             '(raw "    movq current_thread_descriptor@gottpoff(%rip), %r11\n")
+             '(raw "    movq %fs:(%r11), %r11\n")
+             '(movq %r11 %r8)
+             '(popq %r11)
+
+             ;; 3. Filter: only care when val-reg is inside self's nursery [8(%r8), 16(%r8))
+             (list 'cmpq '(offset 8 %r8) val-reg)
+             (list 'jb label-done)
+             (list 'cmpq '(offset 16 %r8) val-reg)
+             (list 'jae label-done)
+
+             ;; 4. Filter out Young_i -> Young_i stores: skip if slot-reg is ALSO inside [8(%r8), 16(%r8))
+             (list 'cmpq '(offset 8 %r8) slot-reg)
+             (list 'jb label-record)
+             (list 'cmpq '(offset 16 %r8) slot-reg)
+             (list 'jb label-done)
+
+             ;; 5. Record External/Old -> Young_i slot in self->remembered_set
+             (list 'label label-record)
+             '(movq (offset 80 %r8) %r10)
+             '(movq (offset 0 %r10) %r10)
+             '(cmpq (imm 1048576) %r10)
+             (list 'jae label-mark-card)
+             '(pushq %rcx)
+             '(movq (offset 112 %r8) %rcx)
+             (list 'movq slot-reg '(offset 0 %rcx %r10 8))
+             '(incq %r10)
+             '(movq (offset 80 %r8) %rcx)
+             '(movq %r10 (offset 0 %rcx))
+             '(popq %rcx)
+
+             ;; 6. Also mark dirty byte in biased card table if slot-reg is in Old Gen active space
+             (list 'label label-mark-card)
              '(raw "    movq old_gen_active_start@GOTPCREL(%rip), %r10\n")
              (list 'cmpq '(offset 0 %r10) slot-reg)
              (list 'jb label-done)
@@ -247,7 +283,6 @@
              (list 'cmpq '(offset 0 %r10) slot-reg)
              (list 'jae label-done)
 
-             ;; 3. Mark dirty byte in biased card table: gc_card_table_biased[slot >> 9] = 1
              (list 'movq slot-reg '%r10)
              '(shrq (imm 9) %r10)
              '(raw "    movq gc_card_table_biased@GOTPCREL(%rip), %r8\n")

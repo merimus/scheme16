@@ -103,7 +103,10 @@
            (letrec ((loop (lambda ()
                             (let ((datum (read p-port)))
                               (if (eof-object? datum)
-                                  (begin (close-input-port p) '())
+                                  (begin
+                                    (close-input-port p)
+                                    (set-current-read-filename! #f)
+                                    '())
                                   (cons datum (loop)))))))
              (loop))))))
 

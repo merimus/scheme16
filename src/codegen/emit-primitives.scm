@@ -259,7 +259,7 @@
      (emit-unary-blocking-c-call-lir "scheme_mutex_lock" expr env si ctx))
 
     (('SysMutexUnlock expr)
-     (emit-unary-blocking-c-call-lir "scheme_mutex_unlock" expr env si ctx))
+     (emit-unary-c-call-lir "scheme_mutex_unlock" expr env si ctx))
 
     (('SysMutexDestroy expr)
      (emit-unary-simple-c-call-lir "scheme_sys_mutex_destroy" expr env si ctx))
@@ -284,10 +284,10 @@
                        (list 'c-call-blocking "scheme_sys_condvar_wait" label local-count (car current-frame-size-in-words-box) arg-count))))))
 
     (('SysCondvarSignal expr)
-     (emit-unary-simple-c-call-lir "scheme_sys_condvar_signal" expr env si ctx))
+     (emit-unary-c-call-lir "scheme_sys_condvar_signal" expr env si ctx))
 
     (('SysCondvarBroadcast expr)
-     (emit-unary-simple-c-call-lir "scheme_sys_condvar_broadcast" expr env si ctx))
+     (emit-unary-c-call-lir "scheme_sys_condvar_broadcast" expr env si ctx))
 
     (('SysCondvarDestroy expr)
      (emit-unary-simple-c-call-lir "scheme_sys_condvar_destroy" expr env si ctx))

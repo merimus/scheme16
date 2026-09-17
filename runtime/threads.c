@@ -304,6 +304,11 @@ void* scheme_thread_entry(void* arg) {
     self->stack_bottom = NULL;
     self->last_scheme_rbp = NULL;
     self->blocking_c_call_return_address = NULL;
+
+    // Promote self->result (and any remaining young objects) to Old Gen so nursery is 100% empty on exit
+    if (self->nursery_free > self->nursery_start) {
+        scheme_collect_garbage_local_with_roots(self, NULL, 0);
+    }
     
     // Atomically transition to THREAD_TERMINATED to prevent GC race deadlocks
     while (1) {
@@ -336,9 +341,15 @@ void* scheme_thread_entry(void* arg) {
 }
 
 intptr_t scheme_thread_make(intptr_t thunk, uint64_t asid) {
+    // Promote parent thread's nursery so thunk (and any shared young objects) reside in Old Gen
+    thread_t* self = current_thread_descriptor;
+    if (self && self->nursery_start && r15 > self->nursery_start) {
+        scheme_collect_garbage_local_with_roots(self, &thunk, 1);
+    }
+
     uint8_t* free_ptr = r15;
     if (free_ptr + 24 > r14) {
-        scheme_collect_garbage();
+        scheme_collect_garbage_local_with_roots(self, &thunk, 1);
         free_ptr = r15;
         if (free_ptr + 24 > r14) {
             fprintf(stderr, "Fatal: Nursery overflow in thread allocation!\n");
@@ -404,6 +415,9 @@ intptr_t scheme_thread_join(intptr_t thread_obj) {
     intptr_t res = t->result;
     if (t->remembered_set_base) {
         free(t->remembered_set_base);
+    }
+    if (t->local_scan_worklist) {
+        free(t->local_scan_worklist);
     }
 
     deregister_thread(t);
@@ -541,6 +555,9 @@ intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
 }
 
 intptr_t scheme_mutex_unlock(intptr_t mutex_obj) {
+    if (remembered_set_count > 0) {
+        scheme_collect_garbage_local_with_roots(current_thread_descriptor, &mutex_obj, 1);
+    }
     pthread_mutex_t* m = *(pthread_mutex_t**)UNTAG_HEAP_PTR(mutex_obj);
     if (!m) {
         fprintf(stderr, "Runtime Error: Attempt to unlock destroyed mutex!\n");
@@ -585,6 +602,14 @@ intptr_t scheme_sys_condvar_make(uint64_t asid) {
 }
 
 intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
+    if (remembered_set_count > 0) {
+        scheme_exit_blocking_call();
+        intptr_t roots[2] = { cond_obj, mutex_obj };
+        scheme_collect_garbage_local_with_roots(current_thread_descriptor, roots, 2);
+        cond_obj = roots[0];
+        mutex_obj = roots[1];
+        scheme_enter_blocking_call();
+    }
     pthread_cond_t* cv = *(pthread_cond_t**)UNTAG_HEAP_PTR(cond_obj);
     pthread_mutex_t* m = *(pthread_mutex_t**)UNTAG_HEAP_PTR(mutex_obj);
     if (!cv || !m) {
@@ -596,6 +621,9 @@ intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
 }
 
 intptr_t scheme_sys_condvar_signal(intptr_t cond_obj) {
+    if (remembered_set_count > 0) {
+        scheme_collect_garbage_local_with_roots(current_thread_descriptor, &cond_obj, 1);
+    }
     pthread_cond_t* cv = *(pthread_cond_t**)UNTAG_HEAP_PTR(cond_obj);
     if (!cv) {
         fprintf(stderr, "Runtime Error: Attempt to signal destroyed condition variable!\n");
@@ -606,6 +634,9 @@ intptr_t scheme_sys_condvar_signal(intptr_t cond_obj) {
 }
 
 intptr_t scheme_sys_condvar_broadcast(intptr_t cond_obj) {
+    if (remembered_set_count > 0) {
+        scheme_collect_garbage_local_with_roots(current_thread_descriptor, &cond_obj, 1);
+    }
     pthread_cond_t* cv = *(pthread_cond_t**)UNTAG_HEAP_PTR(cond_obj);
     if (!cv) {
         fprintf(stderr, "Runtime Error: Attempt to broadcast destroyed condition variable!\n");

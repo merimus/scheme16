@@ -76,6 +76,9 @@ static void* resolve_external_symbol(const char* name) {
         }
         return (void*)&scheme_entry_frame_size;
     }
+    if (strcmp(name, "old_gen_active_start") == 0) return (void*)&old_gen_active_start;
+    if (strcmp(name, "old_gen_active_end") == 0) return (void*)&old_gen_active_end;
+    if (strcmp(name, "gc_card_table_biased") == 0) return (void*)&gc_card_table_biased;
     void* addr = dlsym(RTLD_DEFAULT, name);
     if (!addr) {
         fprintf(stderr, "JIT Error: Undefined symbol '%s': %s\n", name, dlerror());
@@ -457,8 +460,9 @@ intptr_t scheme_jit_execute_module(
     }
 
     void* cur_nursery_free = (self && self->nursery_free) ? self->nursery_free : nursery_start;
+    void* cur_nursery_end = (self && self->nursery_end_effective) ? self->nursery_end_effective : nursery_end_effective;
     void* old_bottom = scheme_stack_bottom;
-    intptr_t result = safe_call_scheme_entry(entry, cur_nursery_free, nursery_end_effective);
+    intptr_t result = safe_call_scheme_entry(entry, cur_nursery_free, cur_nursery_end);
     scheme_stack_bottom = old_bottom;
     if (self) {
         self->entry_frame_size = prev_entry_frame_size;
@@ -479,6 +483,10 @@ intptr_t scheme_jit_execute_module(
             self->last_scheme_rbp = prev_last_rbp;
             self->blocking_c_call_return_address = prev_ret_addr;
         }
+    }
+
+    if (self && (self->nursery_free > self->nursery_start || remembered_set_count > 0)) {
+        scheme_collect_garbage_local_with_roots(self, &result, 1);
     }
 
     active_syscall_buffer = &result;

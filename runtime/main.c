@@ -181,6 +181,7 @@ int main(int argc, char** argv) {
     main_thread.thunk = 0;
     main_thread.remembered_set_ptr = &remembered_set;
     main_thread.remembered_set_count_ptr = &remembered_set_count;
+    main_thread.remembered_set_base = remembered_set;
     main_thread.active_syscall_buffer_ptr = &active_syscall_buffer;
     main_thread.saved_rbx = 0;
     main_thread.saved_r12 = 0;

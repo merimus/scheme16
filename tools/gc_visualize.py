@@ -132,7 +132,7 @@ def load_trace(trace_path):
             bs = bench_stats[trig_b]
             bs["bench"] = trig_b
             bs["gcs_triggered"] += 1
-            if g.get("type") == "MINOR":
+            if g.get("type") in ("MINOR", "LOCAL_MINOR"):
                 bs["minor_triggered"] += 1
             else:
                 bs["major_triggered"] += 1
@@ -697,8 +697,8 @@ if (execMarker) {
 
 // Populate Top KPI Strip
 function initKPIs() {
-  const minorCnt = TRACE.gc_events.filter(g => g.type === "MINOR").length;
-  const majorCnt = TRACE.gc_events.filter(g => g.type !== "MINOR").length;
+  const minorCnt = TRACE.gc_events.filter(g => g.type === "MINOR" || g.type === "LOCAL_MINOR").length;
+  const majorCnt = TRACE.gc_events.filter(g => g.type !== "MINOR" && g.type !== "LOCAL_MINOR").length;
   const totalPauseMs = TRACE.gc_events.reduce((acc, g) => acc + g.pause_ms, 0);
   const totalPromotedBytes = TRACE.gc_events.reduce((acc, g) => acc + (g.bytes_promoted_total || 0), 0);
   const peakOldGen = TRACE.gc_events.reduce((acc, g) => Math.max(acc, g.old_gen_after || 0), 0);
@@ -927,19 +927,32 @@ function renderSwimlanes() {
     }
   }
 
-  // Draw STW GC vertical bands across all lanes
+  // Draw STW GC vertical bands across all lanes (or single-lane badge for LOCAL_MINOR)
   for (let i = 0; i < TRACE.gc_events.length; i++) {
     const g = TRACE.gc_events[i];
     if (g.ts_end_ms < viewMinMs || g.ts_start_ms > viewMaxMs) continue;
     const gx = msToX(g.ts_start_ms);
     const gw = Math.max(2.0, msToX(g.ts_end_ms) - gx);
-    const isMajor = g.type !== "MINOR";
-    ctx.fillStyle = isMajor ? "rgba(239, 68, 68, 0.38)" : "rgba(245, 158, 11, 0.24)";
-    ctx.fillRect(gx, padT, gw, plotH);
-    if (i === selectedGcIdx) {
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(gx - 1, padT, gw + 2, plotH);
+    if (g.type === "LOCAL_MINOR") {
+      const tid = g.trigger_tid || 0;
+      const ly = padT + tid * laneH + 2;
+      const lh = laneH - 6;
+      ctx.fillStyle = "rgba(56, 189, 248, 0.72)";
+      ctx.fillRect(gx, ly, gw, lh);
+      if (i === selectedGcIdx) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(gx - 1, ly, gw + 2, lh);
+      }
+    } else {
+      const isMajor = g.type !== "MINOR";
+      ctx.fillStyle = isMajor ? "rgba(239, 68, 68, 0.38)" : "rgba(245, 158, 11, 0.24)";
+      ctx.fillRect(gx, padT, gw, plotH);
+      if (i === selectedGcIdx) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(gx - 1, padT, gw + 2, plotH);
+      }
     }
   }
 
@@ -1294,8 +1307,8 @@ def generate_html(data, out_path):
 
 
 def print_console_summary(data, html_path, perfetto_path):
-    minor_cnt = sum(1 for g in data["gc_events"] if g["type"] == "MINOR")
-    major_cnt = sum(1 for g in data["gc_events"] if g["type"] != "MINOR")
+    minor_cnt = sum(1 for g in data["gc_events"] if g["type"] in ("MINOR", "LOCAL_MINOR"))
+    major_cnt = sum(1 for g in data["gc_events"] if g["type"] not in ("MINOR", "LOCAL_MINOR"))
     total_pause = sum(g.get("pause_ms", 0.0) for g in data["gc_events"])
     total_promoted = sum(g.get("bytes_promoted_total", 0) for g in data["gc_events"])
     peak_og = max((g.get("old_gen_after", 0) for g in data["gc_events"]), default=0)

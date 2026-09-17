@@ -241,9 +241,25 @@ typedef struct {
     char active_phase_label[32];
     uint64_t nursery_used_at_gc_start;
     uint64_t nursery_cap_at_gc_start;
+    uint64_t immix_local_block;
+    uint8_t* immix_local_cursor;
+    uint8_t* immix_local_limit;
+    uint64_t immix_local_overflow_block;
+    uint8_t* immix_local_overflow_cursor;
+    uint8_t* immix_local_overflow_limit;
+    uint8_t** local_scan_worklist;
+    uint64_t local_scan_worklist_count;
+    uint64_t local_scan_worklist_head;
+    uint64_t local_scan_worklist_cap;
+    intptr_t* local_gc_extra_roots;
+    int local_gc_extra_root_count;
 } thread_t;
 
+_Static_assert(offsetof(thread_t, nursery_start) == 8, "thread_t.nursery_start offset must be 8");
+_Static_assert(offsetof(thread_t, nursery_end) == 16, "thread_t.nursery_end offset must be 16");
+_Static_assert(offsetof(thread_t, remembered_set_count_ptr) == 80, "thread_t.remembered_set_count_ptr offset must be 80");
 _Static_assert(offsetof(thread_t, last_scheme_rbp) == 96, "thread_t.last_scheme_rbp offset must be 96");
+_Static_assert(offsetof(thread_t, remembered_set_base) == 112, "thread_t.remembered_set_base offset must be 112");
 _Static_assert(offsetof(thread_t, saved_rbx) == 128, "thread_t.saved_rbx offset must be 128");
 _Static_assert(offsetof(thread_t, saved_r12) == 136, "thread_t.saved_r12 offset must be 136");
 _Static_assert(offsetof(thread_t, saved_r13) == 144, "thread_t.saved_r13 offset must be 144");

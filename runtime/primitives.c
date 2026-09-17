@@ -436,13 +436,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     long alloc_bytes = get_object_alloc_size(type, payload_bytes);
     long total_bytes = alloc_bytes + 8;
 
-    scheme_enter_blocking_call();
-    scheme_rt_mutex_lock(&thread_table_mutex);
-
     uint8_t* free_ptr = immix_allocate_old_gen((uint64_t)total_bytes);
-
-    scheme_rt_mutex_unlock(&thread_table_mutex);
-    scheme_exit_blocking_call();
 
     *(uint64_t*)free_ptr = MAKE_HEADER(payload_bytes, type, asid);
 

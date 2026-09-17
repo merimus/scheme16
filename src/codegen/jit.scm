@@ -4,6 +4,8 @@
 
 (define-library (codegen jit)
   (export jit-compile-and-run
+          jit-compile-expr
+          jit-run-module
           jit-eval)
   (import (scheme base)
           (scheme cxr)

@@ -82,7 +82,6 @@
 
 ;; Construct the self-contained S-expression program for `jit-eval`
 (define (build-jit-benchmark-expr worker-id bench-name)
-  (mutex-lock! io-mutex)
   (let* ((prelude-path "r7rs-benchmarks/src/Scheme16-prelude.scm")
          (src-path (string-append "r7rs-benchmarks/src/" bench-name ".scm"))
          (input-path (string-append "r7rs-benchmarks/inputs/" bench-name ".input"))
@@ -120,7 +119,6 @@
               (lambda ()
                 (parameterize ((current-output-port (open-output-string)))
                   (run-benchmark)))))))
-    (mutex-unlock! io-mutex)
     `(begin
        (import (scheme base) (scheme file) (scheme cxr) (scheme char)
                (scheme inexact) (scheme complex) (scheme read) (scheme write) (scheme time))
@@ -130,9 +128,12 @@
 
 (define (run-single-jit-benchmark worker-id bench-name)
   (trace-phase! worker-id bench-name "compile")
+  (mutex-lock! io-mutex)
   (let* ((expr (build-jit-benchmark-expr worker-id bench-name))
-         (res (jit-eval expr))
-         (_ (trace-phase! worker-id "idle" "idle"))
+         (mod (jit-compile-expr expr)))
+    (mutex-unlock! io-mutex)
+    (let* ((res (jit-run-module mod))
+           (_ (trace-phase! worker-id "idle" "idle"))
          (full-name (if (and (pair? res) (string? (car res))) (car res) bench-name))
          (count (if (and (pair? res) (pair? (cdr res))) (cadr res) 0))
          (compile-secs (if (and (pair? res) (pair? (cdr res)) (pair? (cddr res)))
@@ -147,7 +148,7 @@
          (total-secs (+ compile-secs run-secs))
          (cur-rss-kb (get-current-rss-kb))
          (peak-rss-kb (get-peak-rss-kb)))
-    (list bench-name full-name count compile-secs run-secs total-secs cur-rss-kb peak-rss-kb passed? worker-id)))
+      (list bench-name full-name count compile-secs run-secs total-secs cur-rss-kb peak-rss-kb passed? worker-id))))
 
 (define (print-row row)
   (let ((bench-name (list-ref row 0))
@@ -227,7 +228,6 @@
       (close-output-port out))))
 
 (define (build-precompiled-benchmark-expr bench-name)
-  (mutex-lock! io-mutex)
   (let* ((prelude-path "r7rs-benchmarks/src/Scheme16-prelude.scm")
          (src-path (string-append "r7rs-benchmarks/src/" bench-name ".scm"))
          (input-path (string-append "r7rs-benchmarks/inputs/" bench-name ".input"))
@@ -265,7 +265,6 @@
                 (lambda ()
                   (parameterize ((current-output-port (open-output-string)))
                     (run-benchmark))))))))
-    (mutex-unlock! io-mutex)
     `(begin
        (import (scheme base) (scheme file) (scheme cxr) (scheme char)
                (scheme inexact) (scheme complex) (scheme read) (scheme write) (scheme time))
@@ -275,6 +274,7 @@
 
 (define (precompile-single-benchmark worker-id bench-name)
   (trace-phase! worker-id bench-name "precompile")
+  (mutex-lock! io-mutex)
   (let* ((j/s (inexact (jiffies-per-second)))
          (j0 (inexact (current-jiffy)))
          (expr (build-precompiled-benchmark-expr bench-name))
@@ -282,6 +282,7 @@
          (j1 (inexact (current-jiffy)))
          (comp-secs (/ (- j1 j0) j/s)))
     (begin
+      (mutex-unlock! io-mutex)
       (trace-phase! worker-id "idle" "idle")
       (cons proc comp-secs))))
 

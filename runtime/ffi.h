@@ -46,5 +46,6 @@ intptr_t scheme_foreign_dlerror(uint64_t asid);
 #define MAX_FFI_CALLBACKS 32
 intptr_t scheme_make_c_callback(intptr_t closure_val, intptr_t sig_val, uint64_t asid);
 void gc_scan_ffi_roots(void) REQUIRES(thread_table_mutex);
+void gc_scan_ffi_roots_local(thread_t* self);
 
 #endif // FFI_H

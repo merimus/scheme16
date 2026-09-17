@@ -260,6 +260,20 @@ void gc_scan_ffi_roots(void) REQUIRES(thread_table_mutex) {
     }
 }
 
+extern intptr_t evacuate_value_local(thread_t* self, intptr_t val);
+
+void gc_scan_ffi_roots_local(thread_t* self) {
+    if (!self || !self->nursery_start) return;
+    for (int i = 0; i < MAX_FFI_CALLBACKS; i++) {
+        if (ffi_callbacks[i].active && is_heap_ptr(ffi_callbacks[i].closure_val)) {
+            uint8_t* ptr = (uint8_t*)UNTAG_HEAP_PTR(ffi_callbacks[i].closure_val);
+            if (ptr >= self->nursery_start && ptr < self->nursery_end) {
+                ffi_callbacks[i].closure_val = evacuate_value_local(self, ffi_callbacks[i].closure_val);
+            }
+        }
+    }
+}
+
 static intptr_t call_scheme_closure_with_args(intptr_t proc_val, int argc, intptr_t* args) {
     intptr_t* closure = (intptr_t*)UNTAG_HEAP_PTR(proc_val);
     void* entry_label = (void*)closure[0];

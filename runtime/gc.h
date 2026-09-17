@@ -73,6 +73,7 @@ void gc_free_immix_metadata(void);
 void gc_mark_card(void* slot);
 void gc_record_object_start(uint8_t* hdr_addr);
 uint8_t* immix_allocate_old_gen(uint64_t total_object_size);
+uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size);
 void gc_print_stats_summary(void);
 
 // Helper & forwarding functions
@@ -90,6 +91,8 @@ void gc_retire_thread_nursery(thread_t* t);
 // Stack tracing & collector entry points
 void trace_stack_for_thread(thread_t* t, void* rbp_val);
 void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex);
+void scheme_collect_garbage_local(void);
+void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roots, int extra_root_count);
 void scheme_collect_garbage(void);
 void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex);
 intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val);
