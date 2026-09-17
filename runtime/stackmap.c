@@ -33,7 +33,12 @@ static inline void init_stackmap_index_if_needed(void) {
 }
 
 #define SM_CACHE_SIZE 64
-static __thread stackmap_entry_t* sm_cache[SM_CACHE_SIZE];
+typedef struct {
+    void* label;
+    stackmap_entry_t* entry;
+    uint64_t epoch;
+} sm_cache_slot_t;
+static __thread sm_cache_slot_t sm_cache[SM_CACHE_SIZE];
 
 extern const uint64_t scheme_debug_symbols_count __attribute__((weak));
 extern const scheme_debug_symbol_entry_t scheme_debug_symbol_table[] __attribute__((weak));
@@ -88,8 +93,11 @@ void scheme_backtrace(void) {
 
 stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
     uintptr_t hash = (((uintptr_t)ret_addr) >> 3) & (SM_CACHE_SIZE - 1);
-    if (sm_cache[hash] && sm_cache[hash]->label == ret_addr) {
-        return sm_cache[hash];
+    if (sm_cache[hash].label == ret_addr && sm_cache[hash].entry != NULL) {
+        uint64_t ep = sm_cache[hash].epoch;
+        if (ep == 0 || ep == __atomic_load_n(&dynamic_so_epoch, __ATOMIC_ACQUIRE)) {
+            return sm_cache[hash].entry;
+        }
     }
     
     init_stackmap_index_if_needed();
@@ -100,11 +108,14 @@ stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
         stackmap_entry_t* dummy_ptr = &dummy;
         stackmap_entry_t** res = (stackmap_entry_t**)bsearch(&dummy_ptr, sorted_stackmap_ptrs, sorted_stackmap_count, sizeof(stackmap_entry_t*), compare_stackmap_ptrs);
         if (res) {
-            sm_cache[hash] = *res;
+            sm_cache[hash].label = ret_addr;
+            sm_cache[hash].entry = *res;
+            sm_cache[hash].epoch = 0;
             return *res;
         }
     }
     
+    uint64_t cur_epoch = __atomic_load_n(&dynamic_so_epoch, __ATOMIC_ACQUIRE);
     int dyn_count = __atomic_load_n(&dynamic_so_count, __ATOMIC_ACQUIRE);
     if (dyn_count > MAX_DYNAMIC_SO) dyn_count = MAX_DYNAMIC_SO;
     for (int j = 0; j < dyn_count; j++) {
@@ -114,7 +125,9 @@ stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
         stackmap_entry_t* d_entries = (stackmap_entry_t*)&maps[1];
         for (uint64_t i = 0; i < dynamic_count; i++) {
             if (d_entries[i].label == ret_addr) {
-                sm_cache[hash] = &d_entries[i];
+                sm_cache[hash].label = ret_addr;
+                sm_cache[hash].entry = &d_entries[i];
+                sm_cache[hash].epoch = cur_epoch;
                 return &d_entries[i];
             }
         }

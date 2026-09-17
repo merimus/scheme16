@@ -234,6 +234,8 @@ typedef struct {
     intptr_t ffi_saved_r12[16];
     intptr_t ffi_saved_r13[16];
     int ffi_depth;
+    void* ffi_entry_bottom_rbp[16];
+    intptr_t entry_frame_size;
 } thread_t;
 
 _Static_assert(offsetof(thread_t, last_scheme_rbp) == 96, "thread_t.last_scheme_rbp offset must be 96");
@@ -327,6 +329,7 @@ extern uint8_t* old_gen_space2;
 extern uint64_t* dynamic_so_stackmaps[MAX_DYNAMIC_SO];
 extern uint64_t* dynamic_so_closure_maps[MAX_DYNAMIC_SO];
 extern intptr_t** dynamic_so_global_roots[MAX_DYNAMIC_SO];
+extern volatile uint64_t dynamic_so_epoch;
 extern int dynamic_so_count;
 
 extern uint64_t scheme_stackmaps[];
@@ -334,6 +337,7 @@ extern __thread thread_t* current_thread_descriptor;
 #define r15 (current_thread_descriptor->nursery_free)
 #define r14 (current_thread_descriptor->nursery_end_effective)
 extern __thread void* scheme_stack_bottom;
+extern intptr_t scheme_entry_frame_size;
 extern __thread uint8_t* nursery_start;
 extern __thread uint8_t* nursery_end;
 extern __thread uint8_t* nursery_end_effective;

@@ -83,6 +83,9 @@ int is_char(intptr_t val);
 uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size);
 intptr_t forward(intptr_t val);
 void refresh_nursery_registers(thread_t* self);
+int is_in_nursery(void* ptr) REQUIRES(thread_table_mutex);
+uint8_t* gc_acquire_nursery_buffer(uint64_t size);
+void gc_retire_thread_nursery(thread_t* t);
 
 // Stack tracing & collector entry points
 void trace_stack_for_thread(thread_t* t, void* rbp_val);

@@ -340,10 +340,78 @@ void scheme_remembered_set_overflow(intptr_t* slot) {
     gc_mark_card(slot);
 }
 
+#define MAX_RETIRED_NURSERIES 256
+#define MAX_POOLED_NURSERIES 32
+
+typedef struct {
+    uint8_t* start;
+    uint8_t* end;
+} nursery_region_t;
+
+static nursery_region_t retired_nurseries[MAX_RETIRED_NURSERIES] GUARDED_BY(thread_table_mutex);
+static int retired_nursery_count GUARDED_BY(thread_table_mutex) = 0;
+
+static nursery_region_t pooled_nurseries[MAX_POOLED_NURSERIES] GUARDED_BY(thread_table_mutex);
+static int pooled_nursery_count GUARDED_BY(thread_table_mutex) = 0;
+
+uint8_t* gc_acquire_nursery_buffer(uint64_t size) {
+    scheme_rt_mutex_lock(&thread_table_mutex);
+    for (int i = pooled_nursery_count - 1; i >= 0; i--) {
+        uint64_t buf_sz = (uint64_t)(pooled_nurseries[i].end - pooled_nurseries[i].start);
+        if (buf_sz == size) {
+            uint8_t* buf = pooled_nurseries[i].start;
+            pooled_nurseries[i] = pooled_nurseries[pooled_nursery_count - 1];
+            pooled_nursery_count--;
+            scheme_rt_mutex_unlock(&thread_table_mutex);
+            return buf;
+        }
+    }
+    scheme_rt_mutex_unlock(&thread_table_mutex);
+    return (uint8_t*)malloc(size);
+}
+
+void gc_retire_thread_nursery(thread_t* t) {
+    if (!t || !t->nursery_start) return;
+    if (t->nursery_free > t->nursery_start) {
+        scheme_rt_mutex_lock(&thread_table_mutex);
+        int full = (retired_nursery_count >= MAX_RETIRED_NURSERIES);
+        scheme_rt_mutex_unlock(&thread_table_mutex);
+        if (full) {
+            scheme_collect_garbage();
+        }
+    }
+    scheme_rt_mutex_lock(&thread_table_mutex);
+    uint8_t* start = t->nursery_start;
+    uint8_t* end = t->nursery_end;
+    uint8_t* free_ptr = t->nursery_free;
+    t->nursery_start = NULL;
+    if (free_ptr <= start) {
+        if (pooled_nursery_count < MAX_POOLED_NURSERIES) {
+            pooled_nurseries[pooled_nursery_count].start = start;
+            pooled_nurseries[pooled_nursery_count].end = end;
+            pooled_nursery_count++;
+        } else {
+            free(start);
+        }
+    } else if (retired_nursery_count < MAX_RETIRED_NURSERIES) {
+        retired_nurseries[retired_nursery_count].start = start;
+        retired_nurseries[retired_nursery_count].end = end;
+        retired_nursery_count++;
+    } else {
+        free(start);
+    }
+    scheme_rt_mutex_unlock(&thread_table_mutex);
+}
+
 int is_in_nursery(void* ptr) REQUIRES(thread_table_mutex) {
     for (int i = 0; i < active_thread_count; i++) {
         thread_t* t = active_threads[i];
         if (t && t->nursery_start && (uint8_t*)ptr >= t->nursery_start && (uint8_t*)ptr < t->nursery_end) {
+            return 1;
+        }
+    }
+    for (int i = 0; i < retired_nursery_count; i++) {
+        if ((uint8_t*)ptr >= retired_nurseries[i].start && (uint8_t*)ptr < retired_nurseries[i].end) {
             return 1;
         }
     }
@@ -642,6 +710,12 @@ void scheme_restore_continuation(intptr_t cont_obj, intptr_t val) {
 }
 
 intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_start, void* nursery_end) {
+    thread_t* self = current_thread_descriptor;
+    void* caller_rbp = NULL;
+    asm("movq %%rbp, %0" : "=r"(caller_rbp));
+    if (self && self->ffi_depth > 0 && self->ffi_depth <= 16) {
+        self->ffi_entry_bottom_rbp[self->ffi_depth - 1] = caller_rbp;
+    }
     intptr_t res;
     asm volatile (
         "pushq %%rbx\n\t"
@@ -663,6 +737,9 @@ intptr_t safe_call_scheme_entry(intptr_t (*entry)(void*, void*), void* nursery_s
         : "d"(entry)
         : "rcx", "r8", "r9", "r10", "r11", "r14", "r15", "memory"
     );
+    if (self && self->ffi_depth > 0 && self->ffi_depth <= 16) {
+        self->ffi_entry_bottom_rbp[self->ffi_depth - 1] = NULL;
+    }
     return res;
 }
 
@@ -714,19 +791,10 @@ static void trace_stack_chain(thread_t* t, void** callee_frame) REQUIRES(thread_
             break;
         }
         void* saved_rbp = curr[0];
-        if (gc_verbose == 1) {
-            fprintf(stderr, "[GC Stack Walk Debug] curr=%p, saved_rbp=%p, ret_addr=%p\n", curr, saved_rbp, callee_frame[1]);
-            fflush(stderr);
-        }
         void* ret_addr = callee_frame[1];
         stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
 
         if (sm != NULL) {
-            if (gc_verbose == 1) {
-                fprintf(stderr, "[GC Trace Thread %p] Frame RBP: %p, RetAddr: %p, LocalSlots: %ld, FrameSize: %ld, ArgSlots: %ld\n",
-                       (void*)t->sys_thread, curr, ret_addr, (long)sm->local_count, (long)sm->frame_size_in_words, (long)sm->arg_count);
-                fflush(stderr);
-            }
             for (uint64_t j = 0; j < sm->local_count; j++) {
                 intptr_t* slot_ptr = (intptr_t*)curr - 1 - j;
                 intptr_t val = *slot_ptr;
@@ -743,6 +811,16 @@ static void trace_stack_chain(thread_t* t, void** callee_frame) REQUIRES(thread_
                     *slot_ptr = forward(val);
                 }
             }
+        } else if (curr == t->stack_bottom) {
+            intptr_t eff_frame_size = (t->entry_frame_size > 0) ? t->entry_frame_size : scheme_entry_frame_size;
+            for (intptr_t i = 1; i < eff_frame_size; i++) {
+                intptr_t* slot_ptr = (intptr_t*)((uint8_t*)curr - (i * 8));
+                intptr_t val = *slot_ptr;
+                if (is_heap_ptr(val)) {
+                    validate_heap_pointer(val, "stack arg slot during GC", slot_ptr);
+                    *slot_ptr = forward(val);
+                }
+            }
         }
 
         if (saved_rbp == t->stack_bottom || saved_rbp == NULL) {
@@ -750,7 +828,7 @@ static void trace_stack_chain(thread_t* t, void** callee_frame) REQUIRES(thread_
         }
         int is_ffi_saved = 0;
         for (int d = 0; d < t->ffi_depth; d++) {
-            if (saved_rbp == t->ffi_saved_rbp[d]) {
+            if (saved_rbp == t->ffi_saved_rbp[d] || saved_rbp == t->ffi_entry_bottom_rbp[d]) {
                 is_ffi_saved = 1;
                 break;
             }
@@ -788,18 +866,18 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val) REQUIRES(thread_table_mu
 }
 
 static void format_bytes(char* buf, size_t buf_size, uint64_t bytes) {
-    if (bytes >= 1024 * 1024) {
-        if (bytes % (1024 * 1024) == 0) {
-            snprintf(buf, buf_size, "%luMB", bytes / (1024 * 1024));
-        } else {
-            snprintf(buf, buf_size, "%.2fMB", (double)bytes / (1024 * 1024));
-        }
-    } else if (bytes >= 1024) {
-        if (bytes % 1024 == 0) {
-            snprintf(buf, buf_size, "%luKB", bytes / 1024);
-        } else {
-            snprintf(buf, buf_size, "%.2fKB", (double)bytes / 1024);
-        }
+    if (bytes >= 1024ULL * 1024 * 1024) {
+        double gb = (double)bytes / (1024.0 * 1024.0 * 1024.0);
+        if (gb == (uint64_t)gb) snprintf(buf, buf_size, "%luGB", (uint64_t)gb);
+        else snprintf(buf, buf_size, "%.1fGB", gb);
+    } else if (bytes >= 1024ULL * 1024) {
+        double mb = (double)bytes / (1024.0 * 1024.0);
+        if (mb == (uint64_t)mb) snprintf(buf, buf_size, "%luMB", (uint64_t)mb);
+        else snprintf(buf, buf_size, "%.1fMB", mb);
+    } else if (bytes >= 1024ULL) {
+        double kb = (double)bytes / 1024.0;
+        if (kb == (uint64_t)kb) snprintf(buf, buf_size, "%luKB", (uint64_t)kb);
+        else snprintf(buf, buf_size, "%.1fKB", kb);
     } else {
         snprintf(buf, buf_size, "%luB", bytes);
     }
@@ -824,6 +902,9 @@ static uint64_t gc_calculate_total_nursery_bytes(void) REQUIRES(thread_table_mut
         if (t && t->initialized && t->nursery_start) {
             total_nursery_size += (t->nursery_end - t->nursery_start);
         }
+    }
+    for (int i = 0; i < retired_nursery_count; i++) {
+        total_nursery_size += (retired_nurseries[i].end - retired_nurseries[i].start);
     }
     return total_nursery_size;
 }
@@ -1242,6 +1323,22 @@ void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex) {
             t->nursery_free = t->nursery_start;
         }
     }
+
+    for (int i = 0; i < retired_nursery_count; i++) {
+        uint8_t* r_start = retired_nurseries[i].start;
+        uint8_t* r_end = retired_nurseries[i].end;
+        if (gc_poison == 1) {
+            memset(r_start, 0x55, r_end - r_start);
+        }
+        if (pooled_nursery_count < MAX_POOLED_NURSERIES) {
+            pooled_nurseries[pooled_nursery_count].start = r_start;
+            pooled_nurseries[pooled_nursery_count].end = r_end;
+            pooled_nursery_count++;
+        } else {
+            free(r_start);
+        }
+    }
+    retired_nursery_count = 0;
 
     if (!gc_in_major_cycle) {
         for (int i = 0; i < active_thread_count; i++) {

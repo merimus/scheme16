@@ -16,17 +16,7 @@ static inline int is_in_static_or_code_segment(uint8_t* ptr) {
 }
 
 int is_valid_heap_address(uint8_t* ptr) REQUIRES(thread_table_mutex) {
-    int in_nursery = 0;
-    
-    // GC is active, thread_table is stable. No mutex lock is needed as other threads are suspended,
-    // but we can query safely.
-    for (int i = 0; i < active_thread_count; i++) {
-        thread_t* t = active_threads[i];
-        if (t->initialized && t->nursery_start && ptr >= t->nursery_start && ptr < t->nursery_end) {
-            in_nursery = 1;
-            break;
-        }
-    }
+    int in_nursery = is_in_nursery(ptr);
     int in_old_gen_active = (old_gen_active_start != NULL && ptr >= old_gen_active_start && ptr < old_gen_active_end);
     int in_old_gen_inactive = (old_gen_inactive_start != NULL && ptr >= old_gen_inactive_start && ptr < old_gen_inactive_end);
     int in_static_segment = is_in_static_or_code_segment(ptr);

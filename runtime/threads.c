@@ -246,7 +246,7 @@ void* scheme_thread_entry(void* arg) {
         nursery_size = strtoull(env_size, NULL, 10);
     }
     
-    nursery_start = malloc(nursery_size);
+    nursery_start = gc_acquire_nursery_buffer(nursery_size);
     nursery_end = nursery_start + nursery_size;
     uint64_t safety_margin = nursery_size / 8;
     if (safety_margin > 8 * 1024 * 1024) {
@@ -293,7 +293,6 @@ void* scheme_thread_entry(void* arg) {
     self->stack_bottom = NULL;
     self->last_scheme_rbp = NULL;
     self->blocking_c_call_return_address = NULL;
-    scheme_collect_garbage();
     
     // Atomically transition to THREAD_TERMINATED to prevent GC race deadlocks
     while (1) {
@@ -384,15 +383,13 @@ intptr_t scheme_thread_yield() {
 intptr_t scheme_thread_join(intptr_t thread_obj) {
     thread_t* t = *(thread_t**)UNTAG_HEAP_PTR(thread_obj);
     pthread_join(t->sys_thread, NULL);
+
+    gc_retire_thread_nursery(t);
     intptr_t res = t->result;
-    
-    if (t->nursery_start) {
-        free(t->nursery_start);
-    }
     if (t->remembered_set_base) {
         free(t->remembered_set_base);
     }
-    
+
     deregister_thread(t);
     free(t);
     return res;

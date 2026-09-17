@@ -1,5 +1,5 @@
 (define-library (macro)
-  (export macro-expand init-macro-env reset-macro-env!)
+  (export macro-expand init-macro-env reset-macro-env! get-macro-env set-macro-env!)
   (import (scheme base) (scheme write) (scheme cxr) (scheme process-context) (scheme16 compat) (scheme16 ast-utils) (srfi 1))
   (begin
     (define hygiene-counter-box (cons 0 '()))
@@ -654,6 +654,10 @@
 
           (else expr)))
     (define global-macro-env-box (cons '() '()))
+    (define (get-macro-env)
+      (car global-macro-env-box))
+    (define (set-macro-env! env)
+      (set-car! global-macro-env-box env))
     (define (reset-macro-env!)
       (set-car! global-macro-env-box (init-macro-env)))
     (define (macro-expand ast)

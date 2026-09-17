@@ -31,18 +31,41 @@
                         'scheme-val
                         text-bv rodata-bv data-bv sym-list reloc-list))))
 
+    (define compat-mutex
+      (cond-expand
+        (gauche #f)
+        (else (sys-mutex-make))))
+
     (define symbol-lineage-table (make-vector 256 '()))
 
     (define (register-symbol-lineage! sym orig-name)
-      (let* ((h (modulo (abs (%symbol-hash sym)) 256))
-             (bucket (vector-ref symbol-lineage-table h)))
-        (vector-set! symbol-lineage-table h (cons (cons sym orig-name) bucket))))
+      (cond-expand
+        (gauche
+         (let* ((h (modulo (abs (%symbol-hash sym)) 256))
+                (bucket (vector-ref symbol-lineage-table h)))
+           (vector-set! symbol-lineage-table h (cons (cons sym orig-name) bucket))))
+        (else
+         (sys-mutex-lock! compat-mutex)
+         (let* ((h (modulo (abs (%symbol-hash sym)) 256))
+                (bucket (vector-ref symbol-lineage-table h)))
+           (vector-set! symbol-lineage-table h (cons (cons sym orig-name) bucket)))
+         (sys-mutex-unlock! compat-mutex))))
 
     (define (get-symbol-lineage sym)
-      (let* ((h (modulo (abs (%symbol-hash sym)) 256))
-             (bucket (vector-ref symbol-lineage-table h))
-             (pair (assq sym bucket)))
-        (if pair (cdr pair) (symbol->string sym))))
+      (cond-expand
+        (gauche
+         (let* ((h (modulo (abs (%symbol-hash sym)) 256))
+                (bucket (vector-ref symbol-lineage-table h))
+                (pair (assq sym bucket)))
+           (if pair (cdr pair) (symbol->string sym))))
+        (else
+         (sys-mutex-lock! compat-mutex)
+         (let* ((h (modulo (abs (%symbol-hash sym)) 256))
+                (bucket (vector-ref symbol-lineage-table h))
+                (pair (assq sym bucket))
+                (res (if pair (cdr pair) (symbol->string sym))))
+           (sys-mutex-unlock! compat-mutex)
+           res))))
 
     (define (fl+ a b) (+ a b))
     (define (fl- a b) (- a b))
@@ -86,9 +109,19 @@
 
     (define gensym-counter (cons 0 '()))
     (define (gensym . opt-prefix)
-      (let* ((c (car gensym-counter))
-             (_ (set-car! gensym-counter (+ c 1)))
-             (sym (string->symbol (string-append "g16_" (number->string c)))))
+      (let ((sym
+             (cond-expand
+               (gauche
+                (let* ((c (car gensym-counter))
+                       (_ (set-car! gensym-counter (+ c 1))))
+                  (string->symbol (string-append "g16_" (number->string c)))))
+               (else
+                (sys-mutex-lock! compat-mutex)
+                (let* ((c (car gensym-counter))
+                       (_ (set-car! gensym-counter (+ c 1)))
+                       (s (string->symbol (string-append "g16_" (number->string c)))))
+                  (sys-mutex-unlock! compat-mutex)
+                  s)))))
         (if (not (null? opt-prefix))
             (register-symbol-lineage! sym (car opt-prefix))
             #f)

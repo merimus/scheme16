@@ -71,6 +71,9 @@ static intptr_t resolve_tls_tpoff(const char* name) {
 
 static void* resolve_external_symbol(const char* name) {
     if (strcmp(name, "scheme_entry_frame_size") == 0) {
+        if (current_thread_descriptor) {
+            return (void*)&current_thread_descriptor->entry_frame_size;
+        }
         return (void*)&scheme_entry_frame_size;
     }
     void* addr = dlsym(RTLD_DEFAULT, name);
@@ -79,6 +82,87 @@ static void* resolve_external_symbol(const char* name) {
         exit(1);
     }
     return addr;
+}
+
+static int dynamic_so_free_slots[MAX_DYNAMIC_SO];
+static int dynamic_so_free_count = 0;
+static volatile int jit_slot_lock = 0;
+
+static int acquire_dynamic_so_slot(void) {
+    while (__atomic_test_and_set(&jit_slot_lock, __ATOMIC_ACQUIRE)) {}
+    int slot = -1;
+    if (dynamic_so_free_count > 0) {
+        dynamic_so_free_count--;
+        slot = dynamic_so_free_slots[dynamic_so_free_count];
+    } else {
+        int next = __atomic_fetch_add(&dynamic_so_count, 1, __ATOMIC_ACQ_REL);
+        if (next < MAX_DYNAMIC_SO) {
+            slot = next;
+        }
+    }
+    __atomic_clear(&jit_slot_lock, __ATOMIC_RELEASE);
+    return slot;
+}
+
+static void release_dynamic_so_slot(int slot) {
+    if (slot < 0 || slot >= MAX_DYNAMIC_SO) return;
+    __atomic_add_fetch(&dynamic_so_epoch, 1, __ATOMIC_SEQ_CST);
+    while (__atomic_test_and_set(&jit_slot_lock, __ATOMIC_ACQUIRE)) {}
+    if (dynamic_so_free_count < MAX_DYNAMIC_SO) {
+        dynamic_so_free_slots[dynamic_so_free_count++] = slot;
+    }
+    __atomic_clear(&jit_slot_lock, __ATOMIC_RELEASE);
+}
+
+static int evacuate_jit_arena_value(intptr_t* slot_ptr, uint8_t* arena_start, uint8_t* arena_end, int depth) REQUIRES(thread_table_mutex) {
+    if (depth > 64) return 0;
+    intptr_t val = *slot_ptr;
+    if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) {
+        return 0;
+    }
+    uint8_t* payload_ptr = (uint8_t*)(val - HEAP_PTR_TAG);
+    uint8_t* hdr_ptr = payload_ptr - 8;
+    uint64_t header = *(uint64_t*)hdr_ptr;
+    uint64_t type = header & HEAP_TYPE_MASK;
+
+    if (type == TYPE_CLOSURE) {
+        uintptr_t code_addr = ((uintptr_t*)payload_ptr)[0];
+        if ((hdr_ptr >= arena_start && hdr_ptr < arena_end) ||
+            ((uint8_t*)code_addr >= arena_start && (uint8_t*)code_addr < arena_end)) {
+            return 1;
+        }
+        return 0;
+    }
+
+    if (hdr_ptr >= arena_start && hdr_ptr < arena_end) {
+        uint64_t payload_size = GET_PAYLOAD_SIZE(header);
+        uint64_t alloc_bytes = get_object_alloc_size(type, payload_size);
+        uint64_t total_bytes = alloc_bytes + 8;
+
+        uint8_t* new_hdr = immix_allocate_old_gen(total_bytes);
+        memcpy(new_hdr, hdr_ptr, total_bytes);
+        uintptr_t off = new_hdr - old_gen_active_start;
+        gc_card_table[off >> GC_CARD_SHIFT] = 1;
+
+        payload_ptr = new_hdr + 8;
+        val = ((intptr_t)payload_ptr) | HEAP_PTR_TAG;
+        *slot_ptr = val;
+    }
+
+    int has_closure = 0;
+    if (type == TYPE_PAIR || type == TYPE_RATIONAL || type == TYPE_COMPLEX) {
+        intptr_t* fields = (intptr_t*)payload_ptr;
+        if (evacuate_jit_arena_value(&fields[0], arena_start, arena_end, depth + 1)) has_closure = 1;
+        if (evacuate_jit_arena_value(&fields[1], arena_start, arena_end, depth + 1)) has_closure = 1;
+    } else if (type == TYPE_VECTOR) {
+        uint64_t payload_size = GET_PAYLOAD_SIZE(header);
+        uint64_t num_words = payload_size / 8;
+        intptr_t* fields = (intptr_t*)payload_ptr;
+        for (uint64_t i = 0; i < num_words; i++) {
+            if (evacuate_jit_arena_value(&fields[i], arena_start, arena_end, depth + 1)) has_closure = 1;
+        }
+    }
+    return has_closure;
 }
 
 static uint64_t fnv1a_str_hash(const char* s) {
@@ -327,8 +411,8 @@ intptr_t scheme_jit_execute_module(
 
     int dynamic_idx = -1;
     if (has_sm) {
-        int slot = __atomic_fetch_add(&dynamic_so_count, 1, __ATOMIC_ACQ_REL);
-        if (slot < MAX_DYNAMIC_SO) {
+        int slot = acquire_dynamic_so_slot();
+        if (slot >= 0 && slot < MAX_DYNAMIC_SO) {
             dynamic_idx = slot;
             __atomic_store_n(&dynamic_so_stackmaps[slot], (uint64_t*)sm_addr, __ATOMIC_RELEASE);
             __atomic_store_n(&dynamic_so_closure_maps[slot], has_cm ? (uint64_t*)cm_addr : NULL, __ATOMIC_RELEASE);
@@ -356,7 +440,7 @@ intptr_t scheme_jit_execute_module(
     thread_t* self = current_thread_descriptor;
     void* prev_last_rbp = self ? self->last_scheme_rbp : NULL;
     void* prev_ret_addr = self ? self->blocking_c_call_return_address : NULL;
-    intptr_t prev_entry_frame_size = scheme_entry_frame_size;
+    intptr_t prev_entry_frame_size = self ? self->entry_frame_size : scheme_entry_frame_size;
 
     if (self && prev_last_rbp) {
         if (self->ffi_depth < 16) {
@@ -376,14 +460,10 @@ intptr_t scheme_jit_execute_module(
     void* old_bottom = scheme_stack_bottom;
     intptr_t result = safe_call_scheme_entry(entry, cur_nursery_free, nursery_end_effective);
     scheme_stack_bottom = old_bottom;
-    scheme_entry_frame_size = prev_entry_frame_size;
-
-    if (dynamic_idx >= 0) {
-        int is_closure = ((result & 7) == 1) &&
-                         ((GET_OBJECT_HEADER(result) & HEAP_TYPE_MASK) == TYPE_CLOSURE);
-        if (!is_closure) {
-            __atomic_store_n(&dynamic_so_global_roots[dynamic_idx], NULL, __ATOMIC_RELEASE);
-        }
+    if (self) {
+        self->entry_frame_size = prev_entry_frame_size;
+    } else {
+        scheme_entry_frame_size = prev_entry_frame_size;
     }
 
     if (self && prev_last_rbp) {
@@ -400,5 +480,26 @@ intptr_t scheme_jit_execute_module(
             self->blocking_c_call_return_address = prev_ret_addr;
         }
     }
+
+    active_syscall_buffer = &result;
+    scheme_enter_blocking_call();
+    scheme_rt_mutex_lock(&thread_table_mutex);
+
+    size_t region_total = text_total + data_total;
+    int has_closure = evacuate_jit_arena_value(&result, region, region + region_total, 0);
+    if (!has_closure) {
+        if (dynamic_idx >= 0) {
+            __atomic_store_n(&dynamic_so_global_roots[dynamic_idx], NULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_stackmaps[dynamic_idx], NULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_closure_maps[dynamic_idx], NULL, __ATOMIC_RELEASE);
+            release_dynamic_so_slot(dynamic_idx);
+        }
+        munmap(region, region_total);
+    }
+
+    scheme_rt_mutex_unlock(&thread_table_mutex);
+    scheme_exit_blocking_call();
+    active_syscall_buffer = NULL;
+
     return result;
 }
