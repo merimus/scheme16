@@ -414,12 +414,30 @@ intptr_t scheme_jit_execute_module(
 
     int dynamic_idx = -1;
     if (has_sm) {
+        uint64_t* maps = (uint64_t*)sm_addr;
+        uint64_t dynamic_count = maps[0];
+        if (dynamic_count > 1) {
+            stackmap_entry_t* d_entries = (stackmap_entry_t*)&maps[1];
+            for (uint64_t i = 1; i < dynamic_count; i++) {
+                stackmap_entry_t key = d_entries[i];
+                int64_t k = (int64_t)i - 1;
+                while (k >= 0 && (uintptr_t)d_entries[k].label > (uintptr_t)key.label) {
+                    d_entries[k + 1] = d_entries[k];
+                    k--;
+                }
+                d_entries[k + 1] = key;
+            }
+        }
         int slot = acquire_dynamic_so_slot();
         if (slot >= 0 && slot < MAX_DYNAMIC_SO) {
             dynamic_idx = slot;
-            __atomic_store_n(&dynamic_so_stackmaps[slot], (uint64_t*)sm_addr, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_text_start[slot], (void*)text_base, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_text_end[slot], (void*)(text_base + text_total), __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_sorted[slot], 1, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_stackmaps[slot], maps, __ATOMIC_RELEASE);
             __atomic_store_n(&dynamic_so_closure_maps[slot], has_cm ? (uint64_t*)cm_addr : NULL, __ATOMIC_RELEASE);
             __atomic_store_n(&dynamic_so_global_roots[slot], has_gr ? (intptr_t**)gr_addr : NULL, __ATOMIC_RELEASE);
+            __atomic_add_fetch(&dynamic_so_epoch, 1, __ATOMIC_SEQ_CST);
         }
     }
 
@@ -497,9 +515,12 @@ intptr_t scheme_jit_execute_module(
     int has_closure = evacuate_jit_arena_value(&result, region, region + region_total, 0);
     if (!has_closure) {
         if (dynamic_idx >= 0) {
-            __atomic_store_n(&dynamic_so_global_roots[dynamic_idx], NULL, __ATOMIC_RELEASE);
             __atomic_store_n(&dynamic_so_stackmaps[dynamic_idx], NULL, __ATOMIC_RELEASE);
             __atomic_store_n(&dynamic_so_closure_maps[dynamic_idx], NULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_global_roots[dynamic_idx], NULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_text_start[dynamic_idx], NULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_text_end[dynamic_idx], NULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&dynamic_so_sorted[dynamic_idx], 0, __ATOMIC_RELEASE);
             release_dynamic_so_slot(dynamic_idx);
         }
         munmap(region, region_total);

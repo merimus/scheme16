@@ -156,7 +156,6 @@
                              (list 'jbe label-ok)
                              '(pushq %rdi)
                              '(pushq %rsi)
-                             (list 'safepoint label-ret local-count (car current-frame-size-in-words-box) arg-count)
                              (list 'c-call-with-label "scheme_collect_garbage" label-ret local-count (car current-frame-size-in-words-box) arg-count)
                              '(popq %rsi)
                              '(popq %rdi)
@@ -205,8 +204,7 @@
                            '((sarq (imm 3) %rsi))
                            '())
                        (list (list 'movq (list 'imm asid) '%rdx)
-                             (list 'safepoint label-oldgen-call local-count (car current-frame-size-in-words-box) arg-count)
-                             (list 'c-call-blocking "scheme_allocate_raw_oldgen_object" label-oldgen-call local-count (car current-frame-size-in-words-box) arg-count)
+                             (list 'c-call-with-label "scheme_allocate_raw_oldgen_object" label-oldgen-call local-count (car current-frame-size-in-words-box) arg-count)
                              (list 'label label-end))))))))
 
     (('SysOpen path flags mode)

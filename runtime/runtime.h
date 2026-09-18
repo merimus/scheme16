@@ -253,6 +253,9 @@ typedef struct {
     uint64_t local_scan_worklist_cap;
     intptr_t* local_gc_extra_roots;
     int local_gc_extra_root_count;
+    intptr_t* extra_root_stack_ptrs[8];
+    int extra_root_stack_counts[8];
+    int extra_root_stack_depth;
 } thread_t;
 
 _Static_assert(offsetof(thread_t, nursery_start) == 8, "thread_t.nursery_start offset must be 8");
@@ -350,6 +353,9 @@ extern uint8_t* old_gen_space2;
 extern uint64_t* dynamic_so_stackmaps[MAX_DYNAMIC_SO];
 extern uint64_t* dynamic_so_closure_maps[MAX_DYNAMIC_SO];
 extern intptr_t** dynamic_so_global_roots[MAX_DYNAMIC_SO];
+extern void* dynamic_so_text_start[MAX_DYNAMIC_SO];
+extern void* dynamic_so_text_end[MAX_DYNAMIC_SO];
+extern int dynamic_so_sorted[MAX_DYNAMIC_SO];
 extern volatile uint64_t dynamic_so_epoch;
 extern int dynamic_so_count;
 

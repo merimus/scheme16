@@ -26,6 +26,9 @@ char** global_argv = NULL;
 uint64_t* dynamic_so_stackmaps[MAX_DYNAMIC_SO];
 uint64_t* dynamic_so_closure_maps[MAX_DYNAMIC_SO];
 intptr_t** dynamic_so_global_roots[MAX_DYNAMIC_SO];
+void* dynamic_so_text_start[MAX_DYNAMIC_SO];
+void* dynamic_so_text_end[MAX_DYNAMIC_SO];
+int dynamic_so_sorted[MAX_DYNAMIC_SO];
 volatile uint64_t dynamic_so_epoch = 1;
 int dynamic_so_count = 0;
 

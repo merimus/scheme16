@@ -73,6 +73,7 @@ void gc_free_immix_metadata(void);
 void gc_mark_card(void* slot);
 void gc_record_object_start(uint8_t* hdr_addr);
 uint8_t* immix_allocate_old_gen(uint64_t total_object_size);
+uint8_t* immix_allocate_old_gen_mutator(uint64_t total_object_size);
 uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size);
 void gc_print_stats_summary(void);
 
@@ -93,6 +94,37 @@ void trace_stack_for_thread(thread_t* t, void* rbp_val);
 void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex);
 void scheme_collect_garbage_local(void);
 void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roots, int extra_root_count);
+
+static inline void gc_push_extra_roots(intptr_t* roots, int count, intptr_t** prev_roots_out, int* prev_count_out) {
+    thread_t* self = current_thread_descriptor;
+    if (self) {
+        *prev_roots_out = self->local_gc_extra_roots;
+        *prev_count_out = self->local_gc_extra_root_count;
+        self->local_gc_extra_roots = roots;
+        self->local_gc_extra_root_count = count;
+        int d = self->extra_root_stack_depth;
+        if (d >= 0 && d < 8) {
+            self->extra_root_stack_ptrs[d] = roots;
+            self->extra_root_stack_counts[d] = count;
+            self->extra_root_stack_depth = d + 1;
+        }
+    } else {
+        *prev_roots_out = NULL;
+        *prev_count_out = 0;
+    }
+}
+
+static inline void gc_pop_extra_roots(intptr_t* prev_roots, int prev_count) {
+    thread_t* self = current_thread_descriptor;
+    if (self) {
+        if (self->extra_root_stack_depth > 0) {
+            self->extra_root_stack_depth--;
+        }
+        self->local_gc_extra_roots = prev_roots;
+        self->local_gc_extra_root_count = prev_count;
+    }
+}
+
 void scheme_collect_garbage(void);
 void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex);
 intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val);

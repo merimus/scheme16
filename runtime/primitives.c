@@ -5,13 +5,17 @@
 #include <errno.h>
 
 #define MAX_DYNAMIC_SYMBOLS 8388608
-scheme_rt_mutex_t symbol_table_mutex = SCHEME_RT_MUTEX_INITIALIZER;
-char* dynamic_symbols[MAX_DYNAMIC_SYMBOLS] GUARDED_BY(symbol_table_mutex);
-int dynamic_symbols_count GUARDED_BY(symbol_table_mutex) = 0;
+#define DYN_SYM_CHUNK_BITS 12
+#define DYN_SYM_CHUNK_SIZE (1 << DYN_SYM_CHUNK_BITS)
+#define DYN_SYM_MAX_CHUNKS (MAX_DYNAMIC_SYMBOLS >> DYN_SYM_CHUNK_BITS)
 
-symbol_entry_t* symbol_hash_table[HASH_TABLE_SIZE] GUARDED_BY(symbol_table_mutex);
-static int hash_table_initialized GUARDED_BY(symbol_table_mutex) = 0;
-int static_symbol_count GUARDED_BY(symbol_table_mutex) = 0;
+scheme_rt_mutex_t symbol_table_mutex = SCHEME_RT_MUTEX_INITIALIZER;
+static char** dynamic_symbol_chunks[DYN_SYM_MAX_CHUNKS];
+int dynamic_symbols_count = 0;
+
+symbol_entry_t* symbol_hash_table[HASH_TABLE_SIZE];
+static int hash_table_initialized = 0;
+int static_symbol_count = 0;
 
 static uint32_t djb2_hash(const char* str) {
     uint32_t hash = 5381;
@@ -24,6 +28,7 @@ static uint32_t djb2_hash(const char* str) {
 
 static void initialize_symbol_hash_table(void) REQUIRES(symbol_table_mutex) {
     extern const char* symbol_names[];
+    int count = 0;
     for (int i = 0; symbol_names[i] != NULL; i++) {
         uint32_t raw_hash = djb2_hash(symbol_names[i]);
         uint32_t h = raw_hash & (HASH_TABLE_SIZE - 1);
@@ -36,10 +41,11 @@ static void initialize_symbol_hash_table(void) REQUIRES(symbol_table_mutex) {
         entry->hash = raw_hash;
         entry->symbol_val = (intptr_t)((i << 8) | 0x1F);
         entry->next = symbol_hash_table[h];
-        symbol_hash_table[h] = entry;
-        static_symbol_count++;
+        __atomic_store_n(&symbol_hash_table[h], entry, __ATOMIC_RELEASE);
+        count++;
     }
-    hash_table_initialized = 1;
+    __atomic_store_n(&static_symbol_count, count, __ATOMIC_RELEASE);
+    __atomic_store_n(&hash_table_initialized, 1, __ATOMIC_RELEASE);
 }
 
 void scheme_arity_error(intptr_t expected, intptr_t got) {
@@ -48,14 +54,26 @@ void scheme_arity_error(intptr_t expected, intptr_t got) {
 }
 
 intptr_t get_symbol(const char* name) {
-    scheme_rt_mutex_lock(&symbol_table_mutex);
-    if (!hash_table_initialized) {
-        initialize_symbol_hash_table();
-    }
-    
     uint32_t raw_hash = djb2_hash(name);
     uint32_t h = raw_hash & (HASH_TABLE_SIZE - 1);
-    symbol_entry_t* curr = symbol_hash_table[h];
+
+    // Lock-free fast path for already-interned static and dynamic symbols
+    if (__builtin_expect(__atomic_load_n(&hash_table_initialized, __ATOMIC_ACQUIRE), 1)) {
+        symbol_entry_t* curr = __atomic_load_n(&symbol_hash_table[h], __ATOMIC_ACQUIRE);
+        while (curr != NULL) {
+            if (curr->hash == raw_hash && curr->name[0] == name[0] && strcmp(curr->name, name) == 0) {
+                return curr->symbol_val;
+            }
+            curr = curr->next;
+        }
+    }
+
+    scheme_rt_mutex_lock(&symbol_table_mutex);
+    if (!__atomic_load_n(&hash_table_initialized, __ATOMIC_RELAXED)) {
+        initialize_symbol_hash_table();
+    }
+
+    symbol_entry_t* curr = __atomic_load_n(&symbol_hash_table[h], __ATOMIC_RELAXED);
     while (curr != NULL) {
         if (curr->hash == raw_hash && curr->name[0] == name[0] && strcmp(curr->name, name) == 0) {
             scheme_rt_mutex_unlock(&symbol_table_mutex);
@@ -63,8 +81,9 @@ intptr_t get_symbol(const char* name) {
         }
         curr = curr->next;
     }
-    
-    if (dynamic_symbols_count >= MAX_DYNAMIC_SYMBOLS) {
+
+    int cur_dyn_count = __atomic_load_n(&dynamic_symbols_count, __ATOMIC_RELAXED);
+    if (cur_dyn_count >= MAX_DYNAMIC_SYMBOLS) {
         scheme_rt_mutex_unlock(&symbol_table_mutex);
         fprintf(stderr, "Fatal: Dynamic symbol table overflow!\n");
         exit(1);
@@ -75,10 +94,25 @@ intptr_t get_symbol(const char* name) {
         fprintf(stderr, "Fatal: Out of memory in strdup in get_symbol!\n");
         exit(1);
     }
-    dynamic_symbols[dynamic_symbols_count] = name_copy;
-    intptr_t val = (intptr_t)(((static_symbol_count + dynamic_symbols_count) << 8) | 0x1F);
-    dynamic_symbols_count++;
-    
+
+    int chunk_idx = cur_dyn_count >> DYN_SYM_CHUNK_BITS;
+    int chunk_off = cur_dyn_count & (DYN_SYM_CHUNK_SIZE - 1);
+    char** chunk = __atomic_load_n(&dynamic_symbol_chunks[chunk_idx], __ATOMIC_RELAXED);
+    if (!chunk) {
+        chunk = (char**)calloc(DYN_SYM_CHUNK_SIZE, sizeof(char*));
+        if (!chunk) {
+            scheme_rt_mutex_unlock(&symbol_table_mutex);
+            fprintf(stderr, "Fatal: Out of memory allocating dynamic symbol chunk!\n");
+            exit(1);
+        }
+        __atomic_store_n(&dynamic_symbol_chunks[chunk_idx], chunk, __ATOMIC_RELEASE);
+    }
+    chunk[chunk_off] = name_copy;
+
+    int stat_count = __atomic_load_n(&static_symbol_count, __ATOMIC_RELAXED);
+    intptr_t val = (intptr_t)(((stat_count + cur_dyn_count) << 8) | 0x1F);
+    __atomic_store_n(&dynamic_symbols_count, cur_dyn_count + 1, __ATOMIC_RELEASE);
+
     symbol_entry_t* entry = malloc(sizeof(symbol_entry_t));
     if (!entry) {
         scheme_rt_mutex_unlock(&symbol_table_mutex);
@@ -88,9 +122,9 @@ intptr_t get_symbol(const char* name) {
     entry->name = name_copy;
     entry->hash = raw_hash;
     entry->symbol_val = val;
-    entry->next = symbol_hash_table[h];
-    symbol_hash_table[h] = entry;
-    
+    entry->next = __atomic_load_n(&symbol_hash_table[h], __ATOMIC_RELAXED);
+    __atomic_store_n(&symbol_hash_table[h], entry, __ATOMIC_RELEASE);
+
     scheme_rt_mutex_unlock(&symbol_table_mutex);
     return val;
 }
@@ -102,7 +136,13 @@ static inline void add_to_remembered_set(intptr_t* slot) {
 intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
     uint8_t* free_ptr = r15;
     if (free_ptr + 24 > r14) {
+        intptr_t roots[2] = { car, cdr };
+        intptr_t* prev_roots; int prev_count;
+        gc_push_extra_roots(roots, 2, &prev_roots, &prev_count);
         intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_PAIR, 16, 0);
+        gc_pop_extra_roots(prev_roots, prev_count);
+        car = roots[0];
+        cdr = roots[1];
         intptr_t* payload = (intptr_t*)UNTAG_HEAP_PTR(oldgen_obj);
         payload[0] = car;
         payload[1] = cdr;
@@ -148,40 +188,12 @@ intptr_t allocate_string(const char* str) {
 }
 
 intptr_t scheme_string_append(intptr_t str1_val, intptr_t str2_val) {
-    if ((str1_val & HEAP_PTR_MASK) != HEAP_PTR_TAG || (str2_val & HEAP_PTR_MASK) != HEAP_PTR_TAG) {
-        fprintf(stderr, "Fatal: scheme_string_append expects string heap pointers\n");
-        exit(1);
-    }
-    uint64_t header1 = GET_OBJECT_HEADER(str1_val);
-    uint64_t header2 = GET_OBJECT_HEADER(str2_val);
-    int len1 = GET_PAYLOAD_SIZE(header1);
-    int len2 = GET_PAYLOAD_SIZE(header2);
-    
-    int total_len = len1 + len2;
-    int aligned_len = ((total_len + 1) + 7) & ~7;
-    int total_bytes = 8 + aligned_len;
-    
-    uint64_t nursery_size = nursery_end - nursery_start;
-    uint8_t* free_ptr = r15;
-    if (total_bytes > (nursery_size / 2) || free_ptr + total_bytes > r14) {
-        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, total_len, 0);
-        uint8_t* dest = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
-        memcpy(dest, (const void*)UNTAG_HEAP_PTR(str1_val), len1);
-        memcpy(dest + len1, (const void*)UNTAG_HEAP_PTR(str2_val), len2);
-        dest[total_len] = '\0';
-        return oldgen_obj;
-    }
-
-    *(uint64_t*)free_ptr = MAKE_HEADER(total_len, TYPE_STRING, 0);
-    uint8_t* dest = free_ptr + 8;
-    memset(dest, 0, aligned_len);
-    
-    memcpy(dest, (const void*)UNTAG_HEAP_PTR(str1_val), len1);
-    memcpy(dest + len1, (const void*)UNTAG_HEAP_PTR(str2_val), len2);
-    dest[total_len] = '\0';
-    
-    r15 = free_ptr + total_bytes;
-    return (intptr_t)dest | HEAP_PTR_TAG;
+    intptr_t roots[2] = { str1_val, str2_val };
+    intptr_t* prev_roots; int prev_count;
+    gc_push_extra_roots(roots, 2, &prev_roots, &prev_count);
+    intptr_t res = scheme_string_append_safepoint(&roots[0], &roots[1]);
+    gc_pop_extra_roots(prev_roots, prev_count);
+    return res;
 }
 
 intptr_t scheme_string_append_safepoint(intptr_t* str1_slot, intptr_t* str2_slot) {
@@ -256,7 +268,10 @@ intptr_t scheme_string_append_multi(intptr_t list_val) {
     uint64_t nursery_size = nursery_end - nursery_start;
     uint8_t* free_ptr = r15;
     if (total_bytes > (nursery_size / 2) || free_ptr + total_bytes > r14) {
+        intptr_t* prev_roots; int prev_count;
+        gc_push_extra_roots(&list_val, 1, &prev_roots, &prev_count);
         intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, total_len, 0);
+        gc_pop_extra_roots(prev_roots, prev_count);
         uint8_t* dest = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
         curr = list_val;
         uint64_t offset = 0;
@@ -340,7 +355,6 @@ intptr_t scheme_bytevector_slice_to_string(intptr_t bv_val, intptr_t start_val, 
         exit(1);
     }
     uint8_t* free_ptr = r15;
-    uint8_t* bv = (uint8_t*)(bv_val - 1);
     intptr_t start = start_val >> 3;
     intptr_t end = end_val >> 3;
     int len = end - start;
@@ -350,13 +364,18 @@ intptr_t scheme_bytevector_slice_to_string(intptr_t bv_val, intptr_t start_val, 
     int total_bytes = 8 + aligned_len;
     uint64_t nursery_size = nursery_end - nursery_start;
     if (total_bytes > (nursery_size / 2) || free_ptr + total_bytes > r14) {
+        intptr_t* prev_roots; int prev_count;
+        gc_push_extra_roots(&bv_val, 1, &prev_roots, &prev_count);
         intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
+        gc_pop_extra_roots(prev_roots, prev_count);
         uint8_t* dest = (uint8_t*)(oldgen_obj - 1);
+        const uint8_t* bv = (const uint8_t*)(bv_val - 1);
         memcpy(dest, bv + start, len);
         dest[len] = '\0';
         return oldgen_obj;
     }
     
+    const uint8_t* bv = (const uint8_t*)(bv_val - 1);
     *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
     memset(free_ptr + 8, 0, aligned_len);
     memcpy(free_ptr + 8, bv + start, len);
@@ -407,7 +426,12 @@ intptr_t scheme_make_vector(intptr_t size, intptr_t init_val, uint64_t asid) {
     intptr_t total_bytes = 8 + payload_bytes;
     
     if (free_ptr + total_bytes > r14) {
+        intptr_t roots[1] = { init_val };
+        intptr_t* prev_roots; int prev_count;
+        gc_push_extra_roots(roots, 1, &prev_roots, &prev_count);
         intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_VECTOR, payload_bytes, asid);
+        gc_pop_extra_roots(prev_roots, prev_count);
+        init_val = roots[0];
         intptr_t* payload = (intptr_t*)(oldgen_obj - 1);
         for (intptr_t i = 0; i < element_count; i++) {
             payload[i] = init_val;
@@ -436,7 +460,7 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     long alloc_bytes = get_object_alloc_size(type, payload_bytes);
     long total_bytes = alloc_bytes + 8;
 
-    uint8_t* free_ptr = immix_allocate_old_gen((uint64_t)total_bytes);
+    uint8_t* free_ptr = immix_allocate_old_gen_mutator((uint64_t)total_bytes);
 
     *(uint64_t*)free_ptr = MAKE_HEADER(payload_bytes, type, asid);
 
@@ -793,13 +817,16 @@ const char* get_symbol_name(intptr_t sym) {
         return symbol_names[id];
     } else {
         uintptr_t dyn_idx = id - (uintptr_t)cached_static_count;
-        scheme_rt_mutex_lock(&symbol_table_mutex);
-        const char* res = "?unknown-symbol?";
-        if (dyn_idx < (uintptr_t)dynamic_symbols_count && dynamic_symbols[dyn_idx] != NULL) {
-            res = dynamic_symbols[dyn_idx];
+        int cur_dyn_count = __atomic_load_n(&dynamic_symbols_count, __ATOMIC_ACQUIRE);
+        if (dyn_idx < (uintptr_t)cur_dyn_count) {
+            uintptr_t chunk_idx = dyn_idx >> DYN_SYM_CHUNK_BITS;
+            uintptr_t chunk_off = dyn_idx & (DYN_SYM_CHUNK_SIZE - 1);
+            char** chunk = __atomic_load_n(&dynamic_symbol_chunks[chunk_idx], __ATOMIC_ACQUIRE);
+            if (chunk && chunk[chunk_off] != NULL) {
+                return chunk[chunk_off];
+            }
         }
-        scheme_rt_mutex_unlock(&symbol_table_mutex);
-        return res;
+        return "?unknown-symbol?";
     }
 }
 

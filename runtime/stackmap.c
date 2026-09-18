@@ -4,11 +4,25 @@
 static stackmap_entry_t** sorted_stackmap_ptrs = NULL;
 static uint64_t sorted_stackmap_count = 0;
 
+extern const uint64_t scheme_debug_symbols_count __attribute__((weak));
+extern const scheme_debug_symbol_entry_t scheme_debug_symbol_table[] __attribute__((weak));
+
+static const scheme_debug_symbol_entry_t** sorted_debug_symbol_ptrs = NULL;
+static uint64_t sorted_debug_symbol_count = 0;
+
 static int compare_stackmap_ptrs(const void* a, const void* b) {
     const stackmap_entry_t* sm_a = *(const stackmap_entry_t**)a;
     const stackmap_entry_t* sm_b = *(const stackmap_entry_t**)b;
     if ((uintptr_t)sm_a->label < (uintptr_t)sm_b->label) return -1;
     if ((uintptr_t)sm_a->label > (uintptr_t)sm_b->label) return 1;
+    return 0;
+}
+
+static int compare_debug_symbol_ptrs(const void* a, const void* b) {
+    const scheme_debug_symbol_entry_t* ds_a = *(const scheme_debug_symbol_entry_t* const*)a;
+    const scheme_debug_symbol_entry_t* ds_b = *(const scheme_debug_symbol_entry_t* const*)b;
+    if ((uintptr_t)ds_a->proc_addr < (uintptr_t)ds_b->proc_addr) return -1;
+    if ((uintptr_t)ds_a->proc_addr > (uintptr_t)ds_b->proc_addr) return 1;
     return 0;
 }
 
@@ -26,6 +40,19 @@ static void do_init_stackmap_index(void) {
         sorted_stackmap_count = map_count;
         sorted_stackmap_ptrs = ptrs;
     }
+    if (&scheme_debug_symbols_count != NULL && scheme_debug_symbols_count > 0) {
+        uint64_t dbg_count = scheme_debug_symbols_count;
+        const scheme_debug_symbol_entry_t** dbg_ptrs =
+            (const scheme_debug_symbol_entry_t**)malloc(dbg_count * sizeof(scheme_debug_symbol_entry_t*));
+        if (dbg_ptrs) {
+            for (uint64_t i = 0; i < dbg_count; i++) {
+                dbg_ptrs[i] = &scheme_debug_symbol_table[i];
+            }
+            qsort(dbg_ptrs, dbg_count, sizeof(scheme_debug_symbol_entry_t*), compare_debug_symbol_ptrs);
+            sorted_debug_symbol_count = dbg_count;
+            sorted_debug_symbol_ptrs = dbg_ptrs;
+        }
+    }
 }
 
 static inline void init_stackmap_index_if_needed(void) {
@@ -33,6 +60,7 @@ static inline void init_stackmap_index_if_needed(void) {
 }
 
 #define SM_CACHE_SIZE 64
+#define SM_CACHE_NEGATIVE_SENTINEL ((stackmap_entry_t*)1)
 typedef struct {
     void* label;
     stackmap_entry_t* entry;
@@ -40,28 +68,29 @@ typedef struct {
 } sm_cache_slot_t;
 static __thread sm_cache_slot_t sm_cache[SM_CACHE_SIZE];
 
-extern const uint64_t scheme_debug_symbols_count __attribute__((weak));
-extern const scheme_debug_symbol_entry_t scheme_debug_symbol_table[] __attribute__((weak));
-
 const char* get_procedure_debug_name(void* ret_addr) {
     if (&scheme_debug_symbols_count == NULL || scheme_debug_symbols_count == 0) {
         return NULL;
     }
-    const char* best_name = NULL;
-    uintptr_t best_dist = (uintptr_t)-1;
+    init_stackmap_index_if_needed();
     uintptr_t target_ip = (uintptr_t)ret_addr;
-    
-    for (uint64_t i = 0; i < scheme_debug_symbols_count; i++) {
-        uintptr_t addr = (uintptr_t)scheme_debug_symbol_table[i].proc_addr;
-        if (addr <= target_ip) {
-            uintptr_t dist = target_ip - addr;
-            if (dist < best_dist) {
-                best_dist = dist;
-                best_name = scheme_debug_symbol_table[i].orig_name;
+    if (sorted_debug_symbol_ptrs && sorted_debug_symbol_count > 0) {
+        int64_t lo = 0;
+        int64_t hi = (int64_t)sorted_debug_symbol_count - 1;
+        int64_t best_idx = -1;
+        while (lo <= hi) {
+            int64_t mid = lo + ((hi - lo) >> 1);
+            uintptr_t addr = (uintptr_t)sorted_debug_symbol_ptrs[mid]->proc_addr;
+            if (addr <= target_ip) {
+                best_idx = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
             }
         }
+        return (best_idx >= 0) ? sorted_debug_symbol_ptrs[best_idx]->orig_name : NULL;
     }
-    return best_name;
+    return NULL;
 }
 
 void scheme_backtrace(void) {
@@ -93,10 +122,11 @@ void scheme_backtrace(void) {
 
 stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
     uintptr_t hash = (((uintptr_t)ret_addr) >> 3) & (SM_CACHE_SIZE - 1);
+    uint64_t cur_epoch = __atomic_load_n(&dynamic_so_epoch, __ATOMIC_ACQUIRE);
     if (sm_cache[hash].label == ret_addr && sm_cache[hash].entry != NULL) {
         uint64_t ep = sm_cache[hash].epoch;
-        if (ep == 0 || ep == __atomic_load_n(&dynamic_so_epoch, __ATOMIC_ACQUIRE)) {
-            return sm_cache[hash].entry;
+        if (ep == 0 || ep == cur_epoch) {
+            return (sm_cache[hash].entry == SM_CACHE_NEGATIVE_SENTINEL) ? NULL : sm_cache[hash].entry;
         }
     }
     
@@ -115,24 +145,50 @@ stackmap_entry_t* get_stackmap_entry(void* ret_addr) {
         }
     }
     
-    uint64_t cur_epoch = __atomic_load_n(&dynamic_so_epoch, __ATOMIC_ACQUIRE);
     int dyn_count = __atomic_load_n(&dynamic_so_count, __ATOMIC_ACQUIRE);
     if (dyn_count > MAX_DYNAMIC_SO) dyn_count = MAX_DYNAMIC_SO;
     for (int j = 0; j < dyn_count; j++) {
         uint64_t* maps = __atomic_load_n(&dynamic_so_stackmaps[j], __ATOMIC_ACQUIRE);
         if (!maps) continue;
+        void* t_start = __atomic_load_n(&dynamic_so_text_start[j], __ATOMIC_ACQUIRE);
+        void* t_end = __atomic_load_n(&dynamic_so_text_end[j], __ATOMIC_ACQUIRE);
+        if (t_start != NULL && (ret_addr < t_start || ret_addr >= t_end)) {
+            continue;
+        }
         uint64_t dynamic_count = maps[0];
         stackmap_entry_t* d_entries = (stackmap_entry_t*)&maps[1];
-        for (uint64_t i = 0; i < dynamic_count; i++) {
-            if (d_entries[i].label == ret_addr) {
-                sm_cache[hash].label = ret_addr;
-                sm_cache[hash].entry = &d_entries[i];
-                sm_cache[hash].epoch = cur_epoch;
-                return &d_entries[i];
+        if (__atomic_load_n(&dynamic_so_sorted[j], __ATOMIC_ACQUIRE)) {
+            int64_t lo = 0;
+            int64_t hi = (int64_t)dynamic_count - 1;
+            while (lo <= hi) {
+                int64_t mid = lo + ((hi - lo) >> 1);
+                uintptr_t mid_addr = (uintptr_t)d_entries[mid].label;
+                if (mid_addr == (uintptr_t)ret_addr) {
+                    sm_cache[hash].label = ret_addr;
+                    sm_cache[hash].entry = &d_entries[mid];
+                    sm_cache[hash].epoch = cur_epoch;
+                    return &d_entries[mid];
+                } else if (mid_addr < (uintptr_t)ret_addr) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+        } else {
+            for (uint64_t i = 0; i < dynamic_count; i++) {
+                if (d_entries[i].label == ret_addr) {
+                    sm_cache[hash].label = ret_addr;
+                    sm_cache[hash].entry = &d_entries[i];
+                    sm_cache[hash].epoch = cur_epoch;
+                    return &d_entries[i];
+                }
             }
         }
     }
     
+    sm_cache[hash].label = ret_addr;
+    sm_cache[hash].entry = SM_CACHE_NEGATIVE_SENTINEL;
+    sm_cache[hash].epoch = cur_epoch;
     return NULL; // Not found
 }
 

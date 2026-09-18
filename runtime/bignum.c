@@ -1,4 +1,5 @@
 #include "bignum.h"
+#include "gc.h"
 #include "primitives.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -58,8 +59,11 @@ intptr_t allocate_bignum(int64_t sign, uint32_t n_limbs, uint64_t asid) {
         scheme_collect_garbage();
         free_ptr = r15;
         if (free_ptr + total_alloc > r14) {
-            fprintf(stderr, "Fatal: Nursery overflow allocating bignum after GC!\n");
-            exit(1);
+            intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_BIGNUM, (intptr_t)payload_size, (intptr_t)asid);
+            uint8_t* payload = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
+            *(int64_t*)payload = sign;
+            memset(payload + 8, 0, aligned_payload_size - 8);
+            return oldgen_obj;
         }
     }
     *(uint64_t*)free_ptr = MAKE_HEADER(payload_size, TYPE_BIGNUM, asid);
@@ -72,7 +76,8 @@ intptr_t allocate_bignum(int64_t sign, uint32_t n_limbs, uint64_t asid) {
 
 intptr_t bignum_normalize(intptr_t bn) {
     if (!is_bignum(bn)) return bn;
-    uint32_t n = bignum_limb_count(bn);
+    uint32_t orig_n = bignum_limb_count(bn);
+    uint32_t n = orig_n;
     uint32_t* limbs = bignum_limbs(bn);
     while (n > 0 && limbs[n - 1] == 0) {
         n--;
@@ -94,15 +99,15 @@ intptr_t bignum_normalize(intptr_t bn) {
             return (intptr_t)(-(int64_t)mag << 3);
         }
     }
-    if (n == bignum_limb_count(bn)) {
+    if (n == orig_n) {
         return bn;
     }
-    intptr_t trimmed = allocate_bignum(sign, n, 0);
-    uint32_t* dst = bignum_limbs(trimmed);
-    for (uint32_t i = 0; i < n; i++) {
-        dst[i] = limbs[i];
-    }
-    return trimmed;
+    // Trim bignum in-place in O(1) without allocating a second bignum
+    uint64_t new_payload_size = 8 + (uint64_t)n * 4;
+    uint64_t old_header = GET_OBJECT_HEADER(bn);
+    uint64_t asid = old_header >> RECORD_ASID_SHIFT;
+    SET_OBJECT_HEADER(bn, MAKE_HEADER(new_payload_size, TYPE_BIGNUM, asid));
+    return bn;
 }
 
 intptr_t bignum_from_int64(int64_t val) {
@@ -314,8 +319,11 @@ intptr_t scheme_bignum_abs(intptr_t bn) {
     if (!is_bignum(bn)) return bn;
     if (bignum_sign(bn) > 0) return bn;
     uint32_t n = bignum_limb_count(bn);
-    uint32_t* src = bignum_limbs(bn);
+    intptr_t* prev_roots; int prev_count;
+    gc_push_extra_roots(&bn, 1, &prev_roots, &prev_count);
     intptr_t res = allocate_bignum(1, n, 0);
+    gc_pop_extra_roots(prev_roots, prev_count);
+    uint32_t* src = bignum_limbs(bn);
     uint32_t* dst = bignum_limbs(res);
     for (uint32_t i = 0; i < n; i++) dst[i] = src[i];
     return res;
@@ -476,7 +484,12 @@ intptr_t scheme_bin_sub(intptr_t x, intptr_t y) {
 
     if (sx == 0) {
         if (sy == 0) return 0;
+        intptr_t* prev_roots; int prev_count;
+        gc_push_extra_roots(&y, 1, &prev_roots, &prev_count);
         intptr_t bn = allocate_bignum(sy, ny ? ny : 1, 0);
+        gc_pop_extra_roots(prev_roots, prev_count);
+        get_integer_limbs(y, &sy, &ly, &ny, fx_y);
+        sy = -sy;
         uint32_t* dst = bignum_limbs(bn);
         for (uint32_t i = 0; i < ny; i++) dst[i] = ly[i];
         if (ny == 0) dst[0] = 0;
@@ -757,7 +770,10 @@ intptr_t bignum_remainder(intptr_t x, intptr_t y) {
 }
 
 intptr_t bignum_modulo(intptr_t x, intptr_t y) {
+    intptr_t* prev_roots; int prev_count;
+    gc_push_extra_roots(&y, 1, &prev_roots, &prev_count);
     intptr_t rem = bignum_remainder(x, y);
+    gc_pop_extra_roots(prev_roots, prev_count);
     if (rem == 0) return 0;
 
     int64_t sx = (is_bignum(rem) ? bignum_sign(rem) : (((int64_t)rem < 0) ? -1 : 1));

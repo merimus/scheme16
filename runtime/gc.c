@@ -240,7 +240,7 @@ static inline void immix_mark_lines_for_major_gc(uint8_t* hdr_addr, uint64_t tot
 
 intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val);
 
-uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size) {
+static uint8_t* immix_allocate_old_gen_internal(thread_t* self, uint64_t total_object_size, int from_mutator) {
     total_object_size = (total_object_size + 7) & ~7;
     if (!self) self = &main_thread;
 
@@ -368,6 +368,9 @@ uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size
                     for (uint64_t k = 0; k < blocks_needed; k++) {
                         immix_blocks[b + k].state = IMMIX_BLOCK_FULL;
                     }
+                    if (b + blocks_needed - 1 > immix_highest_used_block) {
+                        immix_highest_used_block = b + blocks_needed - 1;
+                    }
                     uint8_t* res = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT);
                     *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
                     immix_mark_lines_occupied(res, total_object_size);
@@ -381,7 +384,7 @@ uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size
         }
 
         pthread_mutex_unlock(&immix_alloc_mutex);
-        if (gc_in_progress || gc_in_major_cycle || gc_retry == 2) {
+        if (!from_mutator || gc_retry == 2) {
             break;
         }
         if (gc_retry == 1) {
@@ -395,8 +398,16 @@ uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size
     exit(1);
 }
 
+uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size) {
+    return immix_allocate_old_gen_internal(self, total_object_size, 0);
+}
+
 uint8_t* immix_allocate_old_gen(uint64_t total_object_size) {
-    return immix_allocate_old_gen_local(current_thread_descriptor ? current_thread_descriptor : &main_thread, total_object_size);
+    return immix_allocate_old_gen_internal(current_thread_descriptor ? current_thread_descriptor : &main_thread, total_object_size, 0);
+}
+
+uint8_t* immix_allocate_old_gen_mutator(uint64_t total_object_size) {
+    return immix_allocate_old_gen_internal(current_thread_descriptor ? current_thread_descriptor : &main_thread, total_object_size, 1);
 }
 
 static uint64_t immix_get_available_bytes(void) {
@@ -1502,7 +1513,19 @@ void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex) {
             validate_heap_pointer(t->result, "thread result root during GC", &t->result);
             t->result = forward(t->result);
         }
-        if (t->local_gc_extra_roots && t->local_gc_extra_root_count > 0) {
+        if (t->extra_root_stack_depth > 0) {
+            for (int lvl = 0; lvl < t->extra_root_stack_depth && lvl < 8; lvl++) {
+                intptr_t* lvl_roots = t->extra_root_stack_ptrs[lvl];
+                int lvl_count = t->extra_root_stack_counts[lvl];
+                if (lvl_roots && lvl_count > 0) {
+                    for (int er = 0; er < lvl_count; er++) {
+                        if (is_heap_ptr(lvl_roots[er])) {
+                            lvl_roots[er] = forward(lvl_roots[er]);
+                        }
+                    }
+                }
+            }
+        } else if (t->local_gc_extra_roots && t->local_gc_extra_root_count > 0) {
             for (int er = 0; er < t->local_gc_extra_root_count; er++) {
                 if (is_heap_ptr(t->local_gc_extra_roots[er])) {
                     t->local_gc_extra_roots[er] = forward(t->local_gc_extra_roots[er]);
@@ -2092,14 +2115,21 @@ static void wait_for_stw_gc_under_resume_mutex(thread_t* self) REQUIRES(resume_m
     self->last_seen_gc_cycle = gc_cycle_count;
 }
 
-static int begin_gc_session(void) {
+static volatile uint64_t major_gc_epoch = 0;
+
+static int begin_gc_session_ex(int is_major) {
     thread_t* self = current_thread_descriptor;
     if (self) {
         scheme_rt_mutex_lock(&resume_mutex);
+        uint64_t start_major_epoch = __atomic_load_n(&major_gc_epoch, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
-            wait_for_stw_gc_under_resume_mutex(self);
-            scheme_rt_mutex_unlock(&resume_mutex);
-            return 0;
+            while (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
+                wait_for_stw_gc_under_resume_mutex(self);
+            }
+            if (!is_major || (__atomic_load_n(&major_gc_epoch, __ATOMIC_SEQ_CST) > start_major_epoch && !old_gen_resize_pending)) {
+                scheme_rt_mutex_unlock(&resume_mutex);
+                return 0;
+            }
         }
         __atomic_store_n(&gc_in_progress, 1, __ATOMIC_SEQ_CST);
         while (active_local_minor_gcs > 0) {
@@ -2108,6 +2138,10 @@ static int begin_gc_session(void) {
         scheme_rt_mutex_unlock(&resume_mutex);
     }
     return 1;
+}
+
+static int begin_gc_session(void) {
+    return begin_gc_session_ex(0);
 }
 
 static void scheme_collect_garbage_stw(void) {
@@ -2165,8 +2199,10 @@ void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roo
 
     intptr_t* prev_extra_roots = self->local_gc_extra_roots;
     int prev_extra_count = self->local_gc_extra_root_count;
-    self->local_gc_extra_roots = extra_roots;
-    self->local_gc_extra_root_count = extra_root_count;
+    if (extra_roots != NULL && extra_root_count > 0) {
+        self->local_gc_extra_roots = extra_roots;
+        self->local_gc_extra_root_count = extra_root_count;
+    }
 
     scheme_rt_mutex_lock(&resume_mutex);
     if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
@@ -2208,15 +2244,29 @@ void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roo
     self->bytes_promoted_this_cycle = 0;
 
     // 1. Forward explicit C extra roots
-    for (int i = 0; i < extra_root_count; i++) {
-        if (is_heap_ptr(extra_roots[i])) {
-            extra_roots[i] = evacuate_value_local(self, extra_roots[i]);
+    if (self->extra_root_stack_depth > 0) {
+        for (int lvl = 0; lvl < self->extra_root_stack_depth && lvl < 8; lvl++) {
+            intptr_t* lvl_roots = self->extra_root_stack_ptrs[lvl];
+            int lvl_count = self->extra_root_stack_counts[lvl];
+            if (lvl_roots && lvl_count > 0) {
+                for (int i = 0; i < lvl_count; i++) {
+                    if (is_heap_ptr(lvl_roots[i])) {
+                        lvl_roots[i] = evacuate_value_local(self, lvl_roots[i]);
+                    }
+                }
+            }
         }
-    }
-    if (prev_extra_roots && prev_extra_count > 0) {
+    } else if (prev_extra_roots && prev_extra_count > 0) {
         for (int i = 0; i < prev_extra_count; i++) {
             if (is_heap_ptr(prev_extra_roots[i])) {
                 prev_extra_roots[i] = evacuate_value_local(self, prev_extra_roots[i]);
+            }
+        }
+    }
+    if (extra_roots != NULL && extra_root_count > 0) {
+        for (int i = 0; i < extra_root_count; i++) {
+            if (is_heap_ptr(extra_roots[i])) {
+                extra_roots[i] = evacuate_value_local(self, extra_roots[i]);
             }
         }
     }
@@ -2459,14 +2509,21 @@ void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex) {
         old_gen_resize_pending = 0;
     }
 
+    __atomic_add_fetch(&major_gc_epoch, 1, __ATOMIC_SEQ_CST);
     gc_in_major_cycle = 0;
 }
 
 intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
-    int is_major = (type != get_symbol("minor") && type != SCHEME_FALSE_VAL);
+    static intptr_t sym_minor_cached = 0;
+    intptr_t sym_minor = __atomic_load_n(&sym_minor_cached, __ATOMIC_RELAXED);
+    if (__builtin_expect(sym_minor == 0, 0)) {
+        sym_minor = get_symbol("minor");
+        __atomic_store_n(&sym_minor_cached, sym_minor, __ATOMIC_RELAXED);
+    }
+    int is_major = (type != sym_minor && type != SCHEME_FALSE_VAL);
     int is_debug = (debug_val == SCHEME_TRUE_VAL);
 
-    if (!begin_gc_session()) {
+    if (!begin_gc_session_ex(is_major)) {
         return SCHEME_VOID_VAL;
     }
     suspend_all_threads();
