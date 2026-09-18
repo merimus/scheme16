@@ -29,10 +29,10 @@
     (test-equal? "ast-lambda-rest-with-body preserves debug-name" "my_rest_func (test.scm:20)" (ast-lambda-rest-debug-name rebuilt))))
 
 ;; 2. Parser location propagation tests
-(let ((parsed (parse '(lambda (x) (+ x 1)) "test.scm")))
+(let ((parsed (parse (list 'lambda '(x) '(+ x 1)) "test.scm")))
   (test-equal? "parse lambda with location" "lambda (test.scm)" (ast-lambda-debug-name parsed)))
 
-(let ((parsed-def (parse-body '((define (add1 x) (+ x 1)) (add1 5)) "math.scm")))
+(let ((parsed-def (parse-body (list (list 'define '(add1 x) '(+ x 1)) '(add1 5)) "math.scm")))
   (let ((lam-node (cadr (car (cadr parsed-def)))))
     (test-equal? "parse define with location" "add1 (math.scm)" (ast-lambda-debug-name lam-node))))
 

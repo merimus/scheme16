@@ -19,6 +19,7 @@
         (scheme16 compat)
         (scheme16 constants)
         (scheme16 stats)
+        (srfi 69)
         (scheme inexact)
         (scheme process-context))
 
@@ -177,6 +178,157 @@
                              (loop (cdr lst) (cons form acc))))))))
     (reverse (loop forms '()))))
 
+(define (extract-proc-define-name f)
+  (if (and (pair? f) (eq? (car f) 'define) (pair? (cdr f)))
+      (let ((target (cadr f)))
+        (cond
+          ((and (pair? target) (symbol? (car target)))
+           (car target))
+          ((and (symbol? target)
+                (pair? (cddr f))
+                (pair? (caddr f))
+                (memq (caaddr f) '(lambda lambda-rest)))
+           target)
+          (else #f)))
+      #f))
+
+(define (collect-quoted-number-symbols x acc)
+  (cond
+    ((pair? x) (collect-quoted-number-symbols (car x) (collect-quoted-number-symbols (cdr x) acc)))
+    ((vector? x)
+     (let loop ((i 0) (n (vector-length x)) (a acc))
+       (if (>= i n)
+           a
+           (loop (+ i 1) n (collect-quoted-number-symbols (vector-ref x i) a)))))
+    ((number? x)
+     (cond
+       ((and (integer? x) (exact? x))
+        (if (and (>= x -576460752303423488) (<= x 576460752303423487))
+            acc
+            (cons 'lib_scheme_base_string->number acc)))
+       ((real? x) acc)
+       ((complex? x) (cons 'lib_scheme_base_make-rectangular acc))
+       (else acc)))
+    (else acc)))
+
+(define (collect-sexp-symbols x acc)
+  (cond
+    ((symbol? x) (cons x acc))
+    ((pair? x)
+     (if (eq? (car x) 'quote)
+         (collect-quoted-number-symbols (cdr x) acc)
+         (collect-sexp-symbols (car x) (collect-sexp-symbols (cdr x) acc))))
+    ((vector? x)
+     (let loop ((i 0) (n (vector-length x)) (a acc))
+       (if (>= i n)
+           a
+           (loop (+ i 1) n (collect-sexp-symbols (vector-ref x i) a)))))
+    ((number? x)
+     (cond
+       ((and (integer? x) (exact? x))
+        (if (and (>= x -576460752303423488) (<= x 576460752303423487))
+            acc
+            (cons 'lib_scheme_base_string->number acc)))
+       ((real? x) acc)
+       ((complex? x) (cons 'lib_scheme_base_make-rectangular acc))
+       (else acc)))
+    (else acc)))
+
+;; Demand-driven library macro expansion and reachability pruning:
+;; 1. Expands library syntax definitions (`define-syntax`, `define-record-type`) and
+;;    non-procedure value definitions immediately so `macro-env` is populated.
+;; 2. Defers macro-expanding library procedure definitions (`raw-proc-ht`) until they
+;;    are proven reachable from the macro-expanded user program (`renamed-prog`).
+;; 3. Returns the pruned topological sequence of expanded library forms followed by
+;;    the expanded user program forms.
+(define (expand-and-prune-bundled-program split)
+  (let* ((compiled-bodies (car split))
+         (renamed-prog (cadr split))
+         (flat-lib-forms (splice-begins compiled-bodies))
+         (raw-proc-ht (make-hash-table eq?))
+         (expanded-proc-ht (make-hash-table eq?))
+         (proc-deps-ht (make-hash-table eq?))
+         (ordered-items-box (cons '() '()))
+         (initial-work-box
+          (cons '(lib_scheme_base_flush-output-port
+                  lib_scheme_base_current-output-port
+                  lib_scheme_base_current-error-port)
+                '())))
+    (for-each
+     (lambda (f)
+       (let ((pname (extract-proc-define-name f)))
+         (if pname
+             (begin
+               (hash-table-set! raw-proc-ht pname
+                                (append (hash-table-ref/default raw-proc-ht pname '())
+                                        (list f)))
+               (set-car! ordered-items-box
+                         (cons (cons 'proc pname) (car ordered-items-box))))
+             (let ((exp-list (splice-begins (list (macro-expand f)))))
+               (for-each
+                (lambda (ef)
+                  (if (equal? ef '(void))
+                      #f
+                      (let ((epname (extract-proc-define-name ef)))
+                        (if epname
+                            (begin
+                              (hash-table-set! expanded-proc-ht epname
+                                               (append (hash-table-ref/default expanded-proc-ht epname '())
+                                                       (list ef)))
+                              (hash-table-set! proc-deps-ht epname
+                                               (collect-sexp-symbols (cddr ef)
+                                                                     (hash-table-ref/default proc-deps-ht epname '())))
+                              (set-car! ordered-items-box
+                                        (cons (cons 'proc epname) (car ordered-items-box))))
+                            (begin
+                              (set-car! ordered-items-box
+                                        (cons (cons 'live ef) (car ordered-items-box)))
+                              (set-car! initial-work-box
+                                        (collect-sexp-symbols ef (car initial-work-box))))))))
+                exp-list)))))
+     flat-lib-forms)
+    (let* ((lib-macro-env (get-macro-env))
+           (expanded-prog-forms (splice-begins (map macro-expand renamed-prog)))
+           (reachable-ht (make-hash-table eq?))
+           (worklist (collect-sexp-symbols expanded-prog-forms (car initial-work-box))))
+      (set-macro-env! lib-macro-env)
+      (let bfs ((wl worklist))
+        (if (null? wl)
+            #t
+            (let ((sym (car wl))
+                  (rest (cdr wl)))
+              (if (hash-table-ref/default reachable-ht sym #f)
+                  (bfs rest)
+                  (begin
+                    (hash-table-set! reachable-ht sym #t)
+                    (let ((raw-forms (hash-table-ref/default raw-proc-ht sym #f)))
+                      (when raw-forms
+                        (hash-table-set! raw-proc-ht sym #f)
+                        (let ((exp-forms (splice-begins (map macro-expand raw-forms))))
+                          (hash-table-set! expanded-proc-ht sym
+                                           (append (hash-table-ref/default expanded-proc-ht sym '())
+                                                   exp-forms))
+                          (hash-table-set! proc-deps-ht sym
+                                           (collect-sexp-symbols exp-forms
+                                                                 (hash-table-ref/default proc-deps-ht sym '()))))))
+                    (let ((deps (hash-table-ref/default proc-deps-ht sym '())))
+                      (bfs (if (null? deps) rest (append deps rest)))))))))
+      (let ((emitted-ht (make-hash-table eq?)))
+        (let emit-loop ((items (reverse (car ordered-items-box))) (acc '()))
+          (if (null? items)
+              (append (reverse acc) expanded-prog-forms)
+              (let ((item (car items)))
+                (if (eq? (car item) 'live)
+                    (emit-loop (cdr items) (cons (cdr item) acc))
+                    (let ((pname (cdr item)))
+                      (if (and (hash-table-ref/default reachable-ht pname #f)
+                               (not (hash-table-ref/default emitted-ht pname #f)))
+                          (begin
+                            (hash-table-set! emitted-ht pname #t)
+                            (let ((pforms (hash-table-ref/default expanded-proc-ht pname '())))
+                              (emit-loop (cdr items) (append (reverse pforms) acc))))
+                          (emit-loop (cdr items) acc)))))))))))
+
 (define (main args)
   (reset-macro-env!)
   (letrec ((parse-options (lambda (lst stats? dump-ast? emit-obj files)
@@ -211,8 +363,8 @@
           (if (null? files)
               (let* ((stdin-forms (list (read)))
                      (prog-forms (cons '(import (scheme base)) stdin-forms))
-                     (bundled (bundle-program-forms prog-forms "." '("src" "tests" ".")))
-                     (expanded-forms (splice-begins (map macro-expand bundled)))
+                     (split (bundle-program-forms-split prog-forms "." '("src" "tests" ".")))
+                     (expanded-forms (expand-and-prune-bundled-program split))
                      (program-expr (bundle-forms->program expanded-forms #t))
                      (parsed (desugar-ast (parse program-expr "<stdin>")))
                      (alphatized (alpha-convert parsed '()))
@@ -225,8 +377,8 @@
               ;; Whole-Program Library Bundling Compilation
               (begin
                 (let ((entry-file (car files)))
-                (let ((bundled (stats-time-pass "Pass 1: bundle-program" (lambda () (bundle-program entry-file '("src" "tests" "."))))))
-                  (let ((expanded-forms (stats-time-pass "Pass 2: macro-expand" (lambda () (splice-begins (map macro-expand bundled))))))
+                (let ((split (stats-time-pass "Pass 1: bundle-program" (lambda () (bundle-program-split entry-file '("src" "tests" "."))))))
+                  (let ((expanded-forms (stats-time-pass "Pass 2: macro-expand" (lambda () (expand-and-prune-bundled-program split)))))
                       (let ((program-expr (bundle-forms->program expanded-forms)))
                         (when dump-ast?
                           (write-debug-file "build/expanded.scm" program-expr))

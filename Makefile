@@ -280,38 +280,27 @@ test-all: build/.verification_ok \
 	@echo "OVERALL STATUS: SUCCESS (All test suites passed)"
 	@echo "=================================================="
 
-# 8. Thread Tests
-build/test-threads.s: tests/test-threads.scm build/stage3
+.SECONDARY:
+
+# Generic pattern rules for standalone compiled Scheme test binaries
+build/test-%.s: tests/test-%.scm build/stage3
 	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
 
-build/test-threads: build/test-threads.s build/runtime_standalone.o
+build/test-%: build/test-%.s build/runtime_standalone.o
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
 
+# 8-15. Standalone Compiled Test Suites
 build/thread_tests.passed: build/test-threads
 	@echo "--- Running Native Threading Tests ---"
 	SCHEME16_OLD_GEN_SIZE=268435456 $< < /dev/null > build/thread_tests_run.log 2>&1
 	@echo "PASS: Thread tests"
 	@touch $@
 
-# 9. Condition Variable Tests
-build/test-condvars.s: tests/test-condvars.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
-
-build/test-condvars: build/test-condvars.s build/runtime_standalone.o
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
-
 build/condvar_tests.passed: build/test-condvars
 	@echo "--- Running Native Condition Variable Tests ---"
-	SCHEME16_OLD_GEN_SIZE=268435456 build/test-condvars < /dev/null > build/condvar_tests_run.log 2>&1
+	SCHEME16_OLD_GEN_SIZE=268435456 $< < /dev/null > build/condvar_tests_run.log 2>&1
 	@echo "PASS: Condition Variable tests"
 	@touch $@
-
-# 10. Thread-Safe Dynamic Wind & Exceptions Tests
-build/test-dynamic-wind-threads.s: tests/test-dynamic-wind-threads.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
-
-build/test-dynamic-wind-threads: build/test-dynamic-wind-threads.s build/runtime_standalone.o
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
 
 build/dynamic_wind_threads.passed: build/test-dynamic-wind-threads
 	@echo "--- Running Dynamic Wind & Exception Threading Tests ---"
@@ -319,25 +308,11 @@ build/dynamic_wind_threads.passed: build/test-dynamic-wind-threads
 	@echo "PASS: Dynamic wind and exception threading tests"
 	@touch $@
 
-# 11. Match Tests
-build/test-match.s: tests/test-match.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
-
-build/test-match: build/test-match.s build/runtime_standalone.o
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
-
 build/match_tests.passed: build/test-match
 	@echo "--- Running Match Pattern Tests ---"
 	SCHEME16_OLD_GEN_SIZE=268435456 $< < /dev/null > build/match_tests_run.log 2>&1
 	@echo "PASS: Match tests"
 	@touch $@
-
-# 12. SRFI-143 Tests
-build/test-srfi-143.s: tests/test-srfi-143.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
-
-build/test-srfi-143: build/test-srfi-143.s build/runtime_standalone.o
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
 
 build/srfi143_tests.passed: build/test-srfi-143
 	@echo "--- Running SRFI-143 Fixnum Tests ---"
@@ -345,25 +320,11 @@ build/srfi143_tests.passed: build/test-srfi-143
 	@echo "PASS: SRFI-143 tests"
 	@touch $@
 
-# 12b. Register Pressure Stress Tests
-build/test-register-pressure.s: tests/test-register-pressure.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
-
-build/test-register-pressure: build/test-register-pressure.s build/runtime_standalone.o
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
-
 build/register_pressure_tests.passed: build/test-register-pressure
 	@echo "--- Running Register Pressure Stress Test ---"
 	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 $< < /dev/null
 	@echo "PASS: Register pressure tests"
 	@touch $@
-
-# 12c. Register Pressure Edge Cases Stress Tests
-build/test-register-pressure-edges.s: tests/test-register-pressure-edges.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
-
-build/test-register-pressure-edges: build/test-register-pressure-edges.s build/runtime_standalone.o
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
 
 build/register_pressure_edges.passed: build/test-register-pressure-edges
 	@echo "--- Running Register Pressure Edge Cases Stress Test ---"
@@ -371,70 +332,56 @@ build/register_pressure_edges.passed: build/test-register-pressure-edges
 	@echo "PASS: Register pressure edge cases tests"
 	@touch $@
 
+build/test_dynamic_resizing.passed: build/test-dynamic-resizing
+	@echo "--- Running Dynamic GC Resizing E2E Test ---"
+	@SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 SCHEME16_GC_VERBOSE=1 $< < /dev/null > build/test_dynamic_resizing_run.log 2>&1
+	@echo "PASS: Dynamic GC Resizing E2E Test"
+	@touch $@
+
+build/gc_continuation_regs.passed: build/test-gc-continuation-regs
+	@echo "--- Running Continuation Register Preservation GC Test ---"
+	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 $< < /dev/null > build/gc_continuation_regs_run.log 2>&1
+	@echo "PASS: Continuation Register Preservation GC Test"
+	@touch $@
+
+build/gc_blocked_regs.passed: build/test-gc-blocked-regs
+	@echo "--- Running Blocked Thread Register Scanning GC Test ---"
+	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 $< < /dev/null > build/gc_blocked_regs_run.log 2>&1
+	@echo "PASS: Blocked Thread Register Scanning GC Test"
+	@touch $@
+
+# Host Unit Tests ($(GOSH) -Isrc)
+GOSH_UNIT_TEST_STAMPS = \
+	build/escape_origins_tests.passed \
+	build/escape_solver_tests.passed \
+	build/sra_tests.passed \
+	build/licm_tests.passed \
+	build/loop_unroll_tests.passed \
+	build/contify_tests.passed \
+	build/desugar_tests.passed \
+	build/primitives_tests.passed \
+	build/ast_utils_tests.passed \
+	build/negated_types_tests.passed \
+	build/constant_folding_tests.passed \
+	build/lir_unboxing_tests.passed \
+	build/srcloc_tests.passed
+
 build/escape_origins_tests.passed: tests/test-escape-origins.scm src/escape-analysis.scm | build-dir
-	@echo "--- Running Escape Origins Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/escape_solver_tests.passed: tests/test-escape-solver.scm src/escape-analysis.scm | build-dir
-	@echo "--- Running Escape Solver Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/sra_tests.passed: tests/test-scalar-replacement.scm src/scalar-replacement.scm src/escape-analysis.scm | build-dir
-	@echo "--- Running Scalar Replacement (SRA) Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/licm_tests.passed: tests/test-licm.scm src/licm.scm | build-dir
-	@echo "--- Running LICM Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/loop_unroll_tests.passed: tests/test-loop-unroll.scm src/loop-unroll.scm | build-dir
-	@echo "--- Running Loop Unroll Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/contify_tests.passed: tests/test-contify.scm src/contify.scm | build-dir
-	@echo "--- Running Contification Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/desugar_tests.passed: tests/test-desugar.scm src/desugar.scm | build-dir
-	@echo "--- Running Desugaring Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/primitives_tests.passed: tests/test-primitives.scm src/scheme16/primitives.scm | build-dir
-	@echo "--- Running Primitives Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/ast_utils_tests.passed: tests/test-ast-utils.scm src/scheme16/ast-utils.scm | build-dir
-	@echo "--- Running AST Utils Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/negated_types_tests.passed: tests/test-negated-types.scm src/simplify.scm | build-dir
-	@echo "--- Running Negated Type Predicate Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/constant_folding_tests.passed: tests/test-constant-folding.scm src/simplify.scm | build-dir
-	@echo "--- Running Constant Folding Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
-
-
 build/lir_unboxing_tests.passed: tests/test-lir-unboxing.scm src/codegen/lir.scm | build-dir
-	@echo "--- Running LIR Unboxing Unit Tests ---"
-	$(GOSH) -Isrc $<
-	@touch $@
-
 build/srcloc_tests.passed: tests/test-srcloc.scm src/parse.scm | build-dir
-	@echo "--- Running Source Location Unit Tests ---"
+
+$(GOSH_UNIT_TEST_STAMPS):
+	@echo "--- Running Unit Test: $< ---"
 	$(GOSH) -Isrc $<
 	@touch $@
 
@@ -446,45 +393,6 @@ build/elf_symbols_tests.passed: tests/test-phase2-elf-symbols.sh build/stage3 | 
 build/perf_map_tests.passed: tests/test-phase3-perf-map.sh build/stage3 | build-dir
 	@echo "--- Running Linux perf JIT Map Integration Tests ---"
 	./tests/test-phase3-perf-map.sh
-	@touch $@
-
-# 13. Dynamic GC Resizing Tests
-build/test-dynamic-resizing.s: tests/test-dynamic-resizing.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 ./build/stage3 $< > $@
-
-build/test-dynamic-resizing: build/test-dynamic-resizing.s build/runtime_standalone.o
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
-
-build/test_dynamic_resizing.passed: build/test-dynamic-resizing
-	@echo "--- Running Dynamic GC Resizing E2E Test ---"
-	@SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=16777216 SCHEME16_GC_VERBOSE=1 $< < /dev/null > build/test_dynamic_resizing_run.log 2>&1
-	@echo "PASS: Dynamic GC Resizing E2E Test"
-	@touch $@
-
-# 14. Continuation Register Preservation GC Tests
-build/test-gc-continuation-regs.s: tests/test-gc-continuation-regs.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
-
-build/test-gc-continuation-regs: build/test-gc-continuation-regs.s build/runtime_standalone.o
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
-
-build/gc_continuation_regs.passed: build/test-gc-continuation-regs
-	@echo "--- Running Continuation Register Preservation GC Test ---"
-	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 build/test-gc-continuation-regs < /dev/null > build/gc_continuation_regs_run.log 2>&1
-	@echo "PASS: Continuation Register Preservation GC Test"
-	@touch $@
-
-# 15. Blocked Thread Register Scanning GC Tests
-build/test-gc-blocked-regs.s: tests/test-gc-blocked-regs.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
-
-build/test-gc-blocked-regs: build/test-gc-blocked-regs.s build/runtime_standalone.o
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
-
-build/gc_blocked_regs.passed: build/test-gc-blocked-regs
-	@echo "--- Running Blocked Thread Register Scanning GC Test ---"
-	@SCHEME16_GC_POISON=1 SCHEME16_GC_VALIDATE=1 build/test-gc-blocked-regs < /dev/null > build/gc_blocked_regs_run.log 2>&1
-	@echo "PASS: Blocked Thread Register Scanning GC Test"
 	@touch $@
 
 build/thread_benchmarks.passed: build/stage3 build/runtime.o

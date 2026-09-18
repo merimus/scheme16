@@ -13,7 +13,8 @@
           rename-expr-list
           bundle-program-forms
           bundle-program-forms-split
-          bundle-program)
+          bundle-program
+          bundle-program-split)
   (import (scheme base)
           (scheme cxr)
           (scheme file)
@@ -556,9 +557,13 @@
         (append (car split) (cadr split))))
 
     ;; Main Whole-Program S-expression Library Bundler/Linker
-    (define (bundle-program entry-file load-paths)
+    (define (bundle-program-split entry-file load-paths)
       (let ((prog-content (read-file entry-file)))
         (if prog-content
-            (bundle-program-forms prog-content (directory-part entry-file) load-paths)
+            (bundle-program-forms-split prog-content (directory-part entry-file) load-paths)
             (error 'bundle-program_could_not_read_entry entry-file))))
+
+    (define (bundle-program entry-file load-paths)
+      (let ((split (bundle-program-split entry-file load-paths)))
+        (append (car split) (cadr split))))
   ))

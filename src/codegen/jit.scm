@@ -39,18 +39,46 @@
               (list->vector (map copy-sexp (vector->list x)))
               x)))
 
+    (define (collect-quoted-number-symbols x acc)
+      (cond
+        ((pair? x) (collect-quoted-number-symbols (car x) (collect-quoted-number-symbols (cdr x) acc)))
+        ((vector? x)
+         (let loop ((i 0) (n (vector-length x)) (a acc))
+           (if (>= i n)
+               a
+               (loop (+ i 1) n (collect-quoted-number-symbols (vector-ref x i) a)))))
+        ((number? x)
+         (cond
+           ((and (integer? x) (exact? x))
+            (if (and (>= x -576460752303423488) (<= x 576460752303423487))
+                acc
+                (cons 'lib_scheme_base_string->number acc)))
+           ((real? x) acc)
+           ((complex? x) (cons 'lib_scheme_base_make-rectangular acc))
+           (else acc)))
+        (else acc)))
+
     (define (collect-sexp-symbols x acc)
       (cond
         ((symbol? x) (cons x acc))
         ((pair? x)
          (if (eq? (car x) 'quote)
-             acc
+             (collect-quoted-number-symbols (cdr x) acc)
              (collect-sexp-symbols (car x) (collect-sexp-symbols (cdr x) acc))))
         ((vector? x)
          (let loop ((i 0) (n (vector-length x)) (a acc))
            (if (>= i n)
                a
                (loop (+ i 1) n (collect-sexp-symbols (vector-ref x i) a)))))
+        ((number? x)
+         (cond
+           ((and (integer? x) (exact? x))
+            (if (and (>= x -576460752303423488) (<= x 576460752303423487))
+                acc
+                (cons 'lib_scheme_base_string->number acc)))
+           ((real? x) acc)
+           ((complex? x) (cons 'lib_scheme_base_make-rectangular acc))
+           (else acc)))
         (else acc)))
 
     (define (extract-proc-define-name f)
