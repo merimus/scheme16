@@ -246,9 +246,21 @@
 
 (define (binary-> x y) (binary-< y x))
 
-(define (binary-<= x y) (or (binary-< x y) (binary-= x y)))
+(define (binary-<= x y)
+  (cond
+    ((and (integer? x) (integer? y)) (%bin<= x y))
+    ((and (flonum? x) (flonum? y)) (fl<= x y))
+    ((and (integer? x) (flonum? y)) (fl<= (integer->flonum x) y))
+    ((and (flonum? x) (integer? y)) (fl<= x (integer->flonum y)))
+    (else (or (binary-< x y) (binary-= x y)))))
 
-(define (binary->= x y) (or (binary-> x y) (binary-= x y)))
+(define (binary->= x y)
+  (cond
+    ((and (integer? x) (integer? y)) (%bin>= x y))
+    ((and (flonum? x) (flonum? y)) (fl>= x y))
+    ((and (integer? x) (flonum? y)) (fl>= (integer->flonum x) y))
+    ((and (flonum? x) (integer? y)) (fl>= x (integer->flonum y)))
+    (else (or (binary-> x y) (binary-= x y)))))
 
 (define (binary-+ x y)
   (cond
@@ -1255,26 +1267,30 @@
     (write-char-int 10 p)))
 
 (define (make-vector size . opt-fill)
-  (let ((fill (if (null? opt-fill) #f (car opt-fill)))
-        (vec (allocate-raw-nursery-object 4 size)))
-    (letrec ((loop (lambda (i)
-                     (if (= i size)
-                         vec
-                         (begin
-                           (vector-set! vec i fill)
-                           (loop (+ i 1)))))))
-      (loop 0))))
+  (let ((vec (allocate-raw-nursery-object 4 size)))
+    (if (or (null? opt-fill) (eq? (car opt-fill) #f))
+        vec
+        (let ((fill (car opt-fill)))
+          (letrec ((loop (lambda (i)
+                           (if (%bin= i size)
+                               vec
+                               (begin
+                                 (vector-set! vec i fill)
+                                 (loop (%bin+ i 1)))))))
+            (loop 0))))))
 
 (define (make-bytevector size . opt-fill)
-  (let ((fill (if (null? opt-fill) 0 (car opt-fill)))
-        (bv (allocate-raw-nursery-object 5 size)))
-    (letrec ((loop (lambda (i)
-                     (if (= i size)
-                         bv
-                         (begin
-                           (bytevector-u8-set! bv i fill)
-                           (loop (+ i 1)))))))
-      (loop 0))))
+  (let ((bv (allocate-raw-nursery-object 5 size)))
+    (if (or (null? opt-fill) (eq? (car opt-fill) 0))
+        bv
+        (let ((fill (car opt-fill)))
+          (letrec ((loop (lambda (i)
+                           (if (%bin= i size)
+                               bv
+                               (begin
+                                 (bytevector-u8-set! bv i fill)
+                                 (loop (%bin+ i 1)))))))
+            (loop 0))))))
 
 (define (bytevector . bytes)
   (let* ((len (length bytes))

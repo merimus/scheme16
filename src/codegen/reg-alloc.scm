@@ -82,7 +82,7 @@
 
     (define (insn-is-call-or-safepoint? insn)
       (and (pair? insn)
-           (or (memq (car insn) '(safepoint cooperative-gc-check c-call c-call-with-label c-call-blocking box-flonum call write-barrier))
+           (or (memq (car insn) '(safepoint cooperative-gc-check c-call c-call-with-label c-call-blocking box-flonum call))
                (and (eq? (car insn) 'raw)
                     (pair? (cdr insn))
                     (string? (cadr insn))

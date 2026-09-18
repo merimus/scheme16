@@ -238,6 +238,8 @@ static inline void immix_mark_lines_for_major_gc(uint8_t* hdr_addr, uint64_t tot
     }
 }
 
+intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val);
+
 uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size) {
     total_object_size = (total_object_size + 7) & ~7;
     if (!self) self = &main_thread;
@@ -269,115 +271,125 @@ uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size
         return res;
     }
 
-    pthread_mutex_lock(&immix_alloc_mutex);
+    for (int gc_retry = 0; gc_retry < 3; gc_retry++) {
+        pthread_mutex_lock(&immix_alloc_mutex);
 
-    // 2. Slow path for objects <= 32KB: claim next recyclable hole or free block for this thread
-    if (total_object_size <= IMMIX_BLOCK_SIZE) {
-        for (int pass = 0; pass < 2; pass++) {
-            uint64_t start_b = (pass == 0) ? immix_current_block : 0;
-            uint64_t end_b = (pass == 0) ? immix_block_count : immix_current_block;
-            for (uint64_t b = start_b; b < end_b; b++) {
-                if (immix_blocks[b].state == IMMIX_BLOCK_FREE) {
-                    immix_blocks[b].state = IMMIX_BLOCK_FULL;
-                    immix_blocks[b].next_hole_line = IMMIX_LINES_PER_BLOCK;
-                    memset(immix_blocks[b].line_marks, 1, IMMIX_LINES_PER_BLOCK);
-                    immix_blocks[b].marked_line_count = IMMIX_LINES_PER_BLOCK;
-                    if (b > immix_highest_used_block) immix_highest_used_block = b;
-                    immix_current_block = b + 1;
-                    if (immix_current_block >= immix_block_count) immix_current_block = 0;
+        // 2. Slow path for objects <= 32KB: claim next recyclable hole or free block for this thread
+        if (total_object_size <= IMMIX_BLOCK_SIZE) {
+            for (int pass = 0; pass < 2; pass++) {
+                uint64_t start_b = (pass == 0) ? immix_current_block : 0;
+                uint64_t end_b = (pass == 0) ? immix_block_count : immix_current_block;
+                for (uint64_t b = start_b; b < end_b; b++) {
+                    if (immix_blocks[b].state == IMMIX_BLOCK_FREE) {
+                        immix_blocks[b].state = IMMIX_BLOCK_FULL;
+                        immix_blocks[b].next_hole_line = IMMIX_LINES_PER_BLOCK;
+                        memset(immix_blocks[b].line_marks, 1, IMMIX_LINES_PER_BLOCK);
+                        immix_blocks[b].marked_line_count = IMMIX_LINES_PER_BLOCK;
+                        if (b > immix_highest_used_block) immix_highest_used_block = b;
+                        immix_current_block = b + 1;
+                        if (immix_current_block >= immix_block_count) immix_current_block = 0;
 
-                    uint8_t* blk_start = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT);
-                    uint8_t* res = blk_start;
-                    if (self->immix_local_cursor != NULL &&
-                        (uint64_t)(self->immix_local_limit - self->immix_local_cursor) >= GC_LINE_SIZE &&
-                        total_object_size > GC_LINE_SIZE) {
-                        self->immix_local_overflow_block = b;
-                        self->immix_local_overflow_cursor = blk_start + total_object_size;
-                        self->immix_local_overflow_limit = blk_start + IMMIX_BLOCK_SIZE;
-                    } else {
-                        self->immix_local_block = b;
-                        self->immix_local_cursor = blk_start + total_object_size;
-                        self->immix_local_limit = blk_start + IMMIX_BLOCK_SIZE;
+                        uint8_t* blk_start = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT);
+                        uint8_t* res = blk_start;
+                        if (self->immix_local_cursor != NULL &&
+                            (uint64_t)(self->immix_local_limit - self->immix_local_cursor) >= GC_LINE_SIZE &&
+                            total_object_size > GC_LINE_SIZE) {
+                            self->immix_local_overflow_block = b;
+                            self->immix_local_overflow_cursor = blk_start + total_object_size;
+                            self->immix_local_overflow_limit = blk_start + IMMIX_BLOCK_SIZE;
+                        } else {
+                            self->immix_local_block = b;
+                            self->immix_local_cursor = blk_start + total_object_size;
+                            self->immix_local_limit = blk_start + IMMIX_BLOCK_SIZE;
+                        }
+                        *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
+                        uintptr_t off = res - old_gen_active_start;
+                        __atomic_fetch_or(&gc_obj_start_bitmap[off >> GC_CARD_SHIFT], (1ULL << ((off >> 3) & 63)), __ATOMIC_RELEASE);
+                        uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
+                        old_gen_active_free = old_gen_active_start + new_tot;
+                        pthread_mutex_unlock(&immix_alloc_mutex);
+                        return res;
+                    } else if (immix_blocks[b].state == IMMIX_BLOCK_RECYCLABLE) {
+                        uint16_t l = immix_blocks[b].next_hole_line;
+                        while (l < IMMIX_LINES_PER_BLOCK) {
+                            while (l < IMMIX_LINES_PER_BLOCK && immix_blocks[b].line_marks[l] != 0) {
+                                l++;
+                            }
+                            if (l >= IMMIX_LINES_PER_BLOCK) break;
+                            uint16_t hole_start = l;
+                            while (l < IMMIX_LINES_PER_BLOCK && immix_blocks[b].line_marks[l] == 0) {
+                                l++;
+                            }
+                            uint16_t hole_lines = l - hole_start;
+                            uint64_t hole_bytes = (uint64_t)hole_lines << GC_LINE_SHIFT;
+                            if (hole_bytes >= total_object_size) {
+                                immix_current_block = b;
+                                immix_blocks[b].next_hole_line = l;
+                                if (l >= IMMIX_LINES_PER_BLOCK) {
+                                    immix_blocks[b].state = IMMIX_BLOCK_FULL;
+                                }
+                                memset(&immix_blocks[b].line_marks[hole_start], 1, hole_lines);
+                                immix_blocks[b].marked_line_count += hole_lines;
+                                if (b > immix_highest_used_block) immix_highest_used_block = b;
+                                uint8_t* hole_ptr = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT) + ((uint64_t)hole_start << GC_LINE_SHIFT);
+                                self->immix_local_block = b;
+                                self->immix_local_cursor = hole_ptr + total_object_size;
+                                self->immix_local_limit = hole_ptr + hole_bytes;
+                                uint8_t* res = hole_ptr;
+                                *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
+                                uintptr_t off = res - old_gen_active_start;
+                                __atomic_fetch_or(&gc_obj_start_bitmap[off >> GC_CARD_SHIFT], (1ULL << ((off >> 3) & 63)), __ATOMIC_RELEASE);
+                                uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
+                                old_gen_active_free = old_gen_active_start + new_tot;
+                                pthread_mutex_unlock(&immix_alloc_mutex);
+                                return res;
+                            }
+                        }
+                        immix_blocks[b].next_hole_line = l;
+                        if (l >= IMMIX_LINES_PER_BLOCK) {
+                            immix_blocks[b].state = IMMIX_BLOCK_FULL;
+                        }
                     }
+                }
+            }
+        } else {
+            // 3. Large object (> 32KB): find contiguous free blocks
+            uint64_t blocks_needed = (total_object_size + IMMIX_BLOCK_SIZE - 1) >> IMMIX_BLOCK_SHIFT;
+            for (uint64_t b = 0; b + blocks_needed <= immix_block_count; b++) {
+                int all_free = 1;
+                for (uint64_t k = 0; k < blocks_needed; k++) {
+                    if (immix_blocks[b + k].state != IMMIX_BLOCK_FREE) {
+                        all_free = 0;
+                        b += k;
+                        break;
+                    }
+                }
+                if (all_free) {
+                    for (uint64_t k = 0; k < blocks_needed; k++) {
+                        immix_blocks[b + k].state = IMMIX_BLOCK_FULL;
+                    }
+                    uint8_t* res = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT);
                     *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
-                    uintptr_t off = res - old_gen_active_start;
-                    __atomic_fetch_or(&gc_obj_start_bitmap[off >> GC_CARD_SHIFT], (1ULL << ((off >> 3) & 63)), __ATOMIC_RELEASE);
+                    immix_mark_lines_occupied(res, total_object_size);
+                    gc_record_object_start(res);
                     uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
                     old_gen_active_free = old_gen_active_start + new_tot;
                     pthread_mutex_unlock(&immix_alloc_mutex);
                     return res;
-                } else if (immix_blocks[b].state == IMMIX_BLOCK_RECYCLABLE) {
-                    uint16_t l = immix_blocks[b].next_hole_line;
-                    while (l < IMMIX_LINES_PER_BLOCK) {
-                        while (l < IMMIX_LINES_PER_BLOCK && immix_blocks[b].line_marks[l] != 0) {
-                            l++;
-                        }
-                        if (l >= IMMIX_LINES_PER_BLOCK) break;
-                        uint16_t hole_start = l;
-                        while (l < IMMIX_LINES_PER_BLOCK && immix_blocks[b].line_marks[l] == 0) {
-                            l++;
-                        }
-                        uint16_t hole_lines = l - hole_start;
-                        uint64_t hole_bytes = (uint64_t)hole_lines << GC_LINE_SHIFT;
-                        if (hole_bytes >= total_object_size) {
-                            immix_current_block = b;
-                            immix_blocks[b].next_hole_line = l;
-                            if (l >= IMMIX_LINES_PER_BLOCK) {
-                                immix_blocks[b].state = IMMIX_BLOCK_FULL;
-                            }
-                            memset(&immix_blocks[b].line_marks[hole_start], 1, hole_lines);
-                            immix_blocks[b].marked_line_count += hole_lines;
-                            if (b > immix_highest_used_block) immix_highest_used_block = b;
-                            uint8_t* hole_ptr = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT) + ((uint64_t)hole_start << GC_LINE_SHIFT);
-                            self->immix_local_block = b;
-                            self->immix_local_cursor = hole_ptr + total_object_size;
-                            self->immix_local_limit = hole_ptr + hole_bytes;
-                            uint8_t* res = hole_ptr;
-                            *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
-                            uintptr_t off = res - old_gen_active_start;
-                            __atomic_fetch_or(&gc_obj_start_bitmap[off >> GC_CARD_SHIFT], (1ULL << ((off >> 3) & 63)), __ATOMIC_RELEASE);
-                            uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
-                            old_gen_active_free = old_gen_active_start + new_tot;
-                            pthread_mutex_unlock(&immix_alloc_mutex);
-                            return res;
-                        }
-                    }
-                    immix_blocks[b].next_hole_line = l;
-                    if (l >= IMMIX_LINES_PER_BLOCK) {
-                        immix_blocks[b].state = IMMIX_BLOCK_FULL;
-                    }
                 }
             }
         }
-    } else {
-        // 3. Large object (> 32KB): find contiguous free blocks
-        uint64_t blocks_needed = (total_object_size + IMMIX_BLOCK_SIZE - 1) >> IMMIX_BLOCK_SHIFT;
-        for (uint64_t b = 0; b + blocks_needed <= immix_block_count; b++) {
-            int all_free = 1;
-            for (uint64_t k = 0; k < blocks_needed; k++) {
-                if (immix_blocks[b + k].state != IMMIX_BLOCK_FREE) {
-                    all_free = 0;
-                    b += k;
-                    break;
-                }
-            }
-            if (all_free) {
-                for (uint64_t k = 0; k < blocks_needed; k++) {
-                    immix_blocks[b + k].state = IMMIX_BLOCK_FULL;
-                }
-                uint8_t* res = old_gen_active_start + (b << IMMIX_BLOCK_SHIFT);
-                *(uint64_t*)res = MAKE_HEADER(total_object_size - 8, TYPE_BYTEVECTOR, 0);
-                immix_mark_lines_occupied(res, total_object_size);
-                gc_record_object_start(res);
-                uint64_t new_tot = __atomic_add_fetch(&immix_total_allocated_bytes, total_object_size, __ATOMIC_RELAXED);
-                old_gen_active_free = old_gen_active_start + new_tot;
-                pthread_mutex_unlock(&immix_alloc_mutex);
-                return res;
-            }
+
+        pthread_mutex_unlock(&immix_alloc_mutex);
+        if (gc_in_progress || gc_in_major_cycle || gc_retry == 2) {
+            break;
         }
+        if (gc_retry == 1) {
+            old_gen_resize_pending = 1;
+        }
+        scheme_collect_garbage_custom(0, SCHEME_FALSE_VAL);
     }
 
-    pthread_mutex_unlock(&immix_alloc_mutex);
     fprintf(stderr, "Fatal Error: Out of memory in Immix Old Gen allocator (Needed %lu bytes)\n",
             (unsigned long)total_object_size);
     exit(1);

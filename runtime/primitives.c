@@ -441,9 +441,13 @@ intptr_t scheme_allocate_raw_oldgen_object(intptr_t type, intptr_t size_val, int
     *(uint64_t*)free_ptr = MAKE_HEADER(payload_bytes, type, asid);
 
     intptr_t* payload = (intptr_t*)(free_ptr + 8);
-    long words = alloc_bytes / 8;
-    for (long i = 0; i < words; i++) {
-        payload[i] = SCHEME_FALSE_VAL;
+    if (type == TYPE_BYTEVECTOR || type == TYPE_STRING) {
+        memset(payload, 0, (size_t)alloc_bytes);
+    } else {
+        long words = alloc_bytes / 8;
+        for (long i = 0; i < words; i++) {
+            payload[i] = SCHEME_FALSE_VAL;
+        }
     }
 
     return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;

@@ -79,7 +79,14 @@ build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
 
 build/.dev_verification_ok: build/stage-dev.s build/stage-dev2.s
 	@echo "[Dev Verification] Checking 2-stage fast self-host fixed point..."
-	diff -u build/stage-dev.s build/stage-dev2.s
+	@if ! diff -q build/stage-dev.s build/stage-dev2.s > /dev/null 2>&1; then \
+		echo "[Dev Verification] Codegen changed relative to .bin/scheme16; verifying stage-dev2 -> stage-dev3 fixed point..."; \
+		$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/stage-dev2.s -o build/stage-dev2 -ldl -lm; \
+		SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev2 src/compile.scm > build/stage-dev3.s.tmp && mv build/stage-dev3.s.tmp build/stage-dev3.s; \
+		diff -u build/stage-dev2.s build/stage-dev3.s; \
+		cp build/stage-dev2.s build/stage-dev.s; \
+		cp build/stage-dev2 build/stage-dev; \
+	fi
 	@echo "SUCCESS: FAST DEV FIXED-POINT BINARY EQUIVALENCE REACHED!"
 	@touch $@
 

@@ -837,6 +837,10 @@
                  (list '(sarq (imm 3) %rax)
                        (list 'cvtsi2sdq '%rax dest-xmm))))
 
+        (('Sqrt arg)
+         (append (expr->flonum-lir arg env si ctx dest-xmm)
+                 (list (list 'sqrtsd dest-xmm dest-xmm))))
+
         (('Var sym)
          (let ((b (assq sym env)))
            (cond
@@ -987,13 +991,10 @@
             (label (gensym))
             (current-frame-size-in-words-box (codegen-context-frame-size ctx)))
         (let ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
-              (arg-count (calculate-stackmap-arg-count (- si 8) 0 current-frame-size-in-words-box)))
+              (arg-count (calculate-stackmap-arg-count si 0 current-frame-size-in-words-box)))
           (append
             (emit-fl-binop-unboxed-lir op-insn left right env si ctx '%xmm0)
-            (list (list 'movq '%rdi (list 'offset si '%rbp))
-                  (list 'movq (list 'imm asid) '%rdi)
-                  (list 'c-call-with-label "allocate_flonum" label local-count (car current-frame-size-in-words-box) arg-count)
-                  (list 'movq (list 'offset si '%rbp) '%rdi))))))
+            (list (list 'box-flonum '%xmm0 '%rax label local-count (car current-frame-size-in-words-box) arg-count asid))))))
 
     (define (emit-fl-cmpop-lir set-insn left right env si ctx)
       (if (flonum-atomic-expr? right)

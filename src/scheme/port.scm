@@ -36,8 +36,8 @@
 (define (output-port? x)
   (and (port? x) (not (port-is-input? x))))
 
-(define stdin-port (make-port 0 #t #f "<stdin>" (make-bytevector 1024 0) 0 0 #f 0))
-(define stdout-port (make-port 1 #f #f "<stdout>" #f 0 0 (make-bytevector 1024 0) 0))
+(define stdin-port (make-port 0 #t #f "<stdin>" (make-bytevector 65536 0) 0 0 #f 0))
+(define stdout-port (make-port 1 #f #f "<stdout>" #f 0 0 (make-bytevector 65536 0) 0))
 
 ;; Global parameters for current input/output ports
 (define current-input-port
@@ -118,20 +118,26 @@
       (peek-char-from-port (car opt-port))))
 
 (define (peek-char-from-port p)
-  (let ((c (read-char-from-port p)))
-    (if (eof-object? c)
-        c
-        (begin
-          (set-port-read-pos! p (- (port-read-pos p) 1))
-          c))))
+  (let ((pos (vector-ref p 7))
+        (limit (vector-ref p 8)))
+    (if (%bin< pos limit)
+        (let ((buf (vector-ref p 6)))
+          (if (string? buf)
+              (string-ref buf pos)
+              (integer->char (bytevector-u8-ref buf pos))))
+        (let ((c (read-char-slow p)))
+          (if (eof-object? c)
+              c
+              (begin
+                (vector-set! p 7 0)
+                c))))))
 
 (define (read-char-from-port p)
-  (let ((pos (vector-ref p port-slot-read-pos))
-        (limit (vector-ref p port-slot-read-limit))
-        (buf (vector-ref p port-slot-read-buffer)))
-    (if (< pos limit)
-        (begin
-          (vector-set! p port-slot-read-pos (+ pos 1))
+  (let ((pos (vector-ref p 7))
+        (limit (vector-ref p 8)))
+    (if (%bin< pos limit)
+        (let ((buf (vector-ref p 6)))
+          (vector-set! p 7 (%bin+ pos 1))
           (if (string? buf)
               (string-ref buf pos)
               (integer->char (bytevector-u8-ref buf pos))))
@@ -242,12 +248,12 @@
 
 (define (write-char-to-port char-val p)
   (let ((code (char->integer char-val))
-        (pos (vector-ref p port-slot-write-pos))
-        (buf (vector-ref p port-slot-write-buffer)))
-    (if (and buf (< (+ pos 1) (bytevector-length buf)))
+        (pos (vector-ref p 10))
+        (buf (vector-ref p 9)))
+    (if (and buf (%bin< (%bin+ pos 1) (bytevector-length buf)))
         (begin
           (bytevector-u8-set! buf pos code)
-          (vector-set! p port-slot-write-pos (+ pos 1))
+          (vector-set! p 10 (%bin+ pos 1))
           (void))
         (write-char-slow p code))))
 

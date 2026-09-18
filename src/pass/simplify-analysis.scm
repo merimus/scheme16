@@ -880,55 +880,80 @@
                  (let ((name (cadr op)))
                    (cond
                      ((is-operator? name '+)
-                      (cond
-                        ((null? operands) (list 'Int 0))
-                        ((= (length operands) 1) (car operands))
-                        ((= (length operands) 2) (list 'App op operands))
-                        (else
-                         (let ((first-two (list 'App op (list (car operands) (cadr operands)))))
-                           (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env)))))
+                      (let ((bin-op (if (lib-prefixed? name) (list 'Var (resolve-sibling-operator name 'binary-+)) op)))
+                        (cond
+                          ((null? operands) (list 'Int 0))
+                          ((= (length operands) 1) (car operands))
+                          ((= (length operands) 2) (list 'App bin-op operands))
+                          (else
+                           (let ((first-two (list 'App bin-op (list (car operands) (cadr operands)))))
+                             (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env))))))
                      ((is-operator? name '*)
-                      (cond
-                        ((null? operands) (list 'Int 1))
-                        ((= (length operands) 1) (car operands))
-                        ((= (length operands) 2) (list 'App op operands))
-                        (else
-                         (let ((first-two (list 'App op (list (car operands) (cadr operands)))))
-                           (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env)))))
+                      (let ((bin-op (if (lib-prefixed? name) (list 'Var (resolve-sibling-operator name 'binary-*)) op)))
+                        (cond
+                          ((null? operands) (list 'Int 1))
+                          ((= (length operands) 1) (car operands))
+                          ((= (length operands) 2) (list 'App bin-op operands))
+                          (else
+                           (let ((first-two (list 'App bin-op (list (car operands) (cadr operands)))))
+                             (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env))))))
                      ((is-operator? name '-)
-                      (cond
-                        ((null? operands) (error "minus expects at least 1 argument"))
-                        ((= (length operands) 1)
-                         (simplify-rec `(App ,op ((Int 0) ,(car operands))) type-env))
-                        ((= (length operands) 2) (list 'App op operands))
-                        (else
-                         (let ((first-two (list 'App op (list (car operands) (cadr operands)))))
-                           (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env)))))
+                      (let ((bin-op (if (lib-prefixed? name) (list 'Var (resolve-sibling-operator name 'binary--)) op)))
+                        (cond
+                          ((null? operands) (error "minus expects at least 1 argument"))
+                          ((= (length operands) 1)
+                           (simplify-rec `(App ,bin-op ((Int 0) ,(car operands))) type-env))
+                          ((= (length operands) 2) (list 'App bin-op operands))
+                          (else
+                           (let ((first-two (list 'App bin-op (list (car operands) (cadr operands)))))
+                             (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env))))))
                      ((is-operator? name '/)
-                      (cond
-                        ((null? operands) (error "div expects at least 1 argument"))
-                        ((= (length operands) 1)
-                         (simplify-rec `(App ,op ((Int 1) ,(car operands))) type-env))
-                        ((= (length operands) 2) (list 'App op operands))
-                        (else
-                         (let ((first-two (list 'App op (list (car operands) (cadr operands)))))
-                           (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env)))))
+                      (let ((bin-op (if (lib-prefixed? name) (list 'Var (resolve-sibling-operator name 'binary-/)) op)))
+                        (cond
+                          ((null? operands) (error "div expects at least 1 argument"))
+                          ((= (length operands) 1)
+                           (simplify-rec `(App ,bin-op ((Int 1) ,(car operands))) type-env))
+                          ((= (length operands) 2) (list 'App bin-op operands))
+                          (else
+                           (let ((first-two (list 'App bin-op (list (car operands) (cadr operands)))))
+                             (simplify-rec `(App ,op ,(cons first-two (cddr operands))) type-env))))))
                      (else
-                      (cond
-                        ((null? operands) (error "comparison expects at least 1 argument"))
-                        ((= (length operands) 1)
-                         (let ((unused (gensym)))
-                           (simplify-rec `(Let ((,unused ,(car operands))) (Bool #t)) type-env)))
-                        ((= (length operands) 2)
-                         (list 'App op operands))
-                        (else
-                         (let ((t2 (gensym)))
-                           (simplify-rec
-                            `(Let ((,t2 ,(cadr operands)))
-                               (If (App ,op (,(car operands) (Var ,t2)))
-                                   (App ,op ((Var ,t2) ,@(cddr operands)))
-                                   (Bool #f)))
-                            type-env))))))))
+                      (let* ((bin-sym (cond
+                                        ((is-operator? name '=) 'binary-=)
+                                        ((is-operator? name '<) 'binary-<)
+                                        ((is-operator? name '>) 'binary->)
+                                        ((is-operator? name '<=) 'binary-<=)
+                                        ((is-operator? name '>=) 'binary->=)
+                                        (else #f)))
+                             (bin-op (if (and bin-sym (lib-prefixed? name))
+                                         (list 'Var (resolve-sibling-operator name bin-sym))
+                                         op)))
+                        (cond
+                          ((null? operands) (error "comparison expects at least 1 argument"))
+                          ((= (length operands) 1)
+                           (let ((unused (gensym)))
+                             (simplify-rec `(Let ((,unused ,(car operands))) (Bool #t)) type-env)))
+                          ((= (length operands) 2)
+                           (list 'App bin-op operands))
+                          (else
+                           (let ((t2 (gensym)))
+                             (simplify-rec
+                              `(Let ((,t2 ,(cadr operands)))
+                                 (If (App ,bin-op (,(car operands) (Var ,t2)))
+                                     (App ,op ((Var ,t2) ,@(cddr operands)))
+                                     (Bool #f)))
+                              type-env)))))))))
+
+                ;; Vector & Bytevector Fast-Path Allocation Specializations
+                ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'make-vector)
+                      (or (= (length operands) 1)
+                          (and (= (length operands) 2) (equal? (cadr operands) '(Bool #f)))))
+                 (list 'AllocateRawNurseryObject '(Int 4) (car operands)))
+
+                ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'make-bytevector)
+                      (or (= (length operands) 1)
+                          (and (= (length operands) 2) (equal? (cadr operands) '(Int 0)))))
+                 (list 'AllocateRawNurseryObject '(Int 5) (car operands)))
 
                 ;; String & Bytevector Specializations
                 ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'string-append))

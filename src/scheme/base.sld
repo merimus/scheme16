@@ -1,7 +1,8 @@
 (define-library (scheme base)
   (export
     ;; Core Primitives
-    + - * / = < > <= >= eq? integer? boolean? symbol? pair? null? string? procedure?
+    + - * / = < > <= >= binary-+ binary-- binary-* binary-/ binary-= binary-< binary-> binary-<= binary->=
+    eq? integer? boolean? symbol? pair? null? string? procedure?
     error call/cc call-with-current-continuation call/dc call-with-downward-continuation sys-rewind-winds raise collect-garbage vector? vector-length vector-ref
     vector-set! make-vector bytevector? bytevector-length bytevector-u8-ref
     bytevector-u8-set! make-bytevector bytevector bytevector->list bytevector-copy! string-append code->string
