@@ -7,7 +7,7 @@ GOSH = gosh
 CC = clang-19
 export CC
 CLANG ?= $(CC)
-CFLAGS = -Wall -gdwarf-5 -g -pthread
+CFLAGS = -Wall -gdwarf-5 -g -pthread -Wthread-safety -Werror=thread-safety
 
 COMPILER_OLD_GEN_SIZE ?= 2147483648
 COMPILER_MAX_OLD_GEN_SIZE ?= 8589934592
@@ -138,19 +138,11 @@ build/runtime.o: build/main.o $(RUNTIME_MODULE_OBJS)
 build/runtime_standalone.o: build/main_standalone.o $(RUNTIME_MODULE_OBJS)
 	$(CC) -r -o $@ $^
 
-check-thread-safety:
-	@echo "--- Checking Thread Safety Annotations with Clang ---"
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/stackmap.c -o /dev/null
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/threads.c -o /dev/null
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/primitives.c -o /dev/null
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/profiler.c -o /dev/null
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/gc.c -o /dev/null
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/validator.c -o /dev/null
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/bignum.c -o /dev/null
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/ffi.c -o /dev/null
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/jit.c -o /dev/null
-	$(CLANG) -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -Wthread-safety -Werror=thread-safety -c runtime/main.c -o /dev/null
-	@echo "PASS: All runtime modules passed static thread safety analysis!"
+build/.thread_safety_ok: build/runtime.o build/runtime_standalone.o
+	@echo "PASS: All runtime modules passed static thread safety analysis (-Wthread-safety)!"
+	@touch $@
+
+check-thread-safety: build/.thread_safety_ok
 
 
 # 3. Full 3-Stage Host Bootstrap Pipeline

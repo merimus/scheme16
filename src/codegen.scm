@@ -60,14 +60,6 @@
              (parent-lowered-mappings-box (codegen-context-parent-cell ctx))
              (global-lowered-mappings-box (list (make-hash-table eq?))))
 
-        ;; Print debug AST/Env S-expression metadata BEFORE compiling
-        (when opt-write-metadata
-          (let ((out (open-output-file "build/ast-envs.scm")))
-            (when out
-              (write (list 'ast ast) out)
-              (newline out)
-              (close-port out))))
-
         ;; 1. Generate LIR for the top-level main program S-expression
         (let* ((raw-main-lir (ast->lir ast '() -16 ctx))
                (main-lir (lower-symbolic-lir raw-main-lir -16 parent-lowered-mappings-box global-lowered-mappings-box (collect-captured-vars ast) '() variable-unboxed? '()))
