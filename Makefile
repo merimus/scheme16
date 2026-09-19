@@ -123,7 +123,7 @@ build/primitives.o: runtime/primitives.c runtime/primitives.h runtime/runtime.h 
 build/threads.o: runtime/threads.c runtime/threads.h runtime/stackmap.h runtime/validator.h runtime/runtime.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
-build/gc.o: runtime/gc.c runtime/gc.h runtime/ffi.h runtime/threads.h runtime/primitives.h runtime/stackmap.h runtime/validator.h runtime/runtime.h | build-dir
+build/gc.o: runtime/gc.c runtime/gc.h runtime/gc_scan.h runtime/gc_immix.c runtime/gc_trace.c runtime/gc_major.c runtime/gc_minor.c runtime/ffi.h runtime/threads.h runtime/primitives.h runtime/stackmap.h runtime/validator.h runtime/runtime.h | build-dir
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -c $< -o $@
 
 build/main.o: runtime/main.c runtime/runtime.h runtime/gc.h runtime/stackmap.h runtime/validator.h runtime/profiler.h runtime/primitives.h runtime/threads.h | build-dir

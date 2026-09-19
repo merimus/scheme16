@@ -87,12 +87,12 @@ static void* resolve_external_symbol(const char* name) {
     return addr;
 }
 
-static int dynamic_so_free_slots[MAX_DYNAMIC_SO];
-static int dynamic_so_free_count = 0;
-static volatile int jit_slot_lock = 0;
+static scheme_rt_mutex_t jit_slot_mutex = SCHEME_RT_MUTEX_INITIALIZER;
+static int dynamic_so_free_slots[MAX_DYNAMIC_SO] GUARDED_BY(jit_slot_mutex);
+static int dynamic_so_free_count GUARDED_BY(jit_slot_mutex) = 0;
 
-static int acquire_dynamic_so_slot(void) {
-    while (__atomic_test_and_set(&jit_slot_lock, __ATOMIC_ACQUIRE)) {}
+static int acquire_dynamic_so_slot(void) EXCLUDES(jit_slot_mutex) {
+    scheme_rt_mutex_lock(&jit_slot_mutex);
     int slot = -1;
     if (dynamic_so_free_count > 0) {
         dynamic_so_free_count--;
@@ -103,67 +103,72 @@ static int acquire_dynamic_so_slot(void) {
             slot = next;
         }
     }
-    __atomic_clear(&jit_slot_lock, __ATOMIC_RELEASE);
+    scheme_rt_mutex_unlock(&jit_slot_mutex);
     return slot;
 }
 
-static void release_dynamic_so_slot(int slot) {
+static void release_dynamic_so_slot(int slot) EXCLUDES(jit_slot_mutex) {
     if (slot < 0 || slot >= MAX_DYNAMIC_SO) return;
     __atomic_add_fetch(&dynamic_so_epoch, 1, __ATOMIC_SEQ_CST);
-    while (__atomic_test_and_set(&jit_slot_lock, __ATOMIC_ACQUIRE)) {}
+    scheme_rt_mutex_lock(&jit_slot_mutex);
     if (dynamic_so_free_count < MAX_DYNAMIC_SO) {
         dynamic_so_free_slots[dynamic_so_free_count++] = slot;
     }
-    __atomic_clear(&jit_slot_lock, __ATOMIC_RELEASE);
+    scheme_rt_mutex_unlock(&jit_slot_mutex);
 }
 
 static int evacuate_jit_arena_value(intptr_t* slot_ptr, uint8_t* arena_start, uint8_t* arena_end, int depth) REQUIRES(thread_table_mutex) {
     if (depth > 64) return 0;
-    intptr_t val = *slot_ptr;
-    if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) {
-        return 0;
-    }
-    uint8_t* payload_ptr = (uint8_t*)(val - HEAP_PTR_TAG);
-    uint8_t* hdr_ptr = payload_ptr - 8;
-    uint64_t header = *(uint64_t*)hdr_ptr;
-    uint64_t type = header & HEAP_TYPE_MASK;
-
-    if (type == TYPE_CLOSURE) {
-        uintptr_t code_addr = ((uintptr_t*)payload_ptr)[0];
-        if ((hdr_ptr >= arena_start && hdr_ptr < arena_end) ||
-            ((uint8_t*)code_addr >= arena_start && (uint8_t*)code_addr < arena_end)) {
-            return 1;
-        }
-        return 0;
-    }
-
-    if (hdr_ptr >= arena_start && hdr_ptr < arena_end) {
-        uint64_t payload_size = GET_PAYLOAD_SIZE(header);
-        uint64_t alloc_bytes = get_object_alloc_size(type, payload_size);
-        uint64_t total_bytes = alloc_bytes + 8;
-
-        uint8_t* new_hdr = immix_allocate_old_gen(total_bytes);
-        memcpy(new_hdr, hdr_ptr, total_bytes);
-        uintptr_t off = new_hdr - old_gen_active_start;
-        gc_card_table[off >> GC_CARD_SHIFT] = 1;
-
-        payload_ptr = new_hdr + 8;
-        val = ((intptr_t)payload_ptr) | HEAP_PTR_TAG;
-        *slot_ptr = val;
-    }
-
     int has_closure = 0;
-    if (type == TYPE_PAIR || type == TYPE_RATIONAL || type == TYPE_COMPLEX) {
-        intptr_t* fields = (intptr_t*)payload_ptr;
-        if (evacuate_jit_arena_value(&fields[0], arena_start, arena_end, depth + 1)) has_closure = 1;
-        if (evacuate_jit_arena_value(&fields[1], arena_start, arena_end, depth + 1)) has_closure = 1;
-    } else if (type == TYPE_VECTOR) {
-        uint64_t payload_size = GET_PAYLOAD_SIZE(header);
-        uint64_t num_words = payload_size / 8;
-        intptr_t* fields = (intptr_t*)payload_ptr;
-        for (uint64_t i = 0; i < num_words; i++) {
-            if (evacuate_jit_arena_value(&fields[i], arena_start, arena_end, depth + 1)) has_closure = 1;
+    int max_spine_steps = 1048576;
+    while (max_spine_steps-- > 0) {
+        intptr_t val = *slot_ptr;
+        if ((val & HEAP_PTR_MASK) != HEAP_PTR_TAG) {
+            break;
         }
+        uint8_t* payload_ptr = (uint8_t*)(val - HEAP_PTR_TAG);
+        uint8_t* hdr_ptr = payload_ptr - 8;
+        uint64_t header = *(uint64_t*)hdr_ptr;
+        uint64_t type = header & HEAP_TYPE_MASK;
+
+        if (type == TYPE_CLOSURE) {
+            uintptr_t code_addr = ((uintptr_t*)payload_ptr)[0];
+            if ((hdr_ptr >= arena_start && hdr_ptr < arena_end) ||
+                ((uint8_t*)code_addr >= arena_start && (uint8_t*)code_addr < arena_end)) {
+                has_closure = 1;
+            }
+            break;
+        }
+
+        if (hdr_ptr >= arena_start && hdr_ptr < arena_end) {
+            uint64_t payload_size = GET_PAYLOAD_SIZE(header);
+            uint64_t alloc_bytes = get_object_alloc_size(type, payload_size);
+            uint64_t total_bytes = alloc_bytes + 8;
+
+            uint8_t* new_hdr = immix_allocate_old_gen(total_bytes);
+            memcpy(new_hdr, hdr_ptr, total_bytes);
+            uintptr_t off = new_hdr - old_gen_active_start;
+            gc_card_table[off >> GC_CARD_SHIFT] = 1;
+
+            payload_ptr = new_hdr + 8;
+            val = ((intptr_t)payload_ptr) | HEAP_PTR_TAG;
+            *slot_ptr = val;
+        }
+
+        if (type == TYPE_PAIR || type == TYPE_RATIONAL || type == TYPE_COMPLEX) {
+            intptr_t* fields = (intptr_t*)payload_ptr;
+            if (evacuate_jit_arena_value(&fields[0], arena_start, arena_end, depth + 1)) has_closure = 1;
+            slot_ptr = &fields[1];
+            continue;
+        } else if (type == TYPE_VECTOR) {
+            uint64_t payload_size = GET_PAYLOAD_SIZE(header);
+            uint64_t num_words = payload_size / 8;
+            intptr_t* fields = (intptr_t*)payload_ptr;
+            for (uint64_t i = 0; i < num_words; i++) {
+                if (evacuate_jit_arena_value(&fields[i], arena_start, arena_end, depth + 1)) has_closure = 1;
+            }
+        }
+        break;
     }
     return has_closure;
 }

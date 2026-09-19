@@ -50,4 +50,14 @@
                         (+ (car lst) (car (cdr (cdr lst))))))
            40)
 
+;; 5. Deep literal list (> 64 pairs) evacuation from JIT arena (R5)
+(let* ((deep-lit (let loop ((i 100) (acc '()))
+                   (if (= i 0)
+                       acc
+                       (loop (- i 1) (cons (string-append "item-" (number->string i)) acc)))))
+       (res (jit-eval (list 'quote deep-lit))))
+  (assert-eq "jit-eval deep literal list (length 100) tail element"
+             (list-ref res 99)
+             "item-100"))
+
 (display "=== ALL IN-MEMORY JIT EVALUATION TESTS PASSED! ===\n")

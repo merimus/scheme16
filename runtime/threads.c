@@ -58,21 +58,133 @@ void deregister_thread(thread_t* t) {
     scheme_exit_blocking_call();
 }
 
+static void sig_write_str(const char* s) {
+    if (!s) return;
+    size_t len = 0;
+    while (s[len] != '\0') len++;
+    if (len > 0) {
+        ssize_t unused = write(STDERR_FILENO, s, len);
+        (void)unused;
+    }
+}
+
+static void sig_write_hex(uintptr_t val) {
+    char buf[24];
+    buf[0] = '0';
+    buf[1] = 'x';
+    if (val == 0) {
+        buf[2] = '0';
+        ssize_t unused = write(STDERR_FILENO, buf, 3);
+        (void)unused;
+        return;
+    }
+    char rev[16];
+    int n = 0;
+    while (val != 0 && n < 16) {
+        uint8_t nib = (uint8_t)(val & 0xF);
+        rev[n++] = (nib < 10) ? (char)('0' + nib) : (char)('a' + (nib - 10));
+        val >>= 4;
+    }
+    for (int i = 0; i < n; i++) {
+        buf[2 + i] = rev[n - 1 - i];
+    }
+    ssize_t unused = write(STDERR_FILENO, buf, (size_t)(2 + n));
+    (void)unused;
+}
+
+static void sig_write_uint(uint64_t val) {
+    char buf[24];
+    if (val == 0) {
+        buf[0] = '0';
+        ssize_t unused = write(STDERR_FILENO, buf, 1);
+        (void)unused;
+        return;
+    }
+    char rev[20];
+    int n = 0;
+    while (val != 0 && n < 20) {
+        rev[n++] = (char)('0' + (val % 10));
+        val /= 10;
+    }
+    for (int i = 0; i < n; i++) {
+        buf[i] = rev[n - 1 - i];
+    }
+    ssize_t unused = write(STDERR_FILENO, buf, (size_t)n);
+    (void)unused;
+}
+
+static void sig_dump_stackmaps(void* rbp_val, void* rsp_val) {
+    sig_write_str("--- Stackmap Dump Start ---\n");
+    thread_t* t = current_thread_descriptor;
+    void* stack_bottom = t ? t->stack_bottom : (void*)UINTPTR_MAX;
+    void** callee_frame = (void**)rbp_val;
+    if (callee_frame == NULL) {
+        sig_write_str("--- Stackmap Dump End ---\n");
+        return;
+    }
+    void** curr = (void**)callee_frame[0];
+    int max_frames = 64;
+    while (curr != NULL && max_frames-- > 0) {
+        if ((uintptr_t)curr & 7) {
+            sig_write_str("Unbound or corrupt frame pointer (unaligned): ");
+            sig_write_hex((uintptr_t)curr);
+            sig_write_str("\n");
+            break;
+        }
+        if ((void*)curr < rsp_val || (void*)curr > (void*)((uintptr_t)stack_bottom + 65536)) {
+            sig_write_str("Frame pointer out of bounds: ");
+            sig_write_hex((uintptr_t)curr);
+            sig_write_str("\n");
+            break;
+        }
+        void* ret_addr = callee_frame[1];
+        stackmap_entry_t* sm = get_stackmap_entry(ret_addr);
+        if (sm != NULL) {
+            const char* proc_name = get_procedure_debug_name(ret_addr);
+            sig_write_str("Frame Safe Point RetAddr: ");
+            sig_write_hex((uintptr_t)ret_addr);
+            if (proc_name) {
+                sig_write_str(" (");
+                sig_write_str(proc_name);
+                sig_write_str(")");
+            }
+            sig_write_str("\nActive Local Slots Count: ");
+            sig_write_uint(sm->local_count);
+            sig_write_str(", FrameSize: ");
+            sig_write_uint(sm->frame_size_in_words);
+            sig_write_str(", ArgSlots: ");
+            sig_write_uint(sm->arg_count);
+            sig_write_str("\n");
+        }
+        if (curr[0] == stack_bottom || curr[0] == NULL) {
+            break;
+        }
+        callee_frame = curr;
+        curr = (void**)curr[0];
+    }
+    sig_write_str("--- Stackmap Dump End ---\n");
+}
+
 void sigsegv_handler(int sig, siginfo_t* info, void* context) {
+    (void)sig;
     ucontext_t* uc = (ucontext_t*)context;
     void* crashed_rbp = (void*)uc->uc_mcontext.gregs[REG_RBP];
     void* crashed_rsp = (void*)uc->uc_mcontext.gregs[REG_RSP];
     void* crashed_rip = (void*)uc->uc_mcontext.gregs[REG_RIP];
 
-    fprintf(stderr, "\n========================================\n");
-    fprintf(stderr, "FATAL: Segmentation Fault Intercepted!\n");
-    fprintf(stderr, "Fault Address: %p\n", info->si_addr);
-    fprintf(stderr, "Fault Instruction (RIP): %p\n", crashed_rip);
-    fprintf(stderr, "Crashed RBP: %p, RSP: %p\n", crashed_rbp, crashed_rsp);
-    fprintf(stderr, "========================================\n");
-    extern void scheme_trigger_stackmap_dump_explicit(void* rbp_val, void* rsp_val);
-    scheme_trigger_stackmap_dump_explicit(crashed_rbp, crashed_rsp);
-    fprintf(stderr, "========================================\n");
+    sig_write_str("\n========================================\n");
+    sig_write_str("FATAL: Segmentation Fault Intercepted!\n");
+    sig_write_str("Fault Address: ");
+    sig_write_hex((uintptr_t)(info ? info->si_addr : NULL));
+    sig_write_str("\nFault Instruction (RIP): ");
+    sig_write_hex((uintptr_t)crashed_rip);
+    sig_write_str("\nCrashed RBP: ");
+    sig_write_hex((uintptr_t)crashed_rbp);
+    sig_write_str(", RSP: ");
+    sig_write_hex((uintptr_t)crashed_rsp);
+    sig_write_str("\n========================================\n");
+    sig_dump_stackmaps(crashed_rbp, crashed_rsp);
+    sig_write_str("========================================\n");
     signal(SIGSEGV, SIG_DFL);
     raise(SIGSEGV);
 }
