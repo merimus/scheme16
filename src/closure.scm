@@ -19,10 +19,9 @@
                    (val (cadr b)))
               (if (and (pair? val)
                        (memq (car val) '(Lambda LambdaRest))
-                       (not (let ((escaping? (if (eq? (car val) 'Lambda)
-                                                 (list-ref val 5)
-                                                 (list-ref val 6))))
-                              escaping?)))
+                       (not (if (ast-lambda? val)
+                                (ast-lambda-escaping? val)
+                                (ast-lambda-rest-escaping? val))))
                   (loop (cdr bs) (cons (car b) acc))
                   (loop (cdr bs) acc))))))
 
@@ -59,48 +58,46 @@
 
                        ;; 2. Program node
                        ((eq? tag 'Program)
-                        (let ((bindings (cadr expr))
-                              (body (caddr expr)))
+                        (let ((bindings (ast-program-bindings expr))
+                              (body (ast-program-body expr)))
                           (let ((opt-vars (collect-optimized-vars bindings))
                                 (top-level-vars (collect-top-level-proc-names body)))
                             (let ((new-local-procs (append opt-vars (append top-level-vars local-procs))))
                               (let ((converted-bindings (map (lambda (b) (list (car b) (cc-rec (cadr b) new-local-procs))) bindings))
                                     (converted-body (cc-rec body new-local-procs)))
-                                `(Program ,converted-bindings ,converted-body ,(reverse (car lifted-procedures-box))))))))
+                                (make-ast-program converted-bindings converted-body (reverse (car lifted-procedures-box))))))))
 
                        ;; 3. Let node
                        ((eq? tag 'Let)
-                        (let ((bindings (cadr expr))
-                              (body (caddr expr)))
+                        (let ((bindings (ast-let-bindings expr))
+                              (body (ast-let-body expr)))
                           (let ((opt-vars (collect-optimized-vars bindings)))
                             (let ((new-local-procs (append opt-vars local-procs)))
                               (let ((converted-bindings (map (lambda (b) (list (car b) (cc-rec (cadr b) local-procs))) bindings))
                                     (converted-body (cc-rec body new-local-procs)))
-                                `(Let ,converted-bindings ,converted-body))))))
+                                (make-ast-let converted-bindings converted-body))))))
 
                        ;; 4. Letrec node
                        ((eq? tag 'Letrec)
-                        (let ((bindings (cadr expr))
-                              (body (caddr expr))
-                              (fvs (cadddr expr)))
+                        (let ((bindings (ast-letrec-bindings expr))
+                              (body (ast-letrec-body expr))
+                              (fvs (ast-letrec-fvs expr)))
                           (let ((opt-vars (collect-optimized-vars bindings)))
                             (let ((new-local-procs (append opt-vars local-procs)))
                               (let ((converted-bindings (map (lambda (b) (list (car b) (cc-rec (cadr b) new-local-procs))) bindings))
                                     (converted-body (cc-rec body new-local-procs)))
-                                `(Letrec ,converted-bindings ,converted-body ,fvs))))))
+                                (make-ast-letrec converted-bindings converted-body fvs))))))
 
                        ;; 5. If node
                        ((eq? tag 'If)
-                        (let ((test (cadr expr))
-                              (consequent (caddr expr))
-                              (alternate (cadddr expr)))
-                          `(If ,(cc-rec test local-procs) ,(cc-rec consequent local-procs) ,(cc-rec alternate local-procs))))
+                        (make-ast-if (cc-rec (ast-if-test expr) local-procs)
+                                     (cc-rec (ast-if-consequent expr) local-procs)
+                                     (cc-rec (ast-if-alternate expr) local-procs)))
 
                        ;; 6. SetVar node
                        ((eq? tag 'SetVar)
-                        (let ((var (cadr expr))
-                              (val (caddr expr)))
-                          `(SetVar ,var ,(cc-rec val local-procs))))
+                        (make-ast-setvar (ast-setvar-var expr)
+                                         (cc-rec (ast-setvar-val expr) local-procs)))
 
                        ;; 7. Escaping and Non-escaping Lambdas
                        ((eq? tag 'Lambda)
@@ -124,11 +121,11 @@
                                   (let ((converted-body (cc-rec body local-procs)))
                                     (let ((closed-body (if (null? env-bindings)
                                                            converted-body
-                                                           `(Let ,env-bindings ,converted-body))))
+                                                           (make-ast-let env-bindings converted-body))))
                                       (register-lifted! (if dbg
                                                             (make-ast-lambda-label label env-var args closed-body word-count dbg)
                                                             (make-ast-lambda-label label env-var args closed-body word-count)))
-                                      (make-ast-make-closure label (map (lambda (fv) `(Var ,fv)) dedup-fvs))))))
+                                      (make-ast-make-closure label (map (lambda (fv) (make-ast-var fv)) dedup-fvs))))))
                               ;; Non-escaping lambda: keep as optimized local proc, but recursively process body
                               (if dbg
                                   (make-ast-lambda args (cc-rec body local-procs) fvs word-count escaping? dbg)
@@ -155,11 +152,11 @@
                                   (let ((converted-body (cc-rec body local-procs)))
                                     (let ((closed-body (if (null? env-bindings)
                                                            converted-body
-                                                           `(Let ,env-bindings ,converted-body))))
+                                                           (make-ast-let env-bindings converted-body))))
                                       (register-lifted! (if dbg
                                                             (make-ast-lambda-rest-label label env-var fixed-args rest-arg closed-body word-count dbg)
                                                             (make-ast-lambda-rest-label label env-var fixed-args rest-arg closed-body word-count)))
-                                      (make-ast-make-closure label (map (lambda (fv) `(Var ,fv)) dedup-fvs))))))
+                                      (make-ast-make-closure label (map (lambda (fv) (make-ast-var fv)) dedup-fvs))))))
                               (if dbg
                                   (make-ast-lambda-rest fixed-args rest-arg (cc-rec body local-procs) fvs word-count escaping? dbg)
                                   (make-ast-lambda-rest fixed-args rest-arg (cc-rec body local-procs) fvs word-count escaping?)))))
@@ -172,8 +169,8 @@
                                 (converted-args (map (lambda (x) (cc-rec x local-procs)) args)))
                             (cond
                               ;; If it is a known primitive or a direct call to a variable, we keep it as App
-                              ((and (pair? converted-proc) (eq? (car converted-proc) 'Var))
-                               (let ((name (cadr converted-proc)))
+                              ((ast-var? converted-proc)
+                               (let ((name (ast-var-name converted-proc)))
                                  ;; Check if it is a primitive operator, a standard procedure, or a local optimized procedure
                                   (if (or (memq name local-procs)
                                           (direct-call-operator? name))
@@ -185,16 +182,14 @@
 
                        ;; JoinLabel
                        ((eq? tag 'JoinLabel)
-                        (let ((lbl (cadr expr))
-                              (params (caddr expr))
-                              (body (cadddr expr)))
-                          `(JoinLabel ,lbl ,params ,(cc-rec body local-procs))))
+                        (make-ast-join-label (ast-join-label-name expr)
+                                             (ast-join-label-params expr)
+                                             (cc-rec (ast-join-label-body expr) local-procs)))
 
                        ;; Jump
                        ((eq? tag 'Jump)
-                        (let ((proc (cadr expr))
-                              (args (caddr expr)))
-                          `(Jump ,proc ,(map (lambda (x) (cc-rec x local-procs)) args))))
+                        (make-ast-jump (ast-jump-target expr)
+                                       (map (lambda (x) (cc-rec x local-procs)) (ast-jump-args expr))))
 
                        ;; 10. Fallback for primitives and sequences
                        (else
@@ -227,7 +222,7 @@
                  (depth (quotient (- 0 (max-stack-depth new-body 0 '())) 8))
                  (word-count (align-even (+ 10 depth))))
             (if (ast-lambda-rest? ast)
-                (ast-lambda-rest-with-body ast new-body)
+                (ast-lambda-rest-with-body (ast-lambda-rest-with-word-count ast word-count) new-body)
                 (ast-lambda-rest-label-with-body-and-word-count ast new-body word-count))))
                
         (else

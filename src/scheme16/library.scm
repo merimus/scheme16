@@ -38,12 +38,7 @@
           (let ((slash-idx (find-slash (- len 1))))
             (if (< slash-idx 0)
                 ""
-                (letrec ((substring (lambda (start end)
-                                      (if (< start end)
-                                          (string-append (code->string (string-ref-int path start))
-                                                         (substring (+ start 1) end))
-                                          ""))))
-                  (substring 0 (+ slash-idx 1))))))))
+                (substring path 0 (+ slash-idx 1)))))))
 
     ;; Convert library name (list of symbols/numbers) to file path part (e.g., (foo 64) -> "foo/64")
     (define (library-name->path name)

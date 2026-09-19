@@ -27,6 +27,18 @@
           ast-lambda-rest-escaping?
           ast-lambda-rest-debug-name
           ast-lambda-rest-with-body
+          ast-lambda-rest-with-word-count
+
+          ;; JoinLabel & Jump
+          make-ast-join-label
+          ast-join-label?
+          ast-join-label-name
+          ast-join-label-params
+          ast-join-label-body
+          make-ast-jump
+          ast-jump?
+          ast-jump-target
+          ast-jump-args
 
           ;; LambdaLabel
           make-ast-lambda-label
@@ -89,23 +101,25 @@
   (import (scheme base)
           (scheme list)
           (scheme cxr)
+          (scheme16 context)
           (srfi 1)
           (srfi 69))
   (cond-expand
     (gauche
-     (import (gauche base)))
+     (import (only (gauche base) pair-attribute-get)))
     (else))
   (begin
-    (define source-locations-table (make-hash-table 'eq?))
+    (define (source-locations-table)
+      (compiler-context-source-locations (current-compiler-context)))
 
     (define (record-source-loc! obj loc-str)
       (if (pair? obj)
-          (hash-table-set! source-locations-table obj loc-str))
+          (hash-table-set! (source-locations-table) obj loc-str))
       obj)
 
     (define (lookup-source-loc obj)
       (if (pair? obj)
-          (let ((loc (hash-table-ref/default source-locations-table obj #f)))
+          (let ((loc (hash-table-ref/default (source-locations-table) obj #f)))
             (if loc
                 loc
                 (cond-expand
@@ -215,7 +229,7 @@
     (define (remove-duplicates lst)
       (if (or (null? lst) (null? (cdr lst)))
           lst
-          (let ((ht (make-hash-table 'eq?)))
+          (let ((ht (make-hash-table eq?)))
             (let loop ((l lst) (acc '()))
               (if (null? l)
                   (reverse acc)
@@ -295,6 +309,36 @@
           ((= len 6) (make-ast-lambda-rest (ast-lambda-rest-fixed-args node) (ast-lambda-rest-rest-arg node) new-body (ast-lambda-rest-fvs node) (ast-lambda-rest-word-count node)))
           ((= len 7) (make-ast-lambda-rest (ast-lambda-rest-fixed-args node) (ast-lambda-rest-rest-arg node) new-body (ast-lambda-rest-fvs node) (ast-lambda-rest-word-count node) (ast-lambda-rest-escaping? node)))
           (else (make-ast-lambda-rest (ast-lambda-rest-fixed-args node) (ast-lambda-rest-rest-arg node) new-body (ast-lambda-rest-fvs node) (ast-lambda-rest-word-count node) (ast-lambda-rest-escaping? node) (ast-lambda-rest-debug-name node))))))
+
+    (define (ast-lambda-rest-with-word-count node new-word-count)
+      (make-ast-lambda-rest (ast-lambda-rest-fixed-args node)
+                            (ast-lambda-rest-rest-arg node)
+                            (ast-lambda-rest-body node)
+                            (ast-lambda-rest-fvs node)
+                            new-word-count
+                            (ast-lambda-rest-escaping? node)
+                            (ast-lambda-rest-debug-name node)))
+
+    ;; --- JoinLabel & Jump Accessors & Constructors ---
+    (define (make-ast-join-label name params body)
+      (list 'JoinLabel name params body))
+    (define (ast-join-label? node)
+      (and (pair? node) (eq? (car node) 'JoinLabel)))
+    (define (ast-join-label-name node)
+      (cadr (assert-ast-tag! node 'JoinLabel)))
+    (define (ast-join-label-params node)
+      (caddr (assert-ast-tag! node 'JoinLabel)))
+    (define (ast-join-label-body node)
+      (cadddr (assert-ast-tag! node 'JoinLabel)))
+
+    (define (make-ast-jump target args)
+      (list 'Jump target args))
+    (define (ast-jump? node)
+      (and (pair? node) (eq? (car node) 'Jump)))
+    (define (ast-jump-target node)
+      (cadr (assert-ast-tag! node 'Jump)))
+    (define (ast-jump-args node)
+      (caddr (assert-ast-tag! node 'Jump)))
 
     ;; --- LambdaLabel Accessors & Constructors ---
     (define (make-ast-lambda-label label env-var args body word-count . opts)

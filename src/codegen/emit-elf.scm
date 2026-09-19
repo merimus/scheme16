@@ -14,6 +14,7 @@
           (scheme16 compat)
           (scheme16 constants)
           (codegen context)
+          (codegen lir)
           (codegen x86-64-encode)
           (codegen elf64)
           (codegen dwarf-bin))
@@ -90,46 +91,9 @@
           ;; ==================================================================
           ;; 1. Encode .text Section
           ;; ==================================================================
-          (encode-x86-64-insn! text-buf text-ctx '(label scheme_entry))
-          (let ((total-frame-size (* main-word-count 8)))
-            (for-each
-              (lambda (insn) (encode-x86-64-insn! text-buf text-ctx insn))
-              (list '(pushq %rbp)
-                    '(movq %rsp %rbp)
-                    (list 'subq (list 'imm total-frame-size) '%rsp)
-                    (list 'movq '%r13 (list 'offset (- 0 total-frame-size) '%rbp))
-                    '(movq %rbp %r13))))
-
-          ;; Initialize main frame slots to val-nil
-          (let loop ((i 1))
-            (if (< i main-word-count)
-                (begin
-                  (encode-x86-64-insn! text-buf text-ctx
-                    (list 'movq (list 'imm val-nil) (list 'offset (* i -8) '%rbp)))
-                  (loop (+ i 1)))
-                #f))
-
           (for-each
             (lambda (insn) (encode-x86-64-insn! text-buf text-ctx insn))
-            (list '(raw "    movq scheme_entry_frame_size@GOTPCREL(%rip), %rax\n")
-                  (list 'movq (list 'imm main-word-count) '(offset 0 %rax))
-                  '(movq %rdi %r15)
-                  '(movq %rsi %r14)
-                  '(call "scheme_init_symbols")))
-
-          ;; Encode main-assembly
-          (for-each
-            (lambda (insn) (encode-x86-64-insn! text-buf text-ctx insn))
-            main-assembly)
-
-          ;; Main epilogue
-          (for-each
-            (lambda (insn) (encode-x86-64-insn! text-buf text-ctx insn))
-            (list (list 'movq (list 'offset (- 0 (* main-word-count 8)) '%rbp) '%r13)
-                  '(movq %rbp %rsp)
-                  '(popq %rbp)
-                  '(ret)
-                  '(label .Lend_scheme_entry)))
+            (build-scheme-entry-assembly main-word-count main-assembly))
 
           ;; Encode all compiled lambda procedures
           (for-each

@@ -3,6 +3,7 @@
           type-fixnum type-flonum type-boolean type-char type-null
           type-pair type-vector type-bytevector type-symbol type-string
           type-procedure type-port type-eof type-bignum type-integer
+          make-vector-type
           type-union type-intersection type-difference
           type-subtype? type-equal? type-single? type-name
           type-of-literal
@@ -13,166 +14,187 @@
           infer-and-collect-var-types
           set-global-inferred-types!
           get-global-inferred-types)
-  (import (scheme base) (scheme cxr) (scheme write) (srfi 8) (srfi 26) (srfi 69))
+  (import (scheme base) (scheme cxr) (scheme write) (scheme16 compat) (scheme16 context) (srfi 8) (srfi 26) (srfi 69))
   (begin
     (define (env-set env var val)
-      (cond
-        ((null? env) (list (cons var val)))
-        ((eq? (caar env) var) (cons (cons var val) (cdr env)))
-        (else (cons (car env) (env-set (cdr env) var val)))))
+      (cons (cons var val) env))
     (define (fold proc init lst)
       (if (null? lst)
           init
           (fold proc (proc (car lst) init) (cdr lst))))
 
-    (define shared-inferred-types '())
-    (define (set-global-inferred-types! types) (set! shared-inferred-types types))
-    (define (get-global-inferred-types) shared-inferred-types)
+    (define (set-global-inferred-types! types)
+      (set-compiler-context-inferred-types! (current-compiler-context) types))
+    (define (get-global-inferred-types)
+      (compiler-context-inferred-types (current-compiler-context)))
 
-    ;; 1. Type Lattice Representation
-    ;; We represent a type as a subset (list) of all possible primitive types.
-    ;; This set-based representation trivially supports union, intersection, and subtraction.
-    
-    (define all-primitive-types
-      '(fixnum flonum boolean char null pair vector bytevector symbol string procedure port eof bignum))
-    
-    (define type-top all-primitive-types)
-    (define type-bot '())
-    
-    (define type-fixnum '(fixnum))
-    (define type-flonum '(flonum))
-    (define type-boolean '(boolean))
-    (define type-char '(char))
-    (define type-null '(null))
-    (define type-pair '(pair))
-    (define type-vector '(vector))
-    (define type-bytevector '(bytevector))
-    (define type-symbol '(symbol))
-    (define type-string '(string))
-    (define type-procedure '(procedure))
-    (define type-port '(port))
-    (define type-eof '(eof))
-    (define type-bignum '(bignum))
-    (define type-integer '(fixnum bignum))
-    
+    ;; 1. Type Lattice Representation (14-bit Canonical Fixnum Bitmask)
+    ;; Primitive types are represented as exact fixnum bitmasks (0..16383).
+    ;; When a vector carries a specialized element type other than type-top,
+    ;; it is represented canonically as (cons mask elem-type).
+
+    (define type-bot        0)
+    (define type-fixnum     1)
+    (define type-flonum     2)
+    (define type-boolean    4)
+    (define type-char       8)
+    (define type-null       16)
+    (define type-pair       32)
+    (define type-vector     64)
+    (define type-bytevector 128)
+    (define type-symbol     256)
+    (define type-string     512)
+    (define type-procedure  1024)
+    (define type-port       2048)
+    (define type-eof        4096)
+    (define type-bignum     8192)
+    (define type-integer    8193)  ;; (%or type-fixnum type-bignum)
+    (define type-top        16383) ;; all 14 bits set
+    (define type-non-vector 16319) ;; (- type-top type-vector)
+
+    (define (symbol->type-bit sym)
+      (cond
+        ((eq? sym 'fixnum)     type-fixnum)
+        ((eq? sym 'flonum)     type-flonum)
+        ((eq? sym 'boolean)    type-boolean)
+        ((eq? sym 'char)       type-char)
+        ((eq? sym 'null)       type-null)
+        ((eq? sym 'pair)       type-pair)
+        ((eq? sym 'vector)     type-vector)
+        ((eq? sym 'bytevector) type-bytevector)
+        ((eq? sym 'symbol)     type-symbol)
+        ((eq? sym 'string)     type-string)
+        ((eq? sym 'procedure)  type-procedure)
+        ((eq? sym 'port)       type-port)
+        ((eq? sym 'eof)        type-eof)
+        ((eq? sym 'bignum)     type-bignum)
+        (else 0)))
+
+    ;; Normalize legacy S-expression type specs (e.g., '((vector . (flonum)))) in O(1) for canonical bitmasks
+    (define (normalize-type t)
+      (cond
+        ((integer? t) t)
+        ((null? t) type-bot)
+        ((and (pair? t) (integer? (car t))) t)
+        ((pair? t)
+         (let loop ((lst t) (mask 0) (vec-elem #f))
+           (if (null? lst)
+               (with-vector-element-type mask vec-elem)
+               (let ((item (car lst)))
+                 (cond
+                   ((eq? item 'vector)
+                    (loop (cdr lst) (%or mask type-vector) type-top))
+                   ((and (pair? item) (eq? (car item) 'vector))
+                    (let ((ne (normalize-type (cdr item))))
+                      (loop (cdr lst)
+                            (%or mask type-vector)
+                            (if vec-elem (type-union vec-elem ne) ne))))
+                   ((symbol? item)
+                    (loop (cdr lst) (%or mask (symbol->type-bit item)) vec-elem))
+                   (else
+                    (loop (cdr lst) mask vec-elem)))))))
+        (else type-top)))
+
+    (define (with-vector-element-type mask elem)
+      (let ((non-vec (%and mask type-non-vector)))
+        (cond
+          ((or (not elem) (equal? elem type-bot)) non-vec)
+          ((equal? elem type-top) (%or non-vec type-vector))
+          (else (cons (%or non-vec type-vector) elem)))))
+
+    (define (make-vector-type elem-type)
+      (with-vector-element-type type-vector (normalize-type elem-type)))
+
     ;; 2. Lattice Operations
-    
+
+    (define (type-mask t)
+      (let ((nt (normalize-type t)))
+        (if (pair? nt) (car nt) nt)))
+
     (define (extract-vector-element-type t)
-      (cond
-        ((null? t) #f)
-        ((eq? (car t) 'vector) type-top)
-        ((and (pair? (car t)) (eq? (caar t) 'vector)) (cdar t))
-        (else (extract-vector-element-type (cdr t)))))
-
-    (define (remove-vector-types t)
-      (cond
-        ((null? t) '())
-        ((or (eq? (car t) 'vector) (and (pair? (car t)) (eq? (caar t) 'vector)))
-         (remove-vector-types (cdr t)))
-        (else (cons (car t) (remove-vector-types (cdr t))))))
-
-    (define (flat-type-member x lst)
-      (cond
-        ((null? lst) #f)
-        ((eq? x (car lst)) #t)
-        (else (flat-type-member x (cdr lst)))))
-
-    (define (flat-type-union t1 t2)
-      (cond
-        ((null? t1) t2)
-        ((flat-type-member (car t1) t2)
-         (flat-type-union (cdr t1) t2))
-        (else
-         (cons (car t1) (flat-type-union (cdr t1) t2)))))
-
-    (define (flat-type-intersection t1 t2)
-      (cond
-        ((null? t1) '())
-        ((flat-type-member (car t1) t2)
-         (cons (car t1) (flat-type-intersection (cdr t1) t2)))
-        (else
-         (flat-type-intersection (cdr t1) t2))))
-
-    (define (flat-type-difference t1 t2)
-      (cond
-        ((null? t1) '())
-        ((flat-type-member (car t1) t2)
-         (flat-type-difference (cdr t1) t2))
-        (else
-         (cons (car t1) (flat-type-difference (cdr t1) t2)))))
+      (let ((nt (normalize-type t)))
+        (cond
+          ((pair? nt) (cdr nt))
+          ((not (zero? (%and nt type-vector))) type-top)
+          (else #f))))
 
     (define (type-union t1 t2)
-      (let ((non-v-union (flat-type-union (remove-vector-types t1) (remove-vector-types t2)))
-            (e1 (extract-vector-element-type t1))
-            (e2 (extract-vector-element-type t2)))
-        (cond
-          ((and (not e1) (not e2))
-           non-v-union)
-          ((not e1)
-           (if (equal? e2 type-top)
-               (cons 'vector non-v-union)
-               (cons (cons 'vector e2) non-v-union)))
-          ((not e2)
-           (if (equal? e1 type-top)
-               (cons 'vector non-v-union)
-               (cons (cons 'vector e1) non-v-union)))
-          (else
-           (if (or (equal? e1 type-top) (equal? e2 type-top))
-               (cons 'vector non-v-union)
-               (cons (cons 'vector (type-union e1 e2)) non-v-union))))))
-    
+      (if (and (integer? t1) (integer? t2))
+          (%or t1 t2)
+          (let* ((nt1 (normalize-type t1))
+                 (nt2 (normalize-type t2))
+                 (m1 (if (pair? nt1) (car nt1) nt1))
+                 (m2 (if (pair? nt2) (car nt2) nt2))
+                 (non-v-union (%or (%and m1 type-non-vector) (%and m2 type-non-vector)))
+                 (e1 (extract-vector-element-type nt1))
+                 (e2 (extract-vector-element-type nt2)))
+            (cond
+              ((and (not e1) (not e2)) non-v-union)
+              ((not e1) (with-vector-element-type non-v-union e2))
+              ((not e2) (with-vector-element-type non-v-union e1))
+              (else (with-vector-element-type non-v-union (type-union e1 e2)))))))
+
     (define (type-intersection t1 t2)
-      (let ((non-v-inter (flat-type-intersection (remove-vector-types t1) (remove-vector-types t2)))
-            (e1 (extract-vector-element-type t1))
-            (e2 (extract-vector-element-type t2)))
-        (cond
-          ((or (not e1) (not e2))
-           non-v-inter)
-          (else
-           (let ((merged-e (cond
-                             ((equal? e1 type-top) e2)
-                             ((equal? e2 type-top) e1)
-                             (else (type-intersection e1 e2)))))
-             (if (null? merged-e)
-                 non-v-inter
-                 (if (equal? merged-e type-top)
-                     (cons 'vector non-v-inter)
-                     (cons (cons 'vector merged-e) non-v-inter))))))))
-    
+      (if (and (integer? t1) (integer? t2))
+          (%and t1 t2)
+          (let* ((nt1 (normalize-type t1))
+                 (nt2 (normalize-type t2))
+                 (m1 (if (pair? nt1) (car nt1) nt1))
+                 (m2 (if (pair? nt2) (car nt2) nt2))
+                 (non-v-inter (%and (%and m1 type-non-vector) (%and m2 type-non-vector)))
+                 (e1 (extract-vector-element-type nt1))
+                 (e2 (extract-vector-element-type nt2)))
+            (if (or (not e1) (not e2))
+                non-v-inter
+                (with-vector-element-type non-v-inter (type-intersection e1 e2))))))
+
     (define (type-difference t1 t2)
-      (let ((non-v-diff (flat-type-difference (remove-vector-types t1) (remove-vector-types t2)))
-            (e1 (extract-vector-element-type t1))
-            (e2 (extract-vector-element-type t2)))
-        (cond
-          ((not e1)
-           non-v-diff)
-          ((not e2)
-           (if (equal? e1 type-top)
-               (cons 'vector non-v-diff)
-               (cons (cons 'vector e1) non-v-diff)))
-          (else
-           (let ((diff-e (cond
-                           ((equal? e2 type-top) '())
-                           ((equal? e1 type-top) (type-difference type-top e2))
-                           (else (type-difference e1 e2)))))
-             (if (null? diff-e)
-                 non-v-diff
-                 (cons (cons 'vector diff-e) non-v-diff)))))))
-    
+      (if (and (integer? t1) (integer? t2))
+          (%and t1 (- type-top t2))
+          (let* ((nt1 (normalize-type t1))
+                 (nt2 (normalize-type t2))
+                 (m1 (if (pair? nt1) (car nt1) nt1))
+                 (m2 (if (pair? nt2) (car nt2) nt2))
+                 (non-v-diff (%and (%and m1 type-non-vector) (- type-top (%and m2 type-non-vector))))
+                 (e1 (extract-vector-element-type nt1))
+                 (e2 (extract-vector-element-type nt2)))
+            (cond
+              ((not e1) non-v-diff)
+              ((not e2) (with-vector-element-type non-v-diff e1))
+              (else (with-vector-element-type non-v-diff (type-difference e1 e2)))))))
+
     (define (type-subtype? t1 t2)
-      (null? (type-difference t1 t2)))
-    
+      (if (and (integer? t1) (integer? t2))
+          (= (%and t1 t2) t1)
+          (equal? (type-difference t1 t2) type-bot)))
+
     (define (type-equal? t1 t2)
-      (and (type-subtype? t1 t2)
-           (type-subtype? t2 t1)))
-    
+      (if (and (integer? t1) (integer? t2))
+          (= t1 t2)
+          (equal? (normalize-type t1) (normalize-type t2))))
+
     (define (type-single? t)
-      (= (length t) 1))
-    
+      (let ((m (type-mask t)))
+        (and (> m 0) (= (%and m (- m 1)) 0))))
+
     (define (type-name t)
-      (if (type-single? t)
-          (car t)
-          'unknown))
+      (let ((m (type-mask t)))
+        (cond
+          ((= m type-fixnum)     'fixnum)
+          ((= m type-flonum)     'flonum)
+          ((= m type-boolean)    'boolean)
+          ((= m type-char)       'char)
+          ((= m type-null)       'null)
+          ((= m type-pair)       'pair)
+          ((= m type-vector)     'vector)
+          ((= m type-bytevector) 'bytevector)
+          ((= m type-symbol)     'symbol)
+          ((= m type-string)     'string)
+          ((= m type-procedure)  'procedure)
+          ((= m type-port)       'port)
+          ((= m type-eof)        'eof)
+          ((= m type-bignum)     'bignum)
+          (else 'unknown))))
     
     ;; 3. Literal Type Matching
     (define (type-of-literal expr)
@@ -480,11 +502,11 @@
                           ((symbol-suffix-eq? op-name 'make-vector)
                            (if (>= (length operands) 2)
                                (let ((fill-type (infer-types-expr (cadr operands) env bindings)))
-                                 (list (cons 'vector fill-type)))
-                               (list (cons 'vector type-boolean))))
+                                 (make-vector-type fill-type))
+                               (make-vector-type type-boolean)))
                           ((symbol-suffix-eq? op-name 'vector)
                            (let ((union-type (fold type-union type-bot (map (lambda (arg) (infer-types-expr arg env bindings)) operands))))
-                             (list (cons 'vector union-type))))
+                             (make-vector-type union-type)))
                           ((symbol-suffix-eq? op-name 'hide)
                            (if (= (length operands) 2)
                                (infer-types-expr (cadr operands) env bindings)

@@ -1,10 +1,13 @@
 (define-library (codegen lir)
-  (export lir->assembly)
+  (export lir->assembly
+          expand-lir-pseudo-insns
+          build-scheme-entry-assembly)
   (import (scheme base)
           (scheme match)
           (scheme write)
           (scheme cxr)
           (scheme16 compat)
+          (scheme16 constants)
           (codegen stackmap)
           (codegen context))
   (begin
@@ -314,8 +317,49 @@
         ;; Default: 1-to-1 mapping for low level instructions
         (else (list insn))))
 
-    (define (lir->assembly instructions ctx)
+    (define (expand-lir-pseudo-insns instructions ctx)
       (lir-flat-map (lambda (insn)
                       (lir->assembly-insn insn ctx))
                     instructions))
+
+    (define lir->assembly expand-lir-pseudo-insns)
+
+    (define (build-scheme-entry-assembly main-word-count main-assembly)
+      (let* ((total-frame-size (* main-word-count 8))
+             (prologue
+              (list '(label scheme_entry)
+                    '(cfi ".cfi_startproc")
+                    '(pushq %rbp)
+                    '(cfi ".cfi_def_cfa_offset 16")
+                    '(cfi ".cfi_offset %rbp, -16")
+                    '(movq %rsp %rbp)
+                    '(cfi ".cfi_def_cfa_register %rbp")
+                    (list 'subq (list 'imm total-frame-size) '%rsp)
+                    (list 'movq '%r13 (list 'offset (- 0 total-frame-size) '%rbp))
+                    (list 'cfi (string-append ".cfi_offset %r13, " (number->string (- 0 total-frame-size))))
+                    '(movq %rbp %r13)))
+             (init-insts
+              (let loop ((i 1) (acc '()))
+                (if (< i main-word-count)
+                    (loop (+ i 1)
+                          (cons (list 'movq (list 'imm val-nil) (list 'offset (* i -8) '%rbp))
+                                acc))
+                    acc)))
+             (setup-insts
+              (list '(raw "    movq scheme_entry_frame_size@GOTPCREL(%rip), %rax\n")
+                    (list 'movq (list 'imm main-word-count) '(offset 0 %rax))
+                    '(movq %rdi %r15)
+                    '(movq %rsi %r14)
+                    '(call "scheme_init_symbols")))
+             (epilogue
+              (list (list 'movq (list 'offset (- 0 total-frame-size) '%rbp) '%r13)
+                    '(cfi ".cfi_restore %r13")
+                    '(movq %rbp %rsp)
+                    '(popq %rbp)
+                    '(cfi ".cfi_def_cfa %rsp, 8")
+                    '(ret)
+                    '(label .Lend_scheme_entry)
+                    '(raw "    .size scheme_entry, .Lend_scheme_entry - scheme_entry\n")
+                    '(cfi ".cfi_endproc"))))
+        (append prologue init-insts setup-insts main-assembly epilogue)))
   ))

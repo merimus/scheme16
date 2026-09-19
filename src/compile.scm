@@ -4,6 +4,7 @@
         (scheme file)
         (scheme cxr)
         (scheme16 library)
+        (scheme16 context)
         (scheme16 ast-utils)
         (macro)
         (parse)
@@ -330,8 +331,11 @@
                           (emit-loop (cdr items) acc)))))))))))
 
 (define (main args)
-  (reset-macro-env!)
-  (letrec ((parse-options (lambda (lst stats? dump-ast? emit-obj files)
+  (with-compiler-context
+   (make-compiler-context)
+   (lambda ()
+     (reset-macro-env!)
+     (letrec ((parse-options (lambda (lst stats? dump-ast? emit-obj files)
                             (cond
                               ((null? lst)
                                (values stats? dump-ast? emit-obj (reverse files)))
@@ -399,7 +403,7 @@
                             (stats-time-pass "Pass 9: codegen" (lambda () (codegen ast (current-output-port) dump-ast? entry-file emit-obj)))
                             (void)))))))))
            (when stats?
-             (stats-dump)))))))
+             (stats-dump)))))))))
 
 (begin
   (collect-garbage)

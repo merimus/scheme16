@@ -153,7 +153,7 @@
          (var-types (infer-and-collect-var-types ast)))
     (assert-equal? (cdr (assq 'x var-types)) type-fixnum "x is Fixnum")
     (assert-equal? (cdr (assq 'y var-types)) type-flonum "y is Flonum")
-    (assert-equal? (cdr (assq 'z var-types)) type-fixnum "z is Fixnum"))
+    (assert-equal? (cdr (assq 'z var-types)) type-integer "z is Integer"))
 
   ;; J. Test Phase 4 Primitive Signatures
   (let* ((ast (parse '(let ((len (lib_scheme_base_string-length "hello"))

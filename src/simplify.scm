@@ -7,10 +7,9 @@
           (srfi 1)
           (srfi 69)
           (scheme16 compat)
+          (scheme16 context)
           (scheme16 ast-utils)
           (scheme process-context)
           (type-inference))
-  (begin
-    (define global-solved-parameter-types '()))
   (include "pass/alpha-convert.scm")
   (include "pass/simplify-analysis.scm"))

@@ -219,47 +219,8 @@
                       (display " 1 0\n" port))
                     (display "    .type scheme_entry, @function\n" port)
 
-                    ;; Write main procedure entry
-                    (display "scheme_entry:\n" port)
-                    (let ((total-frame-size (* main-word-count 8)))
-                      (emit-instructions (list '(cfi ".cfi_startproc")
-                                               '(pushq %rbp)
-                                               '(cfi ".cfi_def_cfa_offset 16")
-                                               '(cfi ".cfi_offset %rbp, -16")
-                                               '(movq %rsp %rbp)
-                                               '(cfi ".cfi_def_cfa_register %rbp")
-                                               (list 'subq (list 'imm total-frame-size) '%rsp)
-                                               (list 'movq '%r13 (list 'offset (- 0 total-frame-size) '%rbp))
-                                               (list 'cfi (string-append ".cfi_offset %r13, " (number->string (- 0 total-frame-size))))
-                                               '(movq %rbp %r13)) port))
-                    ;; Initialize all main frame slots to nil (val-nil) except the last slot reserved for %r13
-                    (let ((init-insts
-                           (let loop ((i 1) (acc '()))
-                             (if (< i main-word-count)
-                                 (loop (+ i 1)
-                                       (cons (list 'movq (list 'imm val-nil) (list 'offset (* i -8) '%rbp))
-                                             acc))
-                                 acc))))
-                      (emit-instructions init-insts port))
-                    (emit-instructions (list '(raw "    movq scheme_entry_frame_size@GOTPCREL(%rip), %rax\n")
-                                             (list 'movq (list 'imm main-word-count) '(offset 0 %rax))
-                                             '(movq %rdi %r15)
-                                             '(movq %rsi %r14)
-                                             '(call "scheme_init_symbols")) port)
-
-                    ;; Print main assembly instructions
-                    (emit-instructions main-assembly port)
-
-                    ;; Print main procedure epilogue
-                    (emit-instructions (list (list 'movq (list 'offset (- 0 (* main-word-count 8)) '%rbp) '%r13)
-                                             '(cfi ".cfi_restore %r13")
-                                             '(movq %rbp %rsp)
-                                             '(popq %rbp)
-                                             '(cfi ".cfi_def_cfa %rsp, 8")
-                                             '(ret)
-                                             '(label .Lend_scheme_entry)
-                                             '(raw "    .size scheme_entry, .Lend_scheme_entry - scheme_entry\n")
-                                             '(cfi ".cfi_endproc")) port)
+                    ;; Write main procedure entry, frame setup, body, and epilogue
+                    (emit-instructions (build-scheme-entry-assembly main-word-count main-assembly) port)
 
                     ;; Print all procedures assembly
                     (emit-instructions all-lambdas-assembly port)
