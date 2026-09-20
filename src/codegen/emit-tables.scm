@@ -52,7 +52,7 @@
                             #t
                             (loop (cdr imps))))))
                 (and (memq 'lib_scheme_base imported-prefixes)
-                     (memq sym '(+ - * = < > <= >= string-append append error collect-garbage file-exists? delete-file)))))))
+                     (memq sym '(+ - * = < > <= >= string-append append list->vector char->integer char? integer->char string-ref-int string-set-int! error collect-garbage file-exists? delete-file)))))))
 
     (define (emit-runtime-tables-and-literals ctx debug-proc-labels port)
       (let* ((mod-prefix (codegen-context-module-prefix-val ctx))

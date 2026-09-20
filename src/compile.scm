@@ -92,7 +92,20 @@
     ((boolean? val)
      (if val
          (begin (write-char #\# port) (write-char #\t port))
-         (begin (write-char #\# port) (write-char #\f port))))))
+         (begin (write-char #\# port) (write-char #\f port))))
+    ((vector? val)
+     (write-char #\# port)
+     (write-sexpr (vector->list val) port))
+    ((char? val)
+     (let ((c (char->integer val)))
+       (write-char #\# port)
+       (write-char #\\ port)
+       (cond
+         ((= c 32) (write-string "space" port))
+         ((= c 10) (write-string "newline" port))
+         ((= c 9)  (write-string "tab" port))
+         ((= c 13) (write-string "return" port))
+         (else (write-char val port)))))))
 
 (define (write-debug-file filename val)
   (let ((out (open-output-file filename)))
@@ -348,31 +361,45 @@
                               (emit-loop (cdr items) (append (reverse pforms) acc))))
                           (emit-loop (cdr items) acc)))))))))))
 
-(define default-stdlib-interfaces
-  '("build/stdlib/scheme_base.s16i"
-    "build/stdlib/scheme_write.s16i"
-    "build/stdlib/scheme_char.s16i"
-    "build/stdlib/scheme_cxr.s16i"
-    "build/stdlib/scheme_inexact.s16i"
-    "build/stdlib/scheme_process_context.s16i"
-    "build/stdlib/scheme_time.s16i"
-    "build/stdlib/scheme_case_lambda.s16i"
-    "build/stdlib/scheme_lazy.s16i"
-    "build/stdlib/srfi_1.s16i"
-    "build/stdlib/scheme_complex.s16i"
-    "build/stdlib/srfi_69.s16i"
-    "build/stdlib/scheme16_context.s16i"
-    "build/stdlib/scheme16_ast_utils.s16i"
-    "build/stdlib/scheme_read.s16i"
-    "build/stdlib/scheme_file.s16i"))
+(define default-stdlib-interface-names
+  '("scheme_base.s16i"
+    "scheme_write.s16i"
+    "scheme_char.s16i"
+    "scheme_cxr.s16i"
+    "scheme_inexact.s16i"
+    "scheme_process_context.s16i"
+    "scheme_time.s16i"
+    "scheme_case_lambda.s16i"
+    "scheme_lazy.s16i"
+    "scheme_thread.s16i"
+    "scheme_match.s16i"
+    "srfi_1.s16i"
+    "scheme_complex.s16i"
+    "srfi_69.s16i"
+    "scheme16_context.s16i"
+    "scheme16_ast_utils.s16i"
+    "scheme_read.s16i"
+    "scheme_file.s16i"
+    "scheme16_compat.s16i"
+    "srfi_143.s16i"))
+
+(define (resolve-stdlib-dir)
+  (let ((env-dir (get-environment-variable "SCHEME16_STDLIB_DIR")))
+    (cond
+      ((and env-dir (not (string=? env-dir ""))) env-dir)
+      ((file-exists? "build/stdlib/scheme_base.s16i") "build/stdlib")
+      ((file-exists? "../build/stdlib/scheme_base.s16i") "../build/stdlib")
+      (else "build/stdlib"))))
 
 (define (collect-existing-stdlib-interfaces)
-  (let loop ((paths default-stdlib-interfaces) (acc '()))
-    (if (null? paths)
-        (reverse acc)
-        (if (file-exists? (car paths))
-            (loop (cdr paths) (cons (car paths) acc))
-            (loop (cdr paths) acc)))))
+  (let ((dir (resolve-stdlib-dir)))
+    (let loop ((names default-stdlib-interface-names) (acc '()))
+      (if (null? names)
+          (reverse acc)
+          (let ((path (string-append dir "/" (car names))))
+            (if (file-exists? path)
+                (loop (cdr names) (cons path acc))
+                (loop (cdr names) acc)))))))
 
 (define (main args)
   (with-compiler-context
@@ -429,7 +456,7 @@
                (compile-lib
                 ;; Separate Library Module Compilation Mode
                 (let* ((lib-bundle (stats-time-pass "Pass 1: bundle-library"
-                                                    (lambda () (bundle-library-for-separate-compile compile-lib '("src" "tests" ".") precompiled-interfaces))))
+                                                    (lambda () (bundle-library-for-separate-compile compile-lib '("src" "../src" "tests" "../tests" ".") precompiled-interfaces))))
                        (compiled-bodies (list-ref lib-bundle 0))
                        (renamed-body (list-ref lib-bundle 1))
                        (mod-prefix (list-ref lib-bundle 2))
@@ -461,7 +488,7 @@
                ((null? files)
                 (let* ((stdin-forms (list (read)))
                        (prog-forms (cons '(import (scheme base)) stdin-forms))
-                       (split (bundle-program-forms-split prog-forms "." '("src" "tests" ".") precompiled-interfaces))
+                       (split (bundle-program-forms-split prog-forms "." '("src" "../src" "tests" "../tests" ".") precompiled-interfaces))
                        (imported-prefixes (if (and (pair? (cdr split)) (pair? (cddr split)) (pair? (cdddr split)))
                                               (cadddr split)
                                               '()))
@@ -486,7 +513,7 @@
                 ;; Whole-Program or Incremental Link Compilation
                 (let ((entry-file (car files)))
                   (let* ((split (stats-time-pass "Pass 1: bundle-program"
-                                                 (lambda () (bundle-program-split entry-file '("src" "tests" ".") precompiled-interfaces))))
+                                                 (lambda () (bundle-program-split entry-file '("src" "../src" "tests" "../tests" ".") precompiled-interfaces))))
                          (imported-prefixes (if (and (pair? (cdr split)) (pair? (cddr split)) (pair? (cdddr split)))
                                                 (cadddr split)
                                                 '()))

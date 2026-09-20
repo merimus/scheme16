@@ -1,5 +1,9 @@
 (define-library (codegen)
-  (export codegen)
+  (export codegen
+          emit-elf64-from-codegen
+          codegen->memory-module
+          jit-build-module-from-codegen
+          jit-execute-from-codegen)
   (import (scheme base)
           (scheme file)
           (scheme write)

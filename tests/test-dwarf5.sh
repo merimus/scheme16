@@ -8,8 +8,8 @@ RUNTIME_OBJ=${RUNTIME_OBJ:-build/runtime_standalone.o}
 
 # 1. Compile tests/test-dwarf5.scm
 echo "Compiling tests/test-dwarf5.scm with $COMPILER..."
-$COMPILER tests/test-dwarf5.scm > build/test-dwarf5.s
-${CC:-clang-19} -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -no-pie $RUNTIME_OBJ build/test-dwarf5.s -o build/test-dwarf5 -ldl -lm
+$COMPILER --use-stdlib tests/test-dwarf5.scm > build/test-dwarf5.s
+${CC:-clang-19} -Wall -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -no-pie $RUNTIME_OBJ build/test-dwarf5.s build/stdlib/libscheme16_stdlib.a -o build/test-dwarf5 -ldl -lm
 
 # 2. Verify DWARF 5 compilation unit in .debug_info
 echo "Checking DWARF 5 version and CU DIE..."

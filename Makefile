@@ -46,41 +46,43 @@ build-dir:
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/stage2.s -o .bin/scheme16 -ldl -lm
 	@echo "=== Initialized .bin/scheme16 successfully ==="
 
-STDLIB_SOURCES := $(shell find src/scheme src/srfi -type f \( -name "*.scm" -o -name "*.sld" \)) src/scheme16/context.scm src/scheme16/ast-utils.scm
+STDLIB_SOURCES := $(shell find src/scheme src/srfi -type f \( -name "*.scm" -o -name "*.sld" \)) src/scheme16/context.scm src/scheme16/ast-utils.scm src/scheme16/compat.scm
+STAGE_COMPILER ?= $(if $(wildcard build/stage3),./build/stage3,./build/stage-dev)
 
-# 1. Fast Incremental Development Targets (~1.5s build + tests)
-build/stage-dev.s: $(COMPILER_SOURCES) | .bin/scheme16 build-dir
-	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) .bin/scheme16 src/compile.scm > $@.tmp && mv $@.tmp $@
-
-build/stage-dev: build/runtime.o build/stage-dev.s
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
-
-build/stdlib/libscheme16_stdlib.a: $(STDLIB_SOURCES) | build/stage-dev build/runtime_standalone.o
-	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) CC=$(CC) ./tools/build_stdlib.sh ./build/stage-dev
+# 1. Fast Incremental Development Targets (~1.2s incremental build + cached across make clean)
+build/stdlib/libscheme16_stdlib.a: $(STDLIB_SOURCES) | .bin/scheme16 build/runtime_standalone.o
+	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) CC=$(CC) ./tools/build_stdlib.sh .bin/scheme16
 
 stdlib: build/stdlib/libscheme16_stdlib.a
 
-stage-dev-inc: build/stage-dev-inc
+build/stage-dev: $(COMPILER_SOURCES) build/runtime.o build/stdlib/libscheme16_stdlib.a | .bin/scheme16 build-dir
+	CC=$(CC) ./tools/build_incremental.sh .bin/scheme16 build/stage-dev
 
-build/stage-dev-inc: $(COMPILER_SOURCES) | .bin/scheme16 build/runtime.o build/stdlib/libscheme16_stdlib.a
-	CC=$(CC) ./tools/build_incremental.sh .bin/scheme16
+stage-dev-inc: build/stage-dev
+
+# Whole-program assembly targets retained for full self-hosting fixed-point verification
+build/stage-dev.s: $(COMPILER_SOURCES) | .bin/scheme16 build-dir
+	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) .bin/scheme16 src/compile.scm > $@.tmp && mv $@.tmp $@
+
+build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
+	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@
 
 dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o build/stdlib/libscheme16_stdlib.a
 	@echo "--- Running Fast Dev E2E Test Suite ---"
 	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) COMPILER=./build/stage-dev ./tests/run-e2e.sh
 	@echo "--- Running Flonum Unboxing Unit & Stress Tests ---"
-	./build/stage-dev tests/test-flonum-unboxing.scm > build/test-flonum-unboxing.s
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie build/runtime_standalone.o build/test-flonum-unboxing.s -o build/test-flonum-unboxing -ldl -lm
+	./build/stage-dev --use-stdlib tests/test-flonum-unboxing.scm -o build/test-flonum-unboxing.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie build/runtime_standalone.o build/test-flonum-unboxing.o build/stdlib/libscheme16_stdlib.a -o build/test-flonum-unboxing -ldl -lm
 	./build/test-flonum-unboxing
 	@echo "--- Running First-Class Primitives Tests ---"
-	./build/stage-dev tests/test-first-class-primitives.scm > build/test-first-class-primitives.s
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie build/runtime_standalone.o build/test-first-class-primitives.s -o build/test-first-class-primitives -ldl -lm
+	./build/stage-dev --use-stdlib tests/test-first-class-primitives.scm -o build/test-first-class-primitives.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie build/runtime_standalone.o build/test-first-class-primitives.o build/stdlib/libscheme16_stdlib.a -o build/test-first-class-primitives -ldl -lm
 	./build/test-first-class-primitives
 	@echo "--- Running DWARF 5 Debug Information & Stepping Tests ---"
 	COMPILER=./build/stage-dev RUNTIME_OBJ=build/runtime_standalone.o ./tests/test-dwarf5.sh
 	@echo "--- Running Native C FFI & Systems Interop Tests ---"
-	./build/stage-dev tests/test-ffi.scm > build/test-ffi.s
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime_standalone.o build/test-ffi.s -o build/test-ffi -ldl -lm
+	./build/stage-dev --use-stdlib tests/test-ffi.scm -o build/test-ffi.o
+	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime_standalone.o build/test-ffi.o build/stdlib/libscheme16_stdlib.a -o build/test-ffi -ldl -lm
 	./build/test-ffi
 	SCHEME16_GC_VALIDATE=1 SCHEME16_GC_POISON=1 ./build/test-ffi
 	@echo "--- Running Native x86-64 Assembler & ELF64 Object Emitter Tests ---"
@@ -88,27 +90,31 @@ dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o build/s
 	@echo "--- Running Separate Compilation (.o + .s16i) Tests ---"
 	CC=$(CC) ./tests/test-separate-compilation.sh ./build/stage-dev
 
-build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
-	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@
+build/.dev_verification_ok: build/stage-dev
+	@echo "[Dev Verification] Verifying incremental self-compilation with build/stage-dev..."
+	CC=$(CC) ./tools/build_incremental.sh ./build/stage-dev --verify
+	@touch build/.dev_verification_ok
+	@echo "SUCCESS: INCREMENTAL SELF-HOSTING VERIFICATION PASSED!"
+	@touch $@
 
-build/.dev_verification_ok: build/stage-dev.s build/stage-dev2.s
-	@echo "[Dev Verification] Checking 2-stage fast self-host fixed point..."
+promote: build/.dev_verification_ok
+	@echo "=== Promoting build/stage-dev and incremental object caches to .bin/ ==="
+	@mkdir -p .bin
+	cp build/stage-dev .bin/scheme16
+	@echo "=== .bin/scheme16 and .bin/{stdlib,compiler-objs} caches updated successfully ==="
+
+promote-full: build/stage-dev.s build/stage-dev2.s
+	@echo "[Full Verification] Checking 2-stage whole-program assembly fixed point..."
 	@if ! diff -q build/stage-dev.s build/stage-dev2.s > /dev/null 2>&1; then \
-		echo "[Dev Verification] Codegen changed relative to .bin/scheme16; verifying stage-dev2 -> stage-dev3 fixed point..."; \
+		echo "[Full Verification] Codegen changed relative to .bin/scheme16; verifying stage-dev2 -> stage-dev3 fixed point..."; \
 		$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/stage-dev2.s -o build/stage-dev2 -ldl -lm; \
 		SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev2 src/compile.scm > build/stage-dev3.s.tmp && mv build/stage-dev3.s.tmp build/stage-dev3.s; \
 		diff -u build/stage-dev2.s build/stage-dev3.s; \
 		cp build/stage-dev2.s build/stage-dev.s; \
 		cp build/stage-dev2 build/stage-dev; \
 	fi
-	@echo "SUCCESS: FAST DEV FIXED-POINT BINARY EQUIVALENCE REACHED!"
-	@touch $@
-
-promote: build/.dev_verification_ok
-	@echo "=== Promoting build/stage-dev to .bin/scheme16 cache ==="
-	@mkdir -p .bin
 	cp build/stage-dev .bin/scheme16
-	@echo "=== .bin/scheme16 cache updated successfully ==="
+	@echo "SUCCESS: FULL FIXED-POINT BINARY EQUIVALENCE REACHED!"
 
 # 2. C Runtime Objects
 RUNTIME_MODULE_OBJS = build/stackmap.o build/validator.o build/profiler.o build/primitives.o build/threads.o build/gc.o build/bignum.o build/ffi.o build/jit.o
@@ -226,10 +232,10 @@ build/chibi_%_host.passed: build/chibi_%_host
 	@echo "PASS: $* (host)"
 	@touch $@
 
-build/chibi_%_stage3.s: tests/chibi/run-%.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+build/chibi_%_stage3.o: tests/chibi/run-%.scm build/stage-dev build/stdlib/libscheme16_stdlib.a
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 $(STAGE_COMPILER) --use-stdlib $< -o $@
 
-build/chibi_%_stage3: build/chibi_%_stage3.s build/runtime_standalone.o
+build/chibi_%_stage3: build/chibi_%_stage3.o build/runtime_standalone.o build/stdlib/libscheme16_stdlib.a
 	$(CC) -O2 -fno-omit-frame-pointer -pthread -no-pie -o $@ $^ -ldl -lm
 
 build/chibi_%_stage3.passed: build/chibi_%_stage3
@@ -240,16 +246,16 @@ build/chibi_%_stage3.passed: build/chibi_%_stage3
 chibi-tests: $(CHIBI_STAGE3_PASS)
 
 # 6. Native REPL Tests
-build/repl_tests.passed: build/stage3
+build/repl_tests.passed: build/stage-dev
 	@echo "--- Running JIT REPL tests ---"
 	python3 tests/run-repl-tests.py
 	@touch $@
 
 # 7. GC Type Valgrind Test
-build/gc_type_stage3.s: tests/gc_type.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+build/gc_type_stage3.o: tests/gc_type.scm build/stage-dev build/stdlib/libscheme16_stdlib.a
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 $(STAGE_COMPILER) --use-stdlib $< -o $@
 
-build/gc_type_stage3: build/gc_type_stage3.s build/runtime_standalone.o
+build/gc_type_stage3: build/gc_type_stage3.o build/runtime_standalone.o build/stdlib/libscheme16_stdlib.a
 	$(CC) $(CFLAGS) -no-pie -rdynamic $^ -o $@ -ldl -lm
 
 build/gc_type_valgrind.passed: build/gc_type_stage3
@@ -297,10 +303,10 @@ test-all: build/.verification_ok \
 .SECONDARY:
 
 # Generic pattern rules for standalone compiled Scheme test binaries
-build/test-%.s: tests/test-%.scm build/stage3
-	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 ./build/stage3 $< > $@
+build/test-%.o: tests/test-%.scm build/stage-dev build/stdlib/libscheme16_stdlib.a
+	SCHEME16_OLD_GEN_SIZE=268435456 SCHEME16_NURSERY_SIZE=67108864 $(STAGE_COMPILER) --use-stdlib $< -o $@
 
-build/test-%: build/test-%.s build/runtime_standalone.o
+build/test-%: build/test-%.o build/runtime_standalone.o build/stdlib/libscheme16_stdlib.a
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -o $@ $^ -ldl -lm
 
 # 8-15. Standalone Compiled Test Suites
@@ -463,11 +469,8 @@ bench-eval:
 bench-update:
 	python3 tools/bench_eval.py --update
 
-build/jit-bench-driver.s: tools/jit-bench-driver.scm build/stage-dev $(COMPILER_SOURCES)
-	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev tools/jit-bench-driver.scm > $@.tmp && mv $@.tmp $@
-
-build/jit-bench-driver: build/runtime_standalone.o build/jit-bench-driver.s
-	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
+build/jit-bench-driver: tools/jit-bench-driver.scm $(COMPILER_SOURCES) build/stage-dev build/runtime_standalone.o build/stdlib/libscheme16_stdlib.a
+	CC=$(CC) ./tools/build_incremental.sh ./build/stage-dev --build-app tools/jit-bench-driver.scm $@
 
 jit-benchmark: build/jit-bench-driver
 	@ln -sfn r7rs-benchmarks/inputs inputs

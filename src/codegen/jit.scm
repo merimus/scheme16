@@ -25,7 +25,6 @@
           (closure)
           (anf)
           (codegen)
-          (codegen emit-elf)
           (srfi 69))
   (begin
     (define (void) #f)
