@@ -103,8 +103,9 @@
         (void))))
 
 ;; Convert bundled top-level forms (defines and expressions) into a single Program form
-(define (bundle-forms->program forms . opt-return-last)
-  (let ((return-last? (and (pair? opt-return-last) (car opt-return-last))))
+(define (bundle-forms->program forms . opt-args)
+  (let ((return-last? (and (pair? opt-args) (car opt-args)))
+        (no-flush? (and (pair? opt-args) (pair? (cdr opt-args)) (cadr opt-args))))
     (letrec ((collect-defs
               (lambda (lst bindings-acc body-acc)
                 (if (null? lst)
@@ -150,24 +151,30 @@
              (bindings (car res))
              (body-exprs (cdr res)))
         `(Program ,bindings
-                  ,(if return-last?
-                       (if (null? body-exprs)
-                           '(void)
-                           (let loop ((lst body-exprs) (acc '()))
-                             (if (null? (cdr lst))
-                                 (let ((last-expr (car lst)))
-                                   `(begin
-                                      ,@(reverse acc)
-                                      (let ((__stdin_res ,last-expr))
-                                        (lib_scheme_base_flush-output-port (lib_scheme_base_current-output-port))
-                                        (lib_scheme_base_flush-output-port (lib_scheme_base_current-error-port))
-                                        __stdin_res)))
-                                 (loop (cdr lst) (cons (car lst) acc)))))
-                       `(begin
-                          ,@body-exprs
-                          (lib_scheme_base_flush-output-port (lib_scheme_base_current-output-port))
-                          (lib_scheme_base_flush-output-port (lib_scheme_base_current-error-port))
-                          (void))))))))
+                  ,(cond
+                     (return-last?
+                      (if (null? body-exprs)
+                          '(void)
+                          (let loop ((lst body-exprs) (acc '()))
+                            (if (null? (cdr lst))
+                                (let ((last-expr (car lst)))
+                                  `(begin
+                                     ,@(reverse acc)
+                                     (let ((__stdin_res ,last-expr))
+                                       (lib_scheme_base_flush-output-port (lib_scheme_base_current-output-port))
+                                       (lib_scheme_base_flush-output-port (lib_scheme_base_current-error-port))
+                                       __stdin_res)))
+                                (loop (cdr lst) (cons (car lst) acc))))))
+                     (no-flush?
+                      `(begin
+                         ,@body-exprs
+                         (void)))
+                     (else
+                      `(begin
+                         ,@body-exprs
+                         (lib_scheme_base_flush-output-port (lib_scheme_base_current-output-port))
+                         (lib_scheme_base_flush-output-port (lib_scheme_base_current-error-port))
+                         (void)))))))))
 
 (define (splice-begins forms)
   (letrec ((loop (lambda (lst acc)
@@ -242,8 +249,9 @@
 ;;    are proven reachable from the macro-expanded user program (`renamed-prog`).
 ;; 3. Returns the pruned topological sequence of expanded library forms followed by
 ;;    the expanded user program forms.
-(define (expand-and-prune-bundled-program split)
-  (let* ((compiled-bodies (car split))
+(define (expand-and-prune-bundled-program split . opt-is-lib)
+  (let* ((is-lib? (and (pair? opt-is-lib) (car opt-is-lib)))
+         (compiled-bodies (car split))
          (renamed-prog (cadr split))
          (flat-lib-forms (splice-begins compiled-bodies))
          (raw-proc-ht (make-hash-table eq?))
@@ -251,10 +259,12 @@
          (proc-deps-ht (make-hash-table eq?))
          (ordered-items-box (cons '() '()))
          (initial-work-box
-          (cons '(lib_scheme_base_flush-output-port
-                  lib_scheme_base_current-output-port
-                  lib_scheme_base_current-error-port)
-                '())))
+          (if is-lib?
+              (cons '() '())
+              (cons '(lib_scheme_base_flush-output-port
+                      lib_scheme_base_current-output-port
+                      lib_scheme_base_current-error-port)
+                    '()))))
     (for-each
      (lambda (f)
        (let ((pname (extract-proc-define-name f)))
@@ -288,8 +298,16 @@
                                         (collect-sexp-symbols ef (car initial-work-box))))))))
                 exp-list)))))
      flat-lib-forms)
-    (let* ((lib-macro-env (get-macro-env))
-           (expanded-prog-forms (splice-begins (map macro-expand renamed-prog)))
+    (let* ((expanded-prog-raw
+            (let loop ((rem (splice-begins renamed-prog)) (acc '()))
+              (if (null? rem)
+                  (reverse acc)
+                  (let ((ef (macro-expand (car rem))))
+                    (if (equal? ef '(void))
+                        (loop (cdr rem) acc)
+                        (loop (cdr rem) (cons ef acc)))))))
+           (lib-macro-env (get-macro-env))
+           (expanded-prog-forms (splice-begins expanded-prog-raw))
            (reachable-ht (make-hash-table eq?))
            (worklist (collect-sexp-symbols expanded-prog-forms (car initial-work-box))))
       (set-macro-env! lib-macro-env)
@@ -330,80 +348,178 @@
                               (emit-loop (cdr items) (append (reverse pforms) acc))))
                           (emit-loop (cdr items) acc)))))))))))
 
+(define default-stdlib-interfaces
+  '("build/stdlib/scheme_base.s16i"
+    "build/stdlib/scheme_write.s16i"
+    "build/stdlib/scheme_char.s16i"
+    "build/stdlib/scheme_cxr.s16i"
+    "build/stdlib/scheme_inexact.s16i"
+    "build/stdlib/scheme_process_context.s16i"
+    "build/stdlib/scheme_time.s16i"
+    "build/stdlib/scheme_case_lambda.s16i"
+    "build/stdlib/scheme_lazy.s16i"
+    "build/stdlib/srfi_1.s16i"
+    "build/stdlib/scheme_complex.s16i"
+    "build/stdlib/srfi_69.s16i"
+    "build/stdlib/scheme16_context.s16i"
+    "build/stdlib/scheme16_ast_utils.s16i"
+    "build/stdlib/scheme_read.s16i"
+    "build/stdlib/scheme_file.s16i"))
+
+(define (collect-existing-stdlib-interfaces)
+  (let loop ((paths default-stdlib-interfaces) (acc '()))
+    (if (null? paths)
+        (reverse acc)
+        (if (file-exists? (car paths))
+            (loop (cdr paths) (cons (car paths) acc))
+            (loop (cdr paths) acc)))))
+
 (define (main args)
   (with-compiler-context
    (make-compiler-context)
    (lambda ()
      (reset-macro-env!)
-     (letrec ((parse-options (lambda (lst stats? dump-ast? emit-obj files)
-                            (cond
-                              ((null? lst)
-                               (values stats? dump-ast? emit-obj (reverse files)))
-                              ((string=? (car lst) "--stats")
-                               (parse-options (cdr lst) #t dump-ast? emit-obj files))
-                              ((string=? (car lst) "--dump-ast")
-                               (parse-options (cdr lst) stats? #t emit-obj files))
-                              ((string=? (car lst) "--profile")
-                               (parse-options (cdr lst) stats? dump-ast? emit-obj files))
-                              ((string=? (car lst) "--jit")
-                               (parse-options (cdr lst) stats? dump-ast? 'jit files))
-                              ((and (string=? (car lst) "--emit-obj") (pair? (cdr lst)))
-                               (parse-options (cddr lst) stats? dump-ast? (cadr lst) files))
-                              (else
-                               (parse-options (cdr lst) stats? dump-ast? emit-obj (cons (car lst) files)))))))
-    (call-with-values
-      (lambda ()
-        (let ((env-dump (get-environment-variable "SCHEME16_DUMP_AST")))
-          (parse-options (cdr args)
-                         #f
-                         (and env-dump (not (string=? env-dump "")) (not (string=? env-dump "0")))
-                         #f
-                         '())))
-      (lambda (stats? dump-ast-opt? emit-obj files)
-        (let ((dump-ast? (and dump-ast-opt? (not (eq? emit-obj 'jit)))))
-          (when stats?
-            (stats-enabled-set! #t)
-            (stats-reset!))
-          (if (null? files)
-              (let* ((stdin-forms (list (read)))
-                     (prog-forms (cons '(import (scheme base)) stdin-forms))
-                     (split (bundle-program-forms-split prog-forms "." '("src" "tests" ".")))
-                     (expanded-forms (expand-and-prune-bundled-program split))
-                     (program-expr (bundle-forms->program expanded-forms #t))
-                     (parsed (desugar-ast (parse program-expr "<stdin>")))
-                     (alphatized (alpha-convert parsed '()))
-                     (optimized (optimize-ast alphatized))
-                     (anf-ast (ast->anf optimized))
-                     (analyzed (analyze-ast anf-ast))
-                     (ast (closure-convert analyzed)))
-                (codegen ast (current-output-port) dump-ast? "<stdin>" emit-obj)
-                (void))
-              ;; Whole-Program Library Bundling Compilation
-              (begin
+     (letrec ((parse-options (lambda (lst stats? dump-ast? emit-obj compile-lib interface-out use-stdlib? use-libs files)
+                               (cond
+                                 ((null? lst)
+                                  (values stats? dump-ast? emit-obj compile-lib interface-out use-stdlib? (reverse use-libs) (reverse files)))
+                                 ((string=? (car lst) "--stats")
+                                  (parse-options (cdr lst) #t dump-ast? emit-obj compile-lib interface-out use-stdlib? use-libs files))
+                                 ((string=? (car lst) "--dump-ast")
+                                  (parse-options (cdr lst) stats? #t emit-obj compile-lib interface-out use-stdlib? use-libs files))
+                                 ((string=? (car lst) "--profile")
+                                  (parse-options (cdr lst) stats? dump-ast? emit-obj compile-lib interface-out use-stdlib? use-libs files))
+                                 ((string=? (car lst) "--jit")
+                                  (parse-options (cdr lst) stats? dump-ast? 'jit compile-lib interface-out use-stdlib? use-libs files))
+                                 ((string=? (car lst) "--use-stdlib")
+                                  (parse-options (cdr lst) stats? dump-ast? emit-obj compile-lib interface-out #t use-libs files))
+                                 ((and (or (string=? (car lst) "--emit-obj") (string=? (car lst) "-o")) (pair? (cdr lst)))
+                                  (parse-options (cddr lst) stats? dump-ast? (cadr lst) compile-lib interface-out use-stdlib? use-libs files))
+                                 ((and (or (string=? (car lst) "--compile-lib") (string=? (car lst) "--compile-library")) (pair? (cdr lst)))
+                                  (parse-options (cddr lst) stats? dump-ast? emit-obj (cadr lst) interface-out use-stdlib? use-libs files))
+                                 ((and (or (string=? (car lst) "-i") (string=? (car lst) "--emit-interface")) (pair? (cdr lst)))
+                                  (parse-options (cddr lst) stats? dump-ast? emit-obj compile-lib (cadr lst) use-stdlib? use-libs files))
+                                 ((and (or (string=? (car lst) "--use-lib") (string=? (car lst) "--use-interface")) (pair? (cdr lst)))
+                                  (parse-options (cddr lst) stats? dump-ast? emit-obj compile-lib interface-out use-stdlib? (cons (cadr lst) use-libs) files))
+                                 (else
+                                  (parse-options (cdr lst) stats? dump-ast? emit-obj compile-lib interface-out use-stdlib? use-libs (cons (car lst) files)))))))
+       (call-with-values
+         (lambda ()
+           (let ((env-dump (get-environment-variable "SCHEME16_DUMP_AST"))
+                 (env-stdlib (get-environment-variable "SCHEME16_USE_STDLIB")))
+             (parse-options (cdr args)
+                            #f
+                            (and env-dump (not (string=? env-dump "")) (not (string=? env-dump "0")))
+                            #f
+                            #f
+                            #f
+                            (and env-stdlib (not (string=? env-stdlib "")) (not (string=? env-stdlib "0")))
+                            '()
+                            '())))
+         (lambda (stats? dump-ast-opt? emit-obj compile-lib interface-out use-stdlib? use-libs files)
+           (let* ((dump-ast? (and dump-ast-opt? (not (eq? emit-obj 'jit))))
+                  (all-use-libs (if use-stdlib?
+                                    (append (collect-existing-stdlib-interfaces) use-libs)
+                                    use-libs))
+                  (precompiled-interfaces (map load-interface-file all-use-libs)))
+             (when stats?
+               (stats-enabled-set! #t)
+               (stats-reset!))
+             (cond
+               (compile-lib
+                ;; Separate Library Module Compilation Mode
+                (let* ((lib-bundle (stats-time-pass "Pass 1: bundle-library"
+                                                    (lambda () (bundle-library-for-separate-compile compile-lib '("src" "tests" ".") precompiled-interfaces))))
+                       (compiled-bodies (list-ref lib-bundle 0))
+                       (renamed-body (list-ref lib-bundle 1))
+                       (mod-prefix (list-ref lib-bundle 2))
+                       (imported-prefixes (list-ref lib-bundle 3))
+                       (interface-sexp (list-ref lib-bundle 4))
+                       (imported-inline-defs (list-ref lib-bundle 5))
+                       (lib-exports (list-ref lib-bundle 6)))
+                  (set-gensym-namespace! mod-prefix)
+                  (set-external-inline-env! imported-inline-defs)
+                  (set-precompiled-scheme-base! #f)
+                  (let* ((expanded-forms (stats-time-pass "Pass 2: macro-expand"
+                                                          (lambda () (expand-and-prune-bundled-program (list compiled-bodies renamed-body '()) #t))))
+                         (program-expr (bundle-forms->program expanded-forms #f #t))
+                         (parsed (stats-time-pass "Pass 3: parse & desugar" (lambda () (desugar-ast (parse program-expr compile-lib)))))
+                         (alphatized (stats-time-pass "Pass 4: alpha-convert" (lambda () (alpha-convert parsed '()))))
+                         (optimized (optimize-ast alphatized))
+                         (_ (set-external-inline-env! '()))
+                         (inline-defs (extract-interface-inline-defs optimized (map cdr lib-exports) mod-prefix imported-prefixes))
+                         (full-interface-sexp (append interface-sexp (list (list 'inline-defs inline-defs)))))
+                    (when interface-out
+                      (write-debug-file interface-out full-interface-sexp))
+                    (let* ((anf-ast (stats-time-pass "Pass 6: ast->anf" (lambda () (ast->anf optimized))))
+                           (analyzed (stats-time-pass "Pass 7: analyze-ast" (lambda () (analyze-ast anf-ast))))
+                           (ast (stats-time-pass "Pass 8: closure-convert" (lambda () (closure-convert analyzed)))))
+                      (stats-time-pass "Pass 9: codegen"
+                                       (lambda () (codegen ast (current-output-port) dump-ast? compile-lib emit-obj mod-prefix imported-prefixes)))
+                      (set-gensym-namespace! #f)
+                      (void)))))
+               ((null? files)
+                (let* ((stdin-forms (list (read)))
+                       (prog-forms (cons '(import (scheme base)) stdin-forms))
+                       (split (bundle-program-forms-split prog-forms "." '("src" "tests" ".") precompiled-interfaces))
+                       (imported-prefixes (if (and (pair? (cdr split)) (pair? (cddr split)) (pair? (cdddr split)))
+                                              (cadddr split)
+                                              '()))
+                       (imported-inline-defs (if (and (pair? (cdr split)) (pair? (cddr split)) (pair? (cdddr split)) (pair? (cddddr split)))
+                                                 (car (cddddr split))
+                                                 '()))
+                       (expanded-forms (expand-and-prune-bundled-program split))
+                       (program-expr (bundle-forms->program expanded-forms #t))
+                       (parsed (desugar-ast (parse program-expr "<stdin>")))
+                       (alphatized (alpha-convert parsed '())))
+                  (set-external-inline-env! imported-inline-defs)
+                  (set-precompiled-scheme-base! (if (or (memq 'lib_scheme_base imported-prefixes) (member "lib_scheme_base" imported-prefixes)) #t #f))
+                  (let* ((optimized (optimize-ast alphatized))
+                         (_ (set-external-inline-env! '()))
+                         (_ (set-precompiled-scheme-base! #f))
+                         (anf-ast (ast->anf optimized))
+                         (analyzed (analyze-ast anf-ast))
+                         (ast (closure-convert analyzed)))
+                    (codegen ast (current-output-port) dump-ast? "<stdin>" emit-obj #f imported-prefixes)
+                    (void))))
+               (else
+                ;; Whole-Program or Incremental Link Compilation
                 (let ((entry-file (car files)))
-                (let ((split (stats-time-pass "Pass 1: bundle-program" (lambda () (bundle-program-split entry-file '("src" "tests" "."))))))
-                  (let ((expanded-forms (stats-time-pass "Pass 2: macro-expand" (lambda () (expand-and-prune-bundled-program split)))))
-                      (let ((program-expr (bundle-forms->program expanded-forms)))
+                  (let* ((split (stats-time-pass "Pass 1: bundle-program"
+                                                 (lambda () (bundle-program-split entry-file '("src" "tests" ".") precompiled-interfaces))))
+                         (imported-prefixes (if (and (pair? (cdr split)) (pair? (cddr split)) (pair? (cdddr split)))
+                                                (cadddr split)
+                                                '()))
+                         (imported-inline-defs (if (and (pair? (cdr split)) (pair? (cddr split)) (pair? (cdddr split)) (pair? (cddddr split)))
+                                                   (car (cddddr split))
+                                                   '()))
+                         (expanded-forms (stats-time-pass "Pass 2: macro-expand" (lambda () (expand-and-prune-bundled-program split))))
+                         (program-expr (bundle-forms->program expanded-forms)))
+                    (when dump-ast?
+                      (write-debug-file "build/expanded.scm" program-expr))
+                    (let ((parsed (stats-time-pass "Pass 3: parse & desugar" (lambda () (desugar-ast (parse program-expr entry-file))))))
+                      (when dump-ast?
+                        (write-debug-file "build/parsed-ast.scm" parsed))
+                      (let* ((alphatized (stats-time-pass "Pass 4: alpha-convert" (lambda () (alpha-convert parsed '()))))
+                             (_ (when dump-ast? (write-debug-file "build/parsed-ast-alphatized.scm" alphatized)))
+                             (_ (set-external-inline-env! imported-inline-defs))
+                             (_ (set-precompiled-scheme-base! (if (or (memq 'lib_scheme_base imported-prefixes) (member "lib_scheme_base" imported-prefixes)) #t #f)))
+                             (optimized (optimize-ast alphatized))
+                             (_ (set-external-inline-env! '()))
+                             (_ (set-precompiled-scheme-base! #f))
+                             (_ (when dump-ast? (write-debug-file "build/ast-optimized.scm" optimized)))
+                             (anf-ast (stats-time-pass "Pass 6: ast->anf" (lambda () (ast->anf optimized))))
+                             (_ (when dump-ast? (write-debug-file "build/ast-4-anf.scm" anf-ast)))
+                             (analyzed (stats-time-pass "Pass 7: analyze-ast" (lambda () (analyze-ast anf-ast))))
+                             (_ (when dump-ast? (write-debug-file "build/ast-5-analyzed.scm" analyzed)))
+                             (ast (stats-time-pass "Pass 8: closure-convert" (lambda () (closure-convert analyzed)))))
                         (when dump-ast?
-                          (write-debug-file "build/expanded.scm" program-expr))
-                        (let ((parsed (stats-time-pass "Pass 3: parse & desugar" (lambda () (desugar-ast (parse program-expr entry-file))))))
-                          (when dump-ast?
-                            (write-debug-file "build/parsed-ast.scm" parsed))
-                          (let* ((alphatized (stats-time-pass "Pass 4: alpha-convert" (lambda () (alpha-convert parsed '()))))
-                                 (_ (when dump-ast? (write-debug-file "build/parsed-ast-alphatized.scm" alphatized)))
-                                 (optimized (optimize-ast alphatized))
-                                 (_ (when dump-ast? (write-debug-file "build/ast-optimized.scm" optimized)))
-                                 (anf-ast (stats-time-pass "Pass 6: ast->anf" (lambda () (ast->anf optimized))))
-                                 (_ (when dump-ast? (write-debug-file "build/ast-4-anf.scm" anf-ast)))
-                                 (analyzed (stats-time-pass "Pass 7: analyze-ast" (lambda () (analyze-ast anf-ast))))
-                                 (_ (when dump-ast? (write-debug-file "build/ast-5-analyzed.scm" analyzed)))
-                                 (ast (stats-time-pass "Pass 8: closure-convert" (lambda () (closure-convert analyzed)))))
-                            (when dump-ast?
-                              (write-debug-file "build/ast.scm" ast))
-                            (stats-time-pass "Pass 9: codegen" (lambda () (codegen ast (current-output-port) dump-ast? entry-file emit-obj)))
-                            (void)))))))))
-           (when stats?
-             (stats-dump)))))))))
+                          (write-debug-file "build/ast.scm" ast))
+                        (stats-time-pass "Pass 9: codegen"
+                                         (lambda () (codegen ast (current-output-port) dump-ast? entry-file emit-obj #f imported-prefixes)))
+                        (void)))))))
+             (when stats?
+               (stats-dump)))))))))
 
 (begin
   (collect-garbage)

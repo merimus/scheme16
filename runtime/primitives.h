@@ -64,6 +64,7 @@ intptr_t scheme_get_environment_variable(intptr_t key_string_ptr);
 intptr_t scheme_file_exists(intptr_t filename_ptr);
 intptr_t scheme_delete_file(intptr_t filename_ptr);
 intptr_t scheme_gensym(void);
+void scheme_set_gensym_namespace(const char* prefix);
 intptr_t scheme_symbol_to_string(intptr_t sym);
 intptr_t scheme_string_to_symbol(intptr_t str);
 intptr_t scheme_symbol_hash(intptr_t sym);

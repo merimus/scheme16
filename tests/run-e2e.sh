@@ -187,32 +187,53 @@ echo "================================================="
 
 # Helper function to execute a single test case
 run_test_case() {
-    local i=$1
+    local idx=$1
     local test_case=$2
     
     local expr=$(echo "$test_case" | cut -d'|' -f1)
     local expected=$(echo "$test_case" | cut -d'|' -f2-)
     
-    local scm_file="build/temp_host_${i}.scm"
-    local s_file="build/temp_host_${i}.s"
-    local bin_file="build/temp_host_${i}_bin"
-    local log_file="build/temp_host_${i}.log"
+    local scm_file="build/temp_host_${idx}.scm"
+    local s_file="build/temp_host_${idx}.s"
+    local o_file="build/temp_host_${idx}.o"
+    local bin_file="build/temp_host_${idx}"
+    local log_file="build/temp_host_${idx}.log"
     
     echo "$expr" > "$scm_file"
     
+    local use_stdlib=0
+    if [ -n "$COMPILER" ] && [ -f "build/stdlib/libscheme16_stdlib.a" ] && [ -f "build/stdlib/scheme_base.s16i" ] && [ $((idx % 15)) -ne 0 ]; then
+        use_stdlib=1
+    fi
+
     # Compile using designated compiler (default: host gosh)
     if [ -n "$COMPILER" ]; then
-        if ! $COMPILER < "$scm_file" > "$s_file" 2> "$log_file"; then
-            local err_msg
-            err_msg=$(cat "$log_file")
-            {
-                echo "FAIL: $expr"
-                echo "--- Compiler Stderr ---"
-                echo "$err_msg"
-                echo "-----------------------"
-            } > "$log_file"
-            rm -f "$scm_file" "$s_file"
-            return 1
+        if [ "$use_stdlib" -eq 1 ]; then
+            if ! $COMPILER --use-stdlib -o "$o_file" < "$scm_file" > /dev/null 2> "$log_file"; then
+                local err_msg
+                err_msg=$(cat "$log_file")
+                {
+                    echo "FAIL: $expr"
+                    echo "--- Compiler Stderr ---"
+                    echo "$err_msg"
+                    echo "-----------------------"
+                } > "$log_file"
+                rm -f "$scm_file" "$o_file"
+                return 1
+            fi
+        else
+            if ! $COMPILER < "$scm_file" > "$s_file" 2> "$log_file"; then
+                local err_msg
+                err_msg=$(cat "$log_file")
+                {
+                    echo "FAIL: $expr"
+                    echo "--- Compiler Stderr ---"
+                    echo "$err_msg"
+                    echo "-----------------------"
+                } > "$log_file"
+                rm -f "$scm_file" "$s_file"
+                return 1
+            fi
         fi
     else
         if ! gosh -Isrc src/compile.scm < "$scm_file" > "$s_file" 2> "$log_file"; then
@@ -230,17 +251,32 @@ run_test_case() {
     fi
     
     # Link with CC
-    if ! ${CC:-clang-19} -Wall -gdwarf-5 -g -pthread -no-pie -rdynamic build/runtime.o "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
-        local err_msg
-        err_msg=$(cat "$log_file")
-        {
-            echo "FAIL: $expr"
-            echo "--- Linker Stderr ---"
-            echo "$err_msg"
-            echo "---------------------"
-        } > "$log_file"
-        rm -f "$scm_file" "$s_file"
-        return 1
+    if [ "$use_stdlib" -eq 1 ]; then
+        if ! ${CC:-clang-19} -Wall -gdwarf-5 -g -pthread -no-pie -rdynamic build/runtime.o "$o_file" build/stdlib/libscheme16_stdlib.a -o "$bin_file" -ldl -lm 2>> "$log_file"; then
+            local err_msg
+            err_msg=$(cat "$log_file")
+            {
+                echo "FAIL: $expr"
+                echo "--- Linker Stderr ---"
+                echo "$err_msg"
+                echo "---------------------"
+            } > "$log_file"
+            rm -f "$scm_file" "$o_file"
+            return 1
+        fi
+    else
+        if ! ${CC:-clang-19} -Wall -gdwarf-5 -g -pthread -no-pie -rdynamic build/runtime.o "$s_file" -o "$bin_file" -ldl -lm 2>> "$log_file"; then
+            local err_msg
+            err_msg=$(cat "$log_file")
+            {
+                echo "FAIL: $expr"
+                echo "--- Linker Stderr ---"
+                echo "$err_msg"
+                echo "---------------------"
+            } > "$log_file"
+            rm -f "$scm_file" "$s_file"
+            return 1
+        fi
     fi
     
     # Run native binary
@@ -254,12 +290,12 @@ run_test_case() {
             echo "$err_msg"
             echo "----------------------"
         } > "$log_file"
-        rm -f "$scm_file" "$s_file" "$bin_file"
+        rm -f "$scm_file" "$s_file" "$o_file" "$bin_file"
         return 1
     fi
     
     # Cleanup
-    rm -f "$scm_file" "$s_file" "$bin_file"
+    rm -f "$scm_file" "$s_file" "$o_file" "$bin_file"
     
     if [ "$output" = "$expected" ]; then
         echo "PASS: $expr" > "$log_file"

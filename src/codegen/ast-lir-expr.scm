@@ -5,13 +5,7 @@
       (let ((types-alist (let ((shared-types (get-global-inferred-types)))
                            (if (not (null? shared-types))
                                shared-types
-                               (let ((types-file "build/simplified-types.scm"))
-                                 (if (file-exists? types-file)
-                                     (let ((in (open-input-file types-file)))
-                                       (let ((res (read in)))
-                                         (close-port in)
-                                         res))
-                                     (infer-and-collect-var-types expr)))))))
+                               (infer-and-collect-var-types expr)))))
         (set! global-var-types-ht (make-hash-table eq?))
         (for-each (lambda (pair)
                     (hash-table-set! global-var-types-ht (car pair) (cdr pair)))
@@ -247,10 +241,12 @@
                           (list fv-sym 'static-link-proc (caddr b) 1))
                          ((eq? type 'static-link-proc)
                           (list fv-sym 'static-link-proc (caddr b) (+ (cadddr b) 1)))
+                         ((eq? type 'global)
+                          (list fv-sym 'global (caddr b)))
                          ((eq? type 'global-proc)
                           (list fv-sym 'global-proc (caddr b) (cadddr b)))
                          (else (error 'codegen_invalid_fv_binding b))))
-                     (error 'codegen_unbound_fv fv-sym))))
+                     (list fv-sym 'global-proc #f #f))))
              active-fvs)))
 
     (define (construct-letrec-env-lir bindings parent-env start-si letrec-ast ctx)
@@ -458,6 +454,9 @@
             (list 'offset (string-append (symbol->string label) "_slot") '%rip))
            ((_ 'local _)
             (list 'var sym 'local))
+           (#f
+            (let ((slot-lbl (register-global-variable! sym ctx)))
+              (list 'offset (string-append (symbol->string slot-lbl) "_slot") '%rip)))
            (_ #f)))
         (('Int val)
          (list 'imm (fixnum-immediate-string val)))
@@ -545,6 +544,9 @@
                        (append (emit-static-link-traversal depth)
                                (list '(movq (offset -8 %r11) %r11)
                                      (list 'movq (list 'offset offset '%r11) reg))))
+                      (#f
+                       (let ((slot-lbl (register-global-variable! sym ctx)))
+                         (list (list 'movq (list 'offset (string-append (symbol->string slot-lbl) "_slot") '%rip) reg))))
                       (b
                        (error "atom->lir: unbound variable or wrong type" sym b))))
                    (('Int val)
@@ -1276,6 +1278,7 @@
           ((eq? tag 'Program)
            (match expr
              (('Program bindings body lifted-procedures)
+              (codegen-context-set-defined-globals! ctx (map car bindings))
               (let* ((mutated (collect-mutated-vars expr (map car bindings)))
                      (top-level-procs
                       (letrec ((collect-setvars

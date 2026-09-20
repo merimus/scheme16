@@ -46,6 +46,8 @@ build-dir:
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic build/runtime.o build/stage2.s -o .bin/scheme16 -ldl -lm
 	@echo "=== Initialized .bin/scheme16 successfully ==="
 
+STDLIB_SOURCES := $(shell find src/scheme src/srfi -type f \( -name "*.scm" -o -name "*.sld" \)) src/scheme16/context.scm src/scheme16/ast-utils.scm
+
 # 1. Fast Incremental Development Targets (~1.5s build + tests)
 build/stage-dev.s: $(COMPILER_SOURCES) | .bin/scheme16 build-dir
 	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) .bin/scheme16 src/compile.scm > $@.tmp && mv $@.tmp $@
@@ -53,7 +55,17 @@ build/stage-dev.s: $(COMPILER_SOURCES) | .bin/scheme16 build-dir
 build/stage-dev: build/runtime.o build/stage-dev.s
 	$(CC) $(CFLAGS) -O2 -fno-omit-frame-pointer -no-pie -rdynamic $^ -o $@ -ldl -lm
 
-dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o
+build/stdlib/libscheme16_stdlib.a: $(STDLIB_SOURCES) | build/stage-dev build/runtime_standalone.o
+	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) CC=$(CC) ./tools/build_stdlib.sh ./build/stage-dev
+
+stdlib: build/stdlib/libscheme16_stdlib.a
+
+stage-dev-inc: build/stage-dev-inc
+
+build/stage-dev-inc: $(COMPILER_SOURCES) | .bin/scheme16 build/runtime.o build/stdlib/libscheme16_stdlib.a
+	CC=$(CC) ./tools/build_incremental.sh .bin/scheme16
+
+dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o build/stdlib/libscheme16_stdlib.a
 	@echo "--- Running Fast Dev E2E Test Suite ---"
 	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) COMPILER=./build/stage-dev ./tests/run-e2e.sh
 	@echo "--- Running Flonum Unboxing Unit & Stress Tests ---"
@@ -73,6 +85,8 @@ dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o
 	SCHEME16_GC_VALIDATE=1 SCHEME16_GC_POISON=1 ./build/test-ffi
 	@echo "--- Running Native x86-64 Assembler & ELF64 Object Emitter Tests ---"
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-native-assembler.sh
+	@echo "--- Running Separate Compilation (.o + .s16i) Tests ---"
+	CC=$(CC) ./tests/test-separate-compilation.sh ./build/stage-dev
 
 build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
 	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@

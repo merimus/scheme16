@@ -68,10 +68,28 @@ typedef struct {
 } sm_cache_slot_t;
 static __thread sm_cache_slot_t sm_cache[SM_CACHE_SIZE];
 
-const char* get_procedure_debug_name(void* ret_addr) {
-    if (&scheme_debug_symbols_count == NULL || scheme_debug_symbols_count == 0) {
-        return NULL;
+static scheme_rt_mutex_t debug_sym_mutex = SCHEME_RT_MUTEX_INITIALIZER;
+
+void scheme_register_module_debug_symbols(const scheme_debug_symbol_entry_t* syms, uint64_t count) EXCLUDES(debug_sym_mutex) {
+    if (!syms || count == 0) return;
+    init_stackmap_index_if_needed();
+    scheme_rt_mutex_lock(&debug_sym_mutex);
+    uint64_t old_count = sorted_debug_symbol_count;
+    uint64_t new_count = old_count + count;
+    const scheme_debug_symbol_entry_t** new_ptrs =
+        (const scheme_debug_symbol_entry_t**)realloc(sorted_debug_symbol_ptrs, new_count * sizeof(scheme_debug_symbol_entry_t*));
+    if (new_ptrs) {
+        for (uint64_t i = 0; i < count; i++) {
+            new_ptrs[old_count + i] = &syms[i];
+        }
+        qsort(new_ptrs, new_count, sizeof(scheme_debug_symbol_entry_t*), compare_debug_symbol_ptrs);
+        sorted_debug_symbol_ptrs = new_ptrs;
+        sorted_debug_symbol_count = new_count;
     }
+    scheme_rt_mutex_unlock(&debug_sym_mutex);
+}
+
+const char* get_procedure_debug_name(void* ret_addr) {
     init_stackmap_index_if_needed();
     uintptr_t target_ip = (uintptr_t)ret_addr;
     if (sorted_debug_symbol_ptrs && sorted_debug_symbol_count > 0) {

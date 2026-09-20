@@ -151,14 +151,17 @@
     ;; ========================================================================
     ;; 3. Build .debug_info Section
     ;; ========================================================================
-    (define (build-debug-info-section primary-filename all-subprograms asm-ctx text-size)
-      (let ((buf (make-asm-buf 1024))
+    (define (build-debug-info-section primary-filename all-subprograms asm-ctx text-size entry-lbl)
+      (let ((buf (make-asm-buf 4096))
             (relocs '()))
-        ;; Reserve 4 bytes for unit_length (we will patch it at the end)
+        ;; Length placeholder (u32 at offset 0)
         (asm-buf-emit-u32! buf 0)
-        (asm-buf-emit-u16! buf 5) ;; DWARF version 5
-        (asm-buf-emit-u8! buf 1)  ;; DW_UT_compile
-        (asm-buf-emit-u8! buf 8)  ;; address_size = 8
+        ;; DWARF version 5
+        (asm-buf-emit-u16! buf 5)
+        ;; Unit type: DW_UT_compile (0x01)
+        (asm-buf-emit-u8! buf 1)
+        ;; Address size: 8 bytes
+        (asm-buf-emit-u8! buf 8)
         ;; debug_abbrev_offset (R_X86_64_32 to .debug_abbrev)
         (let ((abbrev-off-pos (asm-buf-pos buf)))
           (asm-buf-emit-u32! buf 0)
@@ -169,10 +172,10 @@
         (asm-buf-emit-asciz! buf "Scheme16 1.0 (R7RS-Small Native Compiler)")
         (asm-buf-emit-u16! buf #x000c) ;; DW_LANG_Scheme
         (asm-buf-emit-asciz! buf primary-filename)
-        ;; DW_AT_low_pc (R_X86_64_64 to scheme_entry)
+        ;; DW_AT_low_pc (R_X86_64_64 to entry-lbl)
         (let ((cu-low-pos (asm-buf-pos buf)))
           (asm-buf-emit-u64! buf 0)
-          (set! relocs (cons (list cu-low-pos "scheme_entry" 'R_X86_64_64 0) relocs)))
+          (set! relocs (cons (list cu-low-pos entry-lbl 'R_X86_64_64 0) relocs)))
         ;; DW_AT_high_pc (text-size)
         (asm-buf-emit-u64! buf text-size)
         ;; DW_AT_stmt_list (R_X86_64_32 to .debug_line)
@@ -256,7 +259,7 @@
     ;; ========================================================================
     ;; 4. Build .debug_line Section (DWARF 5 Line Number Program)
     ;; ========================================================================
-    (define (build-debug-line-section primary-filename files locs text-size)
+    (define (build-debug-line-section primary-filename files locs text-size entry-lbl)
       (let ((buf (make-asm-buf 512))
             (relocs '()))
         ;; Reserve 4 bytes for unit_length
@@ -309,13 +312,13 @@
             (asm-buf-patch-s32! buf hdr-len-pos (- (asm-buf-pos buf) hdr-start))
 
             ;; Emit Line Number Program Bytecode:
-            ;; 1. DW_LNE_set_address to scheme_entry (.text start)
+            ;; 1. DW_LNE_set_address to entry-lbl (.text start)
             (asm-buf-emit-u8! buf 0) ;; extended opcode prefix
             (asm-buf-emit-uleb128! buf 9) ;; length = 1 + 8
             (asm-buf-emit-u8! buf 2) ;; DW_LNE_set_address
             (let ((addr-pos (asm-buf-pos buf)))
               (asm-buf-emit-u64! buf 0)
-              (set! relocs (cons (list addr-pos "scheme_entry" 'R_X86_64_64 0) relocs)))
+              (set! relocs (cons (list addr-pos entry-lbl 'R_X86_64_64 0) relocs)))
 
             ;; 2. Walk sorted/reversed locs: (offset file-id line col)
             (let ((ordered-locs (reverse locs)))
@@ -368,6 +371,12 @@
     ;; Master entry point: returns (list eh-frame-bv eh-frame-relocs debug-abbrev-bv debug-info-bv debug-info-relocs debug-line-bv debug-line-relocs)
     (define (build-dwarf5-and-eh-frame-sections ctx opt-source-file subprograms asm-ctx text-size)
       (let* ((files (codegen-context-files-val ctx))
+             (mod-prefix (codegen-context-module-prefix-val ctx))
+             (entry-lbl (if mod-prefix
+                            (string-append "scheme_module_init__" (symbol->string mod-prefix))
+                            "scheme_entry"))
+             (entry-sym (string->symbol entry-lbl))
+             (end-entry-sym (string->symbol (string-append ".Lend_" entry-lbl)))
              (primary-filename (cond
                                  ((and (string? opt-source-file) (not (string=? opt-source-file "")))
                                   opt-source-file)
@@ -379,12 +388,12 @@
              (primary-file-id (if (and (string? opt-source-file) (not (string=? opt-source-file "")))
                                   1
                                   (if (null? files) 1 (cdar (reverse files)))))
-             (all-subprograms (cons (list "scheme_entry" primary-file-id 1 'scheme_entry '.Lend_scheme_entry '() #f)
+             (all-subprograms (cons (list entry-lbl primary-file-id 1 entry-sym end-entry-sym '() #f)
                                     subprograms))
              (eh-res (build-eh-frame-section all-subprograms asm-ctx text-size))
              (abbrev-bv (build-debug-abbrev-section))
-             (info-res (build-debug-info-section primary-filename all-subprograms asm-ctx text-size))
-             (line-res (build-debug-line-section primary-filename files (asm-context-locs asm-ctx) text-size)))
+             (info-res (build-debug-info-section primary-filename all-subprograms asm-ctx text-size entry-lbl))
+             (line-res (build-debug-line-section primary-filename files (asm-context-locs asm-ctx) text-size entry-lbl)))
         (list (car eh-res) (cdr eh-res)
               abbrev-bv
               (car info-res) (cdr info-res)

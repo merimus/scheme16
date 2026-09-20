@@ -117,6 +117,23 @@ static void release_dynamic_so_slot(int slot) EXCLUDES(jit_slot_mutex) {
     scheme_rt_mutex_unlock(&jit_slot_mutex);
 }
 
+void scheme_register_static_module(const scheme_module_descriptor_t* mod) EXCLUDES(jit_slot_mutex) {
+    if (!mod) return;
+    int slot = acquire_dynamic_so_slot();
+    if (slot >= 0 && slot < MAX_DYNAMIC_SO) {
+        __atomic_store_n(&dynamic_so_text_start[slot], mod->text_start, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_text_end[slot], mod->text_end, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_sorted[slot], 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_stackmaps[slot], mod->stackmaps, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_closure_maps[slot], mod->closure_maps, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_global_roots[slot], mod->global_roots, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&dynamic_so_epoch, 1, __ATOMIC_SEQ_CST);
+    }
+    if (mod->debug_symbols && mod->debug_symbols_count > 0) {
+        scheme_register_module_debug_symbols(mod->debug_symbols, mod->debug_symbols_count);
+    }
+}
+
 static int evacuate_jit_arena_value(intptr_t* slot_ptr, uint8_t* arena_start, uint8_t* arena_end, int depth) REQUIRES(thread_table_mutex) {
     if (depth > 64) return 0;
     int has_closure = 0;

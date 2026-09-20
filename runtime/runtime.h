@@ -292,6 +292,20 @@ typedef struct {
     const char* orig_name;
 } scheme_debug_symbol_entry_t;
 
+typedef struct {
+    const char* module_name;
+    uint64_t* stackmaps;
+    uint64_t* closure_maps;
+    intptr_t** global_roots;
+    const scheme_debug_symbol_entry_t* debug_symbols;
+    uint64_t debug_symbols_count;
+    void* text_start;
+    void* text_end;
+} scheme_module_descriptor_t;
+
+void scheme_register_static_module(const scheme_module_descriptor_t* mod);
+void scheme_register_module_debug_symbols(const scheme_debug_symbol_entry_t* syms, uint64_t count);
+
 typedef struct ProfSampleNode {
     const char* proc_name;
     uint64_t count;

@@ -78,22 +78,68 @@
                             (car defined-syms-box)))))
 
         ;; Pre-process allocation sites to intern their strings in ctx
-        (let ((sites-assembly-data
-               (map (lambda (site)
-                      (let ((id (car site))
-                            (proc-sym (if (and (pair? (cdr site)) (symbol? (cadr site))) (cadr site) 'scheme_entry))
-                            (type-sym (if (symbol? (cddr site)) (cddr site) 'unknown)))
-                        (let ((proc-lbl (codegen-context-intern-string! ctx (symbol->string proc-sym)))
-                              (type-lbl (codegen-context-intern-string! ctx (symbol->string type-sym))))
-                          (list id proc-lbl type-lbl))))
-                    (codegen-context-allocation-sites-val ctx))))
+        (let* ((mod-prefix (codegen-context-module-prefix-val ctx))
+               (separate? (codegen-context-separate-mode? ctx))
+               (defined-globals (codegen-context-defined-globals-val ctx))
+               (imported-prefixes (codegen-context-imported-prefixes-val ctx))
+               (external-imported-global?
+                (lambda (sym)
+                  (if (memq sym defined-globals)
+                      #f
+                      (let ((s (symbol->string sym)))
+                        (or (let loop ((imps imported-prefixes))
+                              (if (null? imps)
+                                  #f
+                                  (let* ((imp-str (symbol->string (car imps)))
+                                         (p (string-append imp-str "_"))
+                                         (plen (string-length p)))
+                                    (if (and (>= (string-length s) plen)
+                                             (string=? (substring s 0 plen) p))
+                                        #t
+                                        (loop (cdr imps))))))
+                            (and (memq 'lib_scheme_base imported-prefixes)
+                                 (memq sym '(+ - * = < > <= >= string-append append error collect-garbage file-exists? delete-file))))))))
+               (local-globals (if separate?
+                                  (let loop ((lst (codegen-context-globals-val ctx)) (acc '()))
+                                    (if (null? lst)
+                                        (reverse acc)
+                                        (if (not (external-imported-global? (caar lst)))
+                                            (loop (cdr lst) (cons (car lst) acc))
+                                            (loop (cdr lst) acc))))
+                                  (codegen-context-globals-val ctx)))
+               (suffix (if mod-prefix (string-append "__" (symbol->string mod-prefix)) ""))
+               (stackmaps-lbl (string-append "scheme_stackmaps" suffix))
+               (closure-maps-lbl (string-append "scheme_closure_maps" suffix))
+               (init-syms-lbl (string-append "scheme_init_symbols" suffix))
+               (text-start-lbl (string-append ".Lscheme16_text_start" suffix))
+               (text-end-lbl (string-append ".Lscheme16_text_end" suffix))
+               (sym-names-lbl (string-append "symbol_names" suffix))
+               (global-roots-lbl (string-append "scheme_global_roots" suffix))
+               (alloc-sites-lbl (string-append "scheme_allocation_sites" suffix))
+               (alloc-count-lbl (string-append "scheme_allocation_site_count" suffix))
+               (dbg-count-lbl (string-append "scheme_debug_symbols_count" suffix))
+               (dbg-table-lbl (string-append "scheme_debug_symbol_table" suffix))
+               (entry-lbl (if mod-prefix
+                              (string-append "scheme_module_init__" (symbol->string mod-prefix))
+                              "scheme_entry"))
+               (sites-assembly-data
+                (map (lambda (site)
+                       (let ((id (car site))
+                             (proc-sym (if (and (pair? (cdr site)) (symbol? (cadr site))) (cadr site) (string->symbol entry-lbl)))
+                             (type-sym (if (symbol? (cddr site)) (cddr site) 'unknown)))
+                         (let ((proc-lbl (codegen-context-intern-string! ctx (symbol->string proc-sym)))
+                               (type-lbl (codegen-context-intern-string! ctx (symbol->string type-sym))))
+                           (list id proc-lbl type-lbl))))
+                     (codegen-context-allocation-sites-val ctx))))
 
           ;; ==================================================================
           ;; 1. Encode .text Section
           ;; ==================================================================
+          (when (not mod-prefix)
+            (encode-x86-64-insn! text-buf text-ctx (list 'label (string->symbol text-start-lbl))))
           (for-each
             (lambda (insn) (encode-x86-64-insn! text-buf text-ctx insn))
-            (build-scheme-entry-assembly main-word-count main-assembly))
+            (build-scheme-entry-assembly main-word-count main-assembly ctx))
 
           ;; Encode all compiled lambda procedures
           (for-each
@@ -101,7 +147,7 @@
             all-lambdas-assembly)
 
           ;; Encode scheme_init_symbols procedure
-          (encode-x86-64-insn! text-buf text-ctx '(label scheme_init_symbols))
+          (encode-x86-64-insn! text-buf text-ctx (list 'label (string->symbol init-syms-lbl)))
           (encode-x86-64-insn! text-buf text-ctx '(pushq %rbp))
           (encode-x86-64-insn! text-buf text-ctx '(movq %rsp %rbp))
           (for-each
@@ -122,7 +168,8 @@
           (encode-x86-64-insn! text-buf text-ctx '(movq %rbp %rsp))
           (encode-x86-64-insn! text-buf text-ctx '(popq %rbp))
           (encode-x86-64-insn! text-buf text-ctx '(ret))
-          (encode-x86-64-insn! text-buf text-ctx '(label .Lend_scheme_init_symbols))
+          (encode-x86-64-insn! text-buf text-ctx (list 'label (string->symbol (string-append ".Lend_" init-syms-lbl))))
+          (encode-x86-64-insn! text-buf text-ctx (list 'label (string->symbol text-end-lbl)))
 
           ;; Resolve local branches in .text
           (resolve-local-branches! text-buf text-ctx)
@@ -133,11 +180,11 @@
               (let* ((sym (car lbl-pair))
                      (off (cdr lbl-pair))
                      (sym-str (symbol->string sym))
-                     (is-entry? (string=? sym-str "scheme_entry"))
-                     (is-init?  (string=? sym-str "scheme_init_symbols"))
+                     (is-entry? (string=? sym-str entry-lbl))
+                     (is-init?  (string=? sym-str init-syms-lbl))
                      (is-proc?  (memq sym debug-proc-labels))
                      (is-func?  (or is-entry? is-init? is-proc?)))
-                (register-sym! sym-str 1 off (or is-entry? is-proc?) (if is-func? 2 0))))
+                (register-sym! sym-str 1 off (or is-entry? (and (not separate?) is-proc?)) (if is-func? 2 0))))
             (asm-context-labels text-ctx))
 
           ;; Also register human-readable procedure symbols from subprograms (e.g. inner-step, outer-step) as local symbols
@@ -150,6 +197,7 @@
                        (start-off (asm-context-lookup-label text-ctx lbl))
                        (end-off (asm-context-lookup-label text-ctx end-lbl)))
                   (if (and start-off
+                           (not (string=? proc-name entry-lbl))
                            (not (string=? proc-name "scheme_entry"))
                            (not (string=? proc-name "lambda"))
                            (not (member proc-name seen-names)))
@@ -164,7 +212,7 @@
           ;; ==================================================================
           ;; 2a. scheme_stackmaps in .rodata
           (asm-buf-align! rodata-buf 8)
-          (register-sym! "scheme_stackmaps" 2 (asm-buf-pos rodata-buf) #t 1)
+          (register-sym! stackmaps-lbl 2 (asm-buf-pos rodata-buf) (not mod-prefix) 1)
           (asm-buf-emit-u64! rodata-buf (length (codegen-context-stackmaps-val ctx)))
           (for-each
             (lambda (sm)
@@ -182,7 +230,7 @@
           (let ((fv-strings-box (cons '() '()))
                 (fv-arrays-box (cons '() '())))
             (asm-buf-align! data-buf 8)
-            (register-sym! "scheme_closure_maps" 3 (asm-buf-pos data-buf) #t 1)
+            (register-sym! closure-maps-lbl 3 (asm-buf-pos data-buf) (not mod-prefix) 1)
             (asm-buf-emit-u64! data-buf (length (codegen-context-closure-metadata-val ctx)))
             (for-each
               (lambda (cm)
@@ -221,7 +269,7 @@
 
           ;; 2c. symbol_names in .rodata
           (asm-buf-align! rodata-buf 8)
-          (register-sym! "symbol_names" 2 (asm-buf-pos rodata-buf) #t 1)
+          (register-sym! sym-names-lbl 2 (asm-buf-pos rodata-buf) (not mod-prefix) 1)
           (if (null? (codegen-context-symbols-val ctx))
               (asm-buf-emit-u64! rodata-buf 0)
               (let ((sym-labels (reverse (codegen-context-symbols-val ctx))))
@@ -247,23 +295,32 @@
                 (asm-buf-emit-u64! data-buf 0)))
             (codegen-context-symbols-val ctx))
 
-          (for-each
-            (lambda (pair)
-              (let ((lbl (cdr pair)))
-                (asm-buf-align! data-buf 8)
-                (register-sym! (string-append (symbol->string lbl) "_slot") 3 (asm-buf-pos data-buf) #f 1)
-                (asm-buf-emit-u64! data-buf val-void)))
-            (codegen-context-globals-val ctx))
+          (let ((mod-pstr-prefix (if mod-prefix (string-append (symbol->string mod-prefix) "_") #f)))
+            (for-each
+              (lambda (pair)
+                (let* ((sym-str (symbol->string (car pair)))
+                       (lbl (cdr pair))
+                       (export-slot? (and mod-pstr-prefix
+                                          (or (and (>= (string-length sym-str) (string-length mod-pstr-prefix))
+                                                   (string=? (substring sym-str 0 (string-length mod-pstr-prefix))
+                                                             mod-pstr-prefix))
+                                              (and (string=? mod-pstr-prefix "lib_scheme_base_")
+                                                   (not (and (>= (string-length sym-str) 4)
+                                                             (string=? (substring sym-str 0 4) "g16_"))))))))
+                  (asm-buf-align! data-buf 8)
+                  (register-sym! (string-append (symbol->string lbl) "_slot") 3 (asm-buf-pos data-buf) export-slot? 1)
+                  (asm-buf-emit-u64! data-buf val-void)))
+              local-globals))
 
           ;; 2e. scheme_global_roots in .data
           (asm-buf-align! data-buf 8)
-          (register-sym! "scheme_global_roots" 3 (asm-buf-pos data-buf) #t 1)
-          (asm-buf-emit-u64! data-buf (length (codegen-context-globals-val ctx)))
+          (register-sym! global-roots-lbl 3 (asm-buf-pos data-buf) (not mod-prefix) 1)
+          (asm-buf-emit-u64! data-buf (length local-globals))
           (for-each
             (lambda (pair)
               (let ((lbl (cdr pair)))
                 (emit-reloc-quad! data-buf data-relocs-box (string-append (symbol->string lbl) "_slot"))))
-            (codegen-context-globals-val ctx))
+            local-globals)
 
           ;; 2f. static closures in .data
           (for-each
@@ -304,7 +361,7 @@
 
           ;; 2i. scheme_allocation_sites in .rodata
           (asm-buf-align! rodata-buf 8)
-          (register-sym! "scheme_allocation_sites" 2 (asm-buf-pos rodata-buf) #t 1)
+          (register-sym! alloc-sites-lbl 2 (asm-buf-pos rodata-buf) (not mod-prefix) 1)
           (for-each
             (lambda (site-data)
               (let ((id (car site-data))
@@ -316,19 +373,19 @@
                 (emit-reloc-quad! rodata-buf rodata-relocs-box (symbol->string type-lbl))))
             sites-assembly-data)
           (asm-buf-align! rodata-buf 4)
-          (register-sym! "scheme_allocation_site_count" 2 (asm-buf-pos rodata-buf) #t 1)
+          (register-sym! alloc-count-lbl 2 (asm-buf-pos rodata-buf) (not mod-prefix) 1)
           (asm-buf-emit-u32! rodata-buf (length (codegen-context-allocation-sites-val ctx)))
 
           ;; 2j. scheme_debug_symbols_count and scheme_debug_symbol_table in .rodata
           (asm-buf-align! rodata-buf 8)
-          (register-sym! "scheme_debug_symbols_count" 2 (asm-buf-pos rodata-buf) #t 1)
+          (register-sym! dbg-count-lbl 2 (asm-buf-pos rodata-buf) (not mod-prefix) 1)
           (asm-buf-emit-u64! rodata-buf (+ 1 (length debug-proc-labels)))
-          (register-sym! "scheme_debug_symbol_table" 2 (asm-buf-pos rodata-buf) #t 1)
+          (register-sym! dbg-table-lbl 2 (asm-buf-pos rodata-buf) (not mod-prefix) 1)
           (let ((dbg-scheme-entry-lbl (symbol->string (gensym)))
                 (dbg-entries (map (lambda (lbl)
                                     (list lbl (symbol->string (gensym)) (get-symbol-lineage lbl)))
                                   debug-proc-labels)))
-            (emit-reloc-quad! rodata-buf rodata-relocs-box "scheme_entry")
+            (emit-reloc-quad! rodata-buf rodata-relocs-box entry-lbl)
             (emit-reloc-quad! rodata-buf rodata-relocs-box dbg-scheme-entry-lbl)
             (for-each
               (lambda (e)
@@ -336,12 +393,33 @@
                 (emit-reloc-quad! rodata-buf rodata-relocs-box (cadr e)))
               dbg-entries)
             (register-sym! dbg-scheme-entry-lbl 2 (asm-buf-pos rodata-buf) #f 1)
-            (asm-buf-emit-asciz! rodata-buf "scheme_entry")
+            (asm-buf-emit-asciz! rodata-buf entry-lbl)
             (for-each
               (lambda (e)
                 (register-sym! (cadr e) 2 (asm-buf-pos rodata-buf) #f 1)
                 (asm-buf-emit-asciz! rodata-buf (caddr e)))
               dbg-entries))
+
+          ;; 2k. If compiling a separate library module, emit scheme_module_done and scheme_module_desc
+          (when mod-prefix
+            (let* ((pstr (symbol->string mod-prefix))
+                   (done-lbl (string-append "scheme_module_done__" pstr))
+                   (desc-lbl (string-append "scheme_module_desc__" pstr))
+                   (mod-name-lbl (string-append ".Lmod_name__" pstr)))
+              (asm-buf-align! data-buf 8)
+              (register-sym! done-lbl 3 (asm-buf-pos data-buf) #f 1)
+              (asm-buf-emit-u64! data-buf 0)
+              (register-sym! desc-lbl 3 (asm-buf-pos data-buf) #f 1)
+              (emit-reloc-quad! data-buf data-relocs-box mod-name-lbl)
+              (emit-reloc-quad! data-buf data-relocs-box stackmaps-lbl)
+              (emit-reloc-quad! data-buf data-relocs-box closure-maps-lbl)
+              (emit-reloc-quad! data-buf data-relocs-box global-roots-lbl)
+              (emit-reloc-quad! data-buf data-relocs-box dbg-table-lbl)
+              (asm-buf-emit-u64! data-buf (+ 1 (length debug-proc-labels)))
+              (emit-reloc-quad! data-buf data-relocs-box text-start-lbl)
+              (emit-reloc-quad! data-buf data-relocs-box text-end-lbl)
+              (register-sym! mod-name-lbl 2 (asm-buf-pos rodata-buf) #f 1)
+              (asm-buf-emit-asciz! rodata-buf pstr)))
 
           ;; Return in-memory assembled module components
           (let ((text-bv (asm-buf->bytevector text-buf))

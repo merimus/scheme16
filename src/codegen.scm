@@ -53,10 +53,19 @@
              (opt-emit-obj (if (and (pair? opt-args) (pair? (cdr opt-args)) (pair? (cddr opt-args)))
                                (caddr opt-args)
                                #f))
+             (opt-mod-prefix (if (and (pair? opt-args) (pair? (cdr opt-args)) (pair? (cddr opt-args)) (pair? (cdddr opt-args)))
+                                 (cadddr opt-args)
+                                 #f))
+             (opt-imported-prefixes (if (and (pair? opt-args) (pair? (cdr opt-args)) (pair? (cddr opt-args)) (pair? (cdddr opt-args)) (pair? (cddddr opt-args)))
+                                        (car (cddddr opt-args))
+                                        '()))
              (main-depth (quotient (- 0 (max-stack-depth ast 0 '())) 8))
              (main-word-count (let ((w (max 4 (+ 2 main-depth))))
                                 (if (= (remainder w 2) 0) w (+ w 1))))
              (ctx (make-new-codegen-context main-word-count opt-source-file))
+             (_ (begin
+                  (codegen-context-set-module-prefix! ctx opt-mod-prefix)
+                  (codegen-context-set-imported-prefixes! ctx opt-imported-prefixes)))
              (parent-lowered-mappings-box (codegen-context-parent-cell ctx))
              (global-lowered-mappings-box (list (make-hash-table eq?))))
 
@@ -191,11 +200,15 @@
                     ;; 3. Emit main .text section
                     (reset-emitted-dwarf-files!)
 
-                    (display ".globl scheme_entry\n" port)
-                    (display ".globl scheme_stackmaps\n" port)
-                    (display ".globl scheme_closure_maps\n" port)
+                    (if opt-mod-prefix
+                        (display (string-append ".globl scheme_module_init__" (symbol->string opt-mod-prefix) "\n") port)
+                        (begin
+                          (display ".globl scheme_entry\n" port)
+                          (display ".globl scheme_stackmaps\n" port)
+                          (display ".globl scheme_closure_maps\n" port)))
                     (display ".section .text\n" port)
-                    (display ".Lscheme16_text_start:\n" port)
+                    (when (not opt-mod-prefix)
+                      (display ".Lscheme16_text_start:\n" port))
                     (let* ((files (codegen-context-files-val ctx))
                            (p-filename (cond
                                          ((and (string? opt-source-file) (not (string=? opt-source-file "")))
@@ -217,10 +230,12 @@
                       (display "    .loc " port)
                       (display p-file-id port)
                       (display " 1 0\n" port))
-                    (display "    .type scheme_entry, @function\n" port)
+                    (if opt-mod-prefix
+                        (display (string-append "    .type scheme_module_init__" (symbol->string opt-mod-prefix) ", @function\n") port)
+                        (display "    .type scheme_entry, @function\n" port))
 
                     ;; Write main procedure entry, frame setup, body, and epilogue
-                    (emit-instructions (build-scheme-entry-assembly main-word-count main-assembly) port)
+                    (emit-instructions (build-scheme-entry-assembly main-word-count main-assembly ctx) port)
 
                     ;; Print all procedures assembly
                     (emit-instructions all-lambdas-assembly port)

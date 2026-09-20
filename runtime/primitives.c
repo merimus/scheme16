@@ -791,11 +791,21 @@ intptr_t scheme_delete_file(intptr_t filename_ptr) {
     return SCHEME_FALSE_VAL;
 }
 
+static char gensym_prefix[64] = "g";
+
+void scheme_set_gensym_namespace(const char* prefix) {
+    if (prefix && prefix[0] != '\0') {
+        snprintf(gensym_prefix, sizeof(gensym_prefix), "g16_%s_", prefix);
+    } else {
+        strcpy(gensym_prefix, "g");
+    }
+}
+
 intptr_t scheme_gensym(void) {
     static int gensym_counter = 0;
     int id = __atomic_fetch_add(&gensym_counter, 1, __ATOMIC_RELAXED);
-    char buf[64];
-    sprintf(buf, "g%d", id);
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%s%d", gensym_prefix, id);
     return get_symbol(buf);
 }
 

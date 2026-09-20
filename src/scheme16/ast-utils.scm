@@ -3,6 +3,7 @@
           ast-leaf-tag?
           remove-duplicates
           lambda-free-vars
+          scheme-symbol->abi-label
 
           ;; Lambda
           make-ast-lambda
@@ -714,4 +715,32 @@
              (scan (cdr node)))))
         (scan ast)
         (remove-duplicates all-jp-fvs)))
+
+    (define (hex-digit n)
+      (if (< n 10)
+          (integer->char (+ 48 n))
+          (integer->char (+ 55 n))))
+
+    (define (scheme-symbol->abi-label sym)
+      (let* ((str (symbol->string sym))
+             (len (string-length str)))
+        (let loop ((i 0) (acc '(#\_ #\G #\6 #\1 #\S)))
+          (if (>= i len)
+              (string->symbol (list->string (reverse acc)))
+              (let* ((ch (string-ref str i))
+                     (code (char->integer ch)))
+                (cond
+                  ((or (and (>= code 48) (<= code 57))
+                       (and (>= code 65) (<= code 90))
+                       (and (>= code 97) (<= code 122)))
+                   (loop (+ i 1) (cons ch acc)))
+                  ((= code 95) ;; '_' -> '__'
+                   (loop (+ i 1) (cons #\_ (cons #\_ acc))))
+                  (else
+                   (let ((hi (quotient code 16))
+                         (lo (remainder code 16)))
+                     (loop (+ i 1)
+                           (cons (hex-digit lo)
+                                 (cons (hex-digit hi)
+                                       (cons #\_ acc))))))))))))
   ))

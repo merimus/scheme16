@@ -1,5 +1,5 @@
 (define-library (scheme16 compat)
-  (export string-ref-int code->string read-file gensym flonum? flonum->string flonum->integer
+  (export string-ref-int code->string read-file gensym set-gensym-namespace! gensym-namespace flonum? flonum->string flonum->integer
           %and %or %xor %not %ashift %bytevector-slice->string %symbol-hash
           %string-append-multi %bytevector-copy! %jit-execute-module
           get-symbol-lineage register-symbol-lineage!
@@ -111,18 +111,37 @@
              (loop))))))
 
     (define gensym-counter (cons 0 '()))
+    (define gensym-namespace-sym (cons #f '()))
+    (define gensym-namespace-prefix (cons "g16_" '()))
+    (define (gensym-namespace)
+      (car gensym-namespace-sym))
+    (define (set-gensym-namespace! ns)
+      (let ((raw-str (cond
+                       ((not ns) "")
+                       ((symbol? ns) (symbol->string ns))
+                       ((string? ns) ns)
+                       (else ""))))
+        (set-car! gensym-namespace-sym (if (string? ns) (string->symbol ns) ns))
+        (set-car! gensym-namespace-prefix
+                  (if (string=? raw-str "")
+                      "g16_"
+                      (string-append "g16_" raw-str "_")))
+        (cond-expand
+          (gauche #f)
+          (else
+           (%foreign-call "scheme_set_gensym_namespace" '(string) 'void raw-str)))))
     (define (gensym . opt-prefix)
       (let ((sym
              (cond-expand
                (gauche
                 (let* ((c (car gensym-counter))
                        (_ (set-car! gensym-counter (+ c 1))))
-                  (string->symbol (string-append "g16_" (number->string c)))))
+                  (string->symbol (string-append (car gensym-namespace-prefix) (number->string c)))))
                (else
                 (sys-mutex-lock! compat-mutex)
                 (let* ((c (car gensym-counter))
                        (_ (set-car! gensym-counter (+ c 1)))
-                       (s (string->symbol (string-append "g16_" (number->string c)))))
+                       (s (string->symbol (string-append (car gensym-namespace-prefix) (number->string c)))))
                   (sys-mutex-unlock! compat-mutex)
                   s)))))
         (if (not (null? opt-prefix))

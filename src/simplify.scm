@@ -1,5 +1,8 @@
 (define-library (simplify)
-  (export simplify-ast alpha-convert)
+  (export simplify-ast alpha-convert
+          set-external-inline-env!
+          set-precompiled-scheme-base!
+          extract-interface-inline-defs)
   (import (scheme base)
           (scheme cxr)
           (scheme write)

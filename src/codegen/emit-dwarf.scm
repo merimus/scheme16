@@ -23,7 +23,13 @@
                                   (if (null? files)
                                       1
                                       (cdar (reverse files)))))
-             (all-subprograms (cons (list "scheme_entry" primary-file-id 1 'scheme_entry '.Lend_scheme_entry '() #f)
+             (mod-prefix (codegen-context-module-prefix-val ctx))
+             (entry-lbl (if mod-prefix
+                            (string-append "scheme_module_init__" (symbol->string mod-prefix))
+                            "scheme_entry"))
+             (entry-sym (string->symbol entry-lbl))
+             (end-entry-sym (string->symbol (string-append ".Lend_" entry-lbl)))
+             (all-subprograms (cons (list entry-lbl primary-file-id 1 entry-sym end-entry-sym '() #f)
                                     subprograms)))
 
         (display ".section .debug_line,\"\",@progbits\n" port)
@@ -100,8 +106,12 @@
         (emit-asciz "Scheme16 1.0 (R7RS-Small Native Compiler)" port)
         (display "    .short 0x000c\n" port) ; DW_LANG_Scheme
         (emit-asciz primary-filename port)
-        (display "    .quad .Lscheme16_text_start\n" port)
-        (display "    .quad .Lscheme16_text_end - .Lscheme16_text_start\n" port)
+        (let* ((mod-prefix (codegen-context-module-prefix-val ctx))
+               (suffix (if mod-prefix (string-append "__" (symbol->string mod-prefix)) ""))
+               (t-start (string-append ".Lscheme16_text_start" suffix))
+               (t-end (string-append ".Lscheme16_text_end" suffix)))
+          (display (string-append "    .quad " t-start "\n") port)
+          (display (string-append "    .quad " t-end " - " t-start "\n") port))
         (display "    .long .Ldebug_line0\n" port)        ; DW_AT_stmt_list
 
         ;; Base type scheme_val

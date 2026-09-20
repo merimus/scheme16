@@ -215,7 +215,9 @@
                      (loop (car globals-list)))))
           (if lbl
               lbl
-              (let ((new-lbl (gensym)))
+              (let ((new-lbl (if (codegen-context-separate-mode? ctx)
+                                 (scheme-symbol->abi-label sym)
+                                 (gensym))))
                 (set-car! globals-list (cons (cons sym new-lbl) (car globals-list)))
                 new-lbl)))))
 

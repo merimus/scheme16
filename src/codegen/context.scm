@@ -45,6 +45,14 @@
           codegen-context-files-list
           codegen-context-files-list-set!
           codegen-context-files-val
+          codegen-context-module-info
+          codegen-context-module-prefix-val
+          codegen-context-set-module-prefix!
+          codegen-context-imported-prefixes-val
+          codegen-context-set-imported-prefixes!
+          codegen-context-defined-globals-val
+          codegen-context-set-defined-globals!
+          codegen-context-separate-mode?
           get-allocation-site-id
           get-file-id)
   (import (scheme base)
@@ -52,7 +60,7 @@
           (scheme16 compat))
   (begin
     (define-record-type CodegenContext
-      (make-codegen-context lambdas stackmaps frame-size closure-metadata current-proc asid-generator strings-list flonums-list symbols-list globals-list static-closures-list allocation-sites parent-cell files-list)
+      (make-codegen-context lambdas stackmaps frame-size closure-metadata current-proc asid-generator strings-list flonums-list symbols-list globals-list static-closures-list allocation-sites parent-cell files-list module-info)
       codegen-context?
       (lambdas codegen-context-lambdas codegen-context-lambdas-set!)
       (stackmaps codegen-context-stackmaps codegen-context-stackmaps-set!)
@@ -67,7 +75,8 @@
       (static-closures-list codegen-context-static-closures-list codegen-context-static-closures-list-set!)
       (allocation-sites codegen-context-allocation-sites codegen-context-allocation-sites-set!)
       (parent-cell codegen-context-parent-cell codegen-context-parent-cell-set!)
-      (files-list codegen-context-files-list codegen-context-files-list-set!))
+      (files-list codegen-context-files-list codegen-context-files-list-set!)
+      (module-info codegen-context-module-info codegen-context-module-info-set!))
 
     (define (make-new-codegen-context initial-word-count opt-source-file)
       (let* ((asid-gen (let ((cnt 0)) (lambda (x) (set! cnt (+ cnt 1)) cnt)))
@@ -88,7 +97,8 @@
           (list '())
           (list '())
           (list #f)
-          (list initial-files))))
+          (list initial-files)
+          (vector #f '() '()))))
 
     (define (derive-lambda-codegen-context ctx frame-size-box current-proc-val new-parent-cell)
       (make-codegen-context
@@ -105,7 +115,8 @@
         (codegen-context-static-closures-list ctx)
         (codegen-context-allocation-sites ctx)
         new-parent-cell
-        (codegen-context-files-list ctx)))
+        (codegen-context-files-list ctx)
+        (codegen-context-module-info ctx)))
 
     ;; Value-level getters & mutators
     (define (codegen-context-lambdas-val ctx) (car (codegen-context-lambdas ctx)))
@@ -122,6 +133,15 @@
     (define (codegen-context-allocation-sites-val ctx) (car (codegen-context-allocation-sites ctx)))
     (define (codegen-context-set-parent-cell-val! ctx val) (set-car! (codegen-context-parent-cell ctx) val))
     (define (codegen-context-files-val ctx) (car (codegen-context-files-list ctx)))
+    (define (codegen-context-module-prefix-val ctx) (vector-ref (codegen-context-module-info ctx) 0))
+    (define (codegen-context-set-module-prefix! ctx val) (vector-set! (codegen-context-module-info ctx) 0 val))
+    (define (codegen-context-imported-prefixes-val ctx) (vector-ref (codegen-context-module-info ctx) 1))
+    (define (codegen-context-set-imported-prefixes! ctx val) (vector-set! (codegen-context-module-info ctx) 1 val))
+    (define (codegen-context-defined-globals-val ctx) (vector-ref (codegen-context-module-info ctx) 2))
+    (define (codegen-context-set-defined-globals! ctx val) (vector-set! (codegen-context-module-info ctx) 2 val))
+    (define (codegen-context-separate-mode? ctx)
+      (or (and (codegen-context-module-prefix-val ctx) #t)
+          (not (null? (codegen-context-imported-prefixes-val ctx)))))
 
     (define (codegen-context-intern-string! ctx str)
       (let* ((box (codegen-context-strings-list ctx))

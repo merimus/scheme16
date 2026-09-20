@@ -294,6 +294,12 @@
                    (NullP ,val-expr))))))
 
 (define inline-env '())
+(define external-inline-env '())
+(define (set-external-inline-env! env)
+  (set! external-inline-env env))
+(define precompiled-scheme-base? #f)
+(define (set-precompiled-scheme-base! val)
+  (set! precompiled-scheme-base? val))
 (define active-inlines '())
 (define (get-global-ref-counts)
   (compiler-context-ref-counts (current-compiler-context)))
@@ -430,6 +436,90 @@
          (if (simple-operand? o)
              (loop (cdr vs) (cdr os) (cons (cons v o) substs) remaining-bindings)
              (loop (cdr vs) (cdr os) substs (cons (list v o) remaining-bindings))))))))
+
+(define (free-vars-all-global-visible? ast bound-vars valid-prefixes)
+  (letrec ((has-valid-prefix?
+            (lambda (sym)
+              (let ((s (symbol->string sym)))
+                (let loop ((ps valid-prefixes))
+                  (if (null? ps)
+                      #f
+                      (let* ((p-raw (car ps))
+                             (p (if (symbol? p-raw) (symbol->string p-raw) p-raw))
+                             (p-under (string-append p "_"))
+                             (plen (string-length p-under)))
+                        (if (and (>= (string-length s) plen)
+                                 (string=? (substring s 0 plen) p-under))
+                            #t
+                            (loop (cdr ps)))))))))
+           (rec
+            (lambda (node bvars)
+              (cond
+                ((not (pair? node)) #t)
+                (else
+                 (let ((tag (car node)))
+                   (cond
+                     ((memq tag '(Int Flonum Bool Char Null Void LitSym LitStr)) #t)
+                     ((memq tag '(Quote Lit)) #f)
+                     ((eq? tag 'Var)
+                      (let ((v (cadr node)))
+                        (or (memq v bvars)
+                            (has-valid-prefix? v))))
+                     ((eq? tag 'SetVar)
+                      (let ((v (cadr node)))
+                        (and (memq v bvars)
+                             (rec (caddr node) bvars))))
+                     ((eq? tag 'Lambda)
+                      (rec (ast-lambda-body node) (append (ast-lambda-args node) bvars)))
+                     ((eq? tag 'LambdaRest)
+                      (rec (ast-lambda-rest-body node)
+                           (cons (ast-lambda-rest-rest-arg node)
+                                 (append (ast-lambda-rest-fixed-args node) bvars))))
+                     ((or (eq? tag 'Let) (eq? tag 'Letrec))
+                      (let ((bindings (cadr node))
+                            (body (caddr node))
+                            (new-bvars (append (map car (cadr node)) bvars)))
+                        (and (every (lambda (b)
+                                      (rec (cadr b) (if (eq? tag 'Letrec) new-bvars bvars)))
+                                    bindings)
+                             (rec body new-bvars))))
+                     ((eq? tag 'Begin)
+                      (every (lambda (e) (rec e bvars)) (cadr node)))
+                     ((eq? tag 'App)
+                      (and (rec (cadr node) bvars)
+                           (every (lambda (e) (rec e bvars)) (caddr node))))
+                     (else
+                      (every (lambda (e) (rec e bvars)) (cdr node))))))))))
+    (rec ast bound-vars)))
+
+(define (extract-interface-inline-defs ast exported-internal-syms mod-prefix imported-prefixes)
+  (if (or (not (and (pair? ast) (eq? (car ast) 'Program)))
+          (memq mod-prefix '(lib_scheme_base lib_scheme_cxr)))
+      '()
+      (let* ((bindings (cadr ast))
+             (globals (map car bindings))
+             (mutated-vars (collect-mutated-vars ast globals))
+             (valid-prefixes (if mod-prefix
+                                 (cons mod-prefix imported-prefixes)
+                                 imported-prefixes)))
+        (let loop ((bs bindings) (acc '()))
+          (if (null? bs)
+              (reverse acc)
+              (let* ((b (car bs))
+                     (name (car b))
+                     (val (cadr b)))
+                (if (and (memq name exported-internal-syms)
+                         (not (memq name mutated-vars))
+                         (pair? val)
+                         (eq? (car val) 'Lambda))
+                    (let ((args (ast-lambda-args val))
+                          (body (ast-lambda-body val)))
+                      (if (and (<= (count-nodes body) 12)
+                               (not (contains-var? body name))
+                               (free-vars-all-global-visible? body args valid-prefixes))
+                          (loop (cdr bs) (cons (list name (list 'Lambda args body)) acc))
+                          (loop (cdr bs) acc)))
+                    (loop (cdr bs) acc))))))))
 
 (define (collect-inlinable-procs ast mutated-vars globals)
   (let* ((env-limit (get-environment-variable "SCHEME16_INLINE_LIMIT"))
@@ -1036,15 +1126,22 @@
 
                 ((and (pair? op) (eq? (car op) 'Var) (assq (cadr op) inline-env)
                       (not (memq (cadr op) active-inlines))
-                      (< (length active-inlines) (or (and (get-environment-variable "SCHEME16_INLINE_DEPTH_LIMIT") (string->number (get-environment-variable "SCHEME16_INLINE_DEPTH_LIMIT"))) 3)))
+                      (if (assq (cadr op) external-inline-env)
+                          (null? active-inlines)
+                          (< (length active-inlines) 3)))
                  (let* ((name (cadr op))
                         (lam (cadr (assq name inline-env)))
-                        (saved-active active-inlines)
-                        (res #f))
-                   (set! active-inlines (cons name active-inlines))
-                   (set! res (simplify-rec `(App ,(alpha-convert lam '()) ,operands) type-env))
-                   (set! active-inlines saved-active)
-                   res))
+                        (alam (alpha-convert lam '()))
+                        (vars (cadr alam))
+                        (body (caddr alam)))
+                   (if (= (length vars) (length operands))
+                       (let ((saved-active active-inlines)
+                             (res #f))
+                         (set! active-inlines (cons name active-inlines))
+                         (set! res (simplify-rec (beta-reduce-lambda vars operands body) type-env))
+                         (set! active-inlines saved-active)
+                         res)
+                       (list 'App op operands))))
 
                ((and (pair? op) (eq? (car op) 'Lambda))
                 (let ((vars (cadr op))
@@ -1601,13 +1698,36 @@
          (stmts (car flat))
          (tail (cdr flat))
          (all-items (append stmts (list (cons #f tail))))
+         (mod-ns (gensym-namespace))
+         (mod-prefix-str (if mod-ns (string-append (symbol->string mod-ns) "_") #f))
+         (module-owned-sym?
+          (lambda (sym)
+            (and mod-prefix-str
+                 (symbol? sym)
+                 (let ((s (symbol->string sym))
+                       (plen (string-length mod-prefix-str)))
+                   (or (and (>= (string-length s) plen)
+                            (string=? (substring s 0 plen) mod-prefix-str))
+                       (and (string=? mod-prefix-str "lib_scheme_base_")
+                            (not (and (>= (string-length s) 4)
+                                      (string=? (substring s 0 4) "g16_")))))))))
+         (mod-roots
+          (if mod-prefix-str
+              (fold (lambda (b acc)
+                      (if (module-owned-sym? (car b))
+                          (cons (car b) acc)
+                          acc))
+                    '()
+                    bindings)
+              '()))
          (init-active
           (fold (lambda (item acc)
                   (let ((expr (cdr item)))
                     (cond
                       ((and (pair? expr)
                             (eq? (car expr) 'SetVar)
-                            (library-global-symbol? (cadr expr)))
+                            (library-global-symbol? (cadr expr))
+                            (not (module-owned-sym? (cadr expr))))
                        acc)
                       ((is-auto-flush-call? expr)
                        acc)
@@ -1615,7 +1735,7 @@
                        (append (collect-var-refs (cadar (cadr expr))) acc))
                       (else
                        (append (collect-var-refs expr) acc)))))
-                '()
+                mod-roots
                 all-items))
          (run-worklist
           (lambda (start-active start-checked)
@@ -1653,7 +1773,26 @@
     (let* ((pass1 (run-worklist init-active '()))
            (active1 (car pass1))
            (checked1 (cdr pass1))
-           (ports-used? (or (memq 'lib_scheme_base_current-output-port active1)
+           (io-used-in-precompiled?
+            (and precompiled-scheme-base?
+                 (any (lambda (sym)
+                        (or (memq sym '(lib_scheme_base_display
+                                        lib_scheme_base_write
+                                        lib_scheme_base_newline
+                                        lib_scheme_base_write-char
+                                        lib_scheme_base_write-char-to-port
+                                        lib_scheme_base_write-string
+                                        lib_scheme_base_write-char-int
+                                        lib_scheme_base_write-u8
+                                        lib_scheme_base_write-bytevector
+                                        lib_scheme_base_flush-output-port
+                                        lib_scheme_base_current-output-port
+                                        lib_scheme_base_current-error-port))
+                            (and (library-global-symbol? sym)
+                                 (not (lib-prefixed? sym)))))
+                      active1)))
+           (ports-used? (or io-used-in-precompiled?
+                            (memq 'lib_scheme_base_current-output-port active1)
                             (memq 'lib_scheme_base_current-error-port active1)))
            (final-active
             (if ports-used?
@@ -1726,24 +1865,18 @@
    (set! global-no-optimization (get-environment-variable "SCHEME16_NO_OPTIMIZATION"))
    (let* ((mutated (collect-mutated-vars ast globals))
            (global-procs (collect-global-procedures ast mutated globals))
-           (no-param-inf (get-environment-variable "SCHEME16_NO_PARAMETER_INFERENCE"))
+           (no-param-inf (or (gensym-namespace) (get-environment-variable "SCHEME16_NO_PARAMETER_INFERENCE")))
           (global-param-types (if (not no-param-inf)
                                   (infer-letrec-parameter-types-worklist global-procs init-type-env (get-global-ref-counts) (get-global-call-sites))
                                   '()))
           (extended-init-env (append global-param-types init-type-env)))
      (set-global-solved-parameter-types! (append global-param-types (get-global-solved-parameter-types)))
-     (set! inline-env (collect-inlinable-procs ast mutated globals))
+     (set! inline-env (append external-inline-env (collect-inlinable-procs ast mutated globals)))
      (set! active-inlines '())
      (set-global-local-procs! '())
-     (collect-parameter-escapes ast globals)
+     (when (not (gensym-namespace))
+       (collect-parameter-escapes ast globals))
      (let ((simplified (simplify-rec ast extended-init-env)))
        (let ((inferred (append (get-global-solved-parameter-types) init-type-env)))
-         (set-global-inferred-types! inferred)
-         (let ((out (open-output-file "build/simplified-types.scm")))
-           (if out
-               (begin
-                 (write inferred out)
-                 (newline out)
-                 (close-port out))
-               #f)))
+         (set-global-inferred-types! inferred))
        simplified))))

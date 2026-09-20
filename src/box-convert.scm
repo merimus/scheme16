@@ -87,10 +87,8 @@
                                   (cond
                                     ((memq sym boxed-vars)
                                      (list 'SetCar (list 'Var sym) val))
-                                    ((memq sym globals)
-                                     (list 'SetVar sym val))
                                     (else
-                                     (error 'box-convert_unboxed_set! sym)))))
+                                     (list 'SetVar sym val)))))
                                
                                ((eq? tag 'Program)
                                 (let ((bindings (cadr ast))
