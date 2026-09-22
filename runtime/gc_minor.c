@@ -359,6 +359,12 @@ void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roo
                     self->nursery_start = new_ptr;
                     self->nursery_end = new_ptr + new_nursery_size;
                     self->nursery_free = new_ptr;
+                    uint64_t margin = new_nursery_size / 8;
+                    if (margin > 8 * 1024 * 1024) margin = 8 * 1024 * 1024;
+                    self->nursery_end_effective = self->nursery_end - margin;
+                    nursery_start = new_ptr;
+                    nursery_end = self->nursery_end;
+                    nursery_end_effective = self->nursery_end_effective;
                     scheme_rt_mutex_unlock(&thread_table_mutex);
                 }
                 self->consecutive_high_promotions = 0;

@@ -250,20 +250,24 @@ typedef struct {
     int active;
 } ffi_callback_entry_t;
 
-static ffi_callback_entry_t ffi_callbacks[MAX_FFI_CALLBACKS];
+static scheme_rt_mutex_t ffi_callbacks_mutex = SCHEME_RT_MUTEX_INITIALIZER;
+static ffi_callback_entry_t ffi_callbacks[MAX_FFI_CALLBACKS] GUARDED_BY(ffi_callbacks_mutex);
 
-void gc_scan_ffi_roots(void) REQUIRES(thread_table_mutex) {
+void gc_scan_ffi_roots(void) REQUIRES(thread_table_mutex) EXCLUDES(ffi_callbacks_mutex) {
+    scheme_rt_mutex_lock(&ffi_callbacks_mutex);
     for (int i = 0; i < MAX_FFI_CALLBACKS; i++) {
         if (ffi_callbacks[i].active && is_heap_ptr(ffi_callbacks[i].closure_val)) {
             ffi_callbacks[i].closure_val = forward(ffi_callbacks[i].closure_val);
         }
     }
+    scheme_rt_mutex_unlock(&ffi_callbacks_mutex);
 }
 
 extern intptr_t evacuate_value_local(thread_t* self, intptr_t val);
 
-void gc_scan_ffi_roots_local(thread_t* self) {
+void gc_scan_ffi_roots_local(thread_t* self) EXCLUDES(ffi_callbacks_mutex) {
     if (!self || !self->nursery_start) return;
+    scheme_rt_mutex_lock(&ffi_callbacks_mutex);
     for (int i = 0; i < MAX_FFI_CALLBACKS; i++) {
         if (ffi_callbacks[i].active && is_heap_ptr(ffi_callbacks[i].closure_val)) {
             uint8_t* ptr = (uint8_t*)UNTAG_HEAP_PTR(ffi_callbacks[i].closure_val);
@@ -272,6 +276,7 @@ void gc_scan_ffi_roots_local(thread_t* self) {
             }
         }
     }
+    scheme_rt_mutex_unlock(&ffi_callbacks_mutex);
 }
 
 static intptr_t call_scheme_closure_with_args(intptr_t proc_val, int argc, intptr_t* args) {
@@ -319,19 +324,24 @@ static intptr_t call_scheme_closure_with_args(intptr_t proc_val, int argc, intpt
     return res;
 }
 
-static intptr_t scheme_ffi_trampoline_dispatch(int slot, intptr_t c0, intptr_t c1, intptr_t c2, intptr_t c3) {
-    ffi_callback_entry_t* cb = &ffi_callbacks[slot];
-    if (!cb->active) return 0;
+static intptr_t scheme_ffi_trampoline_dispatch(int slot, intptr_t c0, intptr_t c1, intptr_t c2, intptr_t c3) EXCLUDES(ffi_callbacks_mutex) {
+    scheme_rt_mutex_lock(&ffi_callbacks_mutex);
+    ffi_callback_entry_t cb_copy = ffi_callbacks[slot];
+    scheme_rt_mutex_unlock(&ffi_callbacks_mutex);
+    if (!cb_copy.active) return 0;
 
     // Ensure enough nursery space for all pointer wrapper arguments before saving/clearing last_scheme_rbp
-    if (r15 + (uint64_t)cb->argc * 16 > r14) {
+    if (r15 + (uint64_t)cb_copy.argc * 16 > r14) {
         scheme_collect_garbage();
+        scheme_rt_mutex_lock(&ffi_callbacks_mutex);
+        cb_copy.closure_val = ffi_callbacks[slot].closure_val;
+        scheme_rt_mutex_unlock(&ffi_callbacks_mutex);
     }
 
     intptr_t raw[4] = { c0, c1, c2, c3 };
     intptr_t scheme_args[4] = { 0, 0, 0, 0 };
-    for (int i = 0; i < cb->argc; i++) {
-        if (cb->arg_types[i] == 1) {
+    for (int i = 0; i < cb_copy.argc; i++) {
+        if (cb_copy.arg_types[i] == 1) {
             scheme_args[i] = allocate_c_pointer((void*)raw[i], 0);
         } else {
             scheme_args[i] = TAG_FIXNUM(raw[i]);
@@ -356,7 +366,7 @@ static intptr_t scheme_ffi_trampoline_dispatch(int slot, intptr_t c0, intptr_t c
     self->blocking_c_call_return_address = NULL;
     in_c_runtime = 0;
 
-    intptr_t res = call_scheme_closure_with_args(cb->closure_val, cb->argc, scheme_args);
+    intptr_t res = call_scheme_closure_with_args(cb_copy.closure_val, cb_copy.argc, scheme_args);
 
     if (self->ffi_depth > 0) {
         self->ffi_depth--;
@@ -372,7 +382,7 @@ static intptr_t scheme_ffi_trampoline_dispatch(int slot, intptr_t c0, intptr_t c
     }
     in_c_runtime = prev_in_c;
 
-    if (cb->ret_type == 1) {
+    if (cb_copy.ret_type == 1) {
         return (intptr_t)extract_c_pointer(res);
     }
     return UNTAG_FIXNUM(res);
@@ -439,10 +449,12 @@ static void* ffi_trampoline_table[MAX_FFI_CALLBACKS] = {
 // bits [0..2]: argc (0..4)
 // bits [3..10]: 2 bits per arg type (0 = int/fixnum, 1 = pointer/c-pointer)
 // bits [11..12]: ret_type (0 = int/fixnum, 1 = pointer/c-pointer)
-intptr_t scheme_make_c_callback(intptr_t closure_val, intptr_t sig_val, uint64_t asid) {
+intptr_t scheme_make_c_callback(intptr_t closure_val, intptr_t sig_val, uint64_t asid) EXCLUDES(ffi_callbacks_mutex) {
     int64_t sig = UNTAG_FIXNUM(sig_val);
     int argc = (int)(sig & 0x7);
     int ret_type = (int)((sig >> 11) & 0x3);
+    void* tramp_ptr = NULL;
+    scheme_rt_mutex_lock(&ffi_callbacks_mutex);
     for (int i = 0; i < MAX_FFI_CALLBACKS; i++) {
         if (!ffi_callbacks[i].active || ffi_callbacks[i].closure_val == closure_val) {
             ffi_callbacks[i].closure_val = closure_val;
@@ -452,8 +464,13 @@ intptr_t scheme_make_c_callback(intptr_t closure_val, intptr_t sig_val, uint64_t
             }
             ffi_callbacks[i].ret_type = ret_type;
             ffi_callbacks[i].active = 1;
-            return allocate_c_pointer(ffi_trampoline_table[i], asid);
+            tramp_ptr = ffi_trampoline_table[i];
+            break;
         }
+    }
+    scheme_rt_mutex_unlock(&ffi_callbacks_mutex);
+    if (tramp_ptr != NULL) {
+        return allocate_c_pointer(tramp_ptr, asid);
     }
     fprintf(stderr, "Fatal: FFI callback table full (max %d)\n", MAX_FFI_CALLBACKS);
     exit(1);

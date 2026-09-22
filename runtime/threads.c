@@ -693,6 +693,16 @@ intptr_t scheme_sys_mutex_destroy(intptr_t mutex_obj) {
 }
 
 intptr_t scheme_sys_condvar_make(uint64_t asid) {
+    uint8_t* free_ptr = r15;
+    if (free_ptr + 16 > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+        if (free_ptr + 16 > r14) {
+            fprintf(stderr, "Fatal: Nursery overflow in condvar allocation!\n");
+            exit(1);
+        }
+    }
+
     pthread_cond_t* cv = malloc(sizeof(pthread_cond_t));
     if (!cv) {
         fprintf(stderr, "Fatal: Out of memory in condvar allocation!\n");
@@ -700,15 +710,10 @@ intptr_t scheme_sys_condvar_make(uint64_t asid) {
     }
     pthread_cond_init(cv, NULL);
     register_native_handle(HANDLE_CONDVAR, cv);
-    
-    uint8_t* free_ptr = r15;
-    if (free_ptr + 16 > r14) {
-        scheme_collect_garbage();
-        free_ptr = r15;
-    }
+
     *(uint64_t*)free_ptr = MAKE_HEADER(8, TYPE_CONDVAR, asid);
     *(pthread_cond_t**)(free_ptr + 8) = cv;
-    
+
     r15 = free_ptr + 16;
     return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
 }

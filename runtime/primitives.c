@@ -759,10 +759,14 @@ intptr_t scheme_flonum_to_integer(intptr_t x) {
 
 intptr_t scheme_command_line(void) {
     intptr_t head = SCHEME_NIL_VAL;
+    intptr_t* prev_roots;
+    int prev_count;
+    gc_push_extra_roots(&head, 1, &prev_roots, &prev_count);
     for (int i = global_argc - 1; i >= 0; i--) {
         intptr_t str_val = allocate_string(global_argv[i]);
         head = allocate_pair(str_val, head);
     }
+    gc_pop_extra_roots(prev_roots, prev_count);
     return head;
 }
 
@@ -791,7 +795,7 @@ intptr_t scheme_delete_file(intptr_t filename_ptr) {
     return SCHEME_FALSE_VAL;
 }
 
-static char gensym_prefix[64] = "g";
+static __thread char gensym_prefix[64] = "g";
 
 void scheme_set_gensym_namespace(const char* prefix) {
     if (prefix && prefix[0] != '\0') {
@@ -805,7 +809,8 @@ intptr_t scheme_gensym(void) {
     static int gensym_counter = 0;
     int id = __atomic_fetch_add(&gensym_counter, 1, __ATOMIC_RELAXED);
     char buf[128];
-    snprintf(buf, sizeof(buf), "%s%d", gensym_prefix, id);
+    const char* pfx = (gensym_prefix[0] != '\0') ? gensym_prefix : "g";
+    snprintf(buf, sizeof(buf), "%s%d", pfx, id);
     return get_symbol(buf);
 }
 

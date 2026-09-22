@@ -249,11 +249,17 @@
         ((or (eq? reg '%r15) (eq? reg '%r15d) (eq? reg '%r15w) (eq? reg '%r15b) (eq? reg '%xmm15)) 15)
         (else #f)))
 
+    (define (reg-id-checked reg)
+      (let ((id (reg-id reg)))
+        (if id
+            id
+            (error "x86-64-encode: unknown register operand" reg))))
+
     (define (reg-low3 reg)
-      (logand (reg-id reg) 7))
+      (logand (reg-id-checked reg) 7))
 
     (define (reg-is-ext? reg)
-      (>= (reg-id reg) 8))
+      (>= (reg-id-checked reg) 8))
 
     (define (reg-is-xmm? reg)
       (and (symbol? reg)
@@ -316,7 +322,7 @@
 
             ;; Standard base + displacement: (offset disp base)
             ((null? (cddr args))
-             (let* ((base-id (reg-id base))
+             (let* ((base-id (reg-id-checked base))
                     (base-low (logand base-id 7))
                     (need-sib? (= base-low 4)) ;; %rsp or %r12 requires SIB
                     (zero-disp? (and (= disp 0) (not (= base-low 5)))) ;; %rbp/%r13 requires disp8=0

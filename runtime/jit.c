@@ -250,8 +250,11 @@ static void init_jit_sym_table(jit_sym_table_t* tbl, jit_sym_entry_t* syms, size
     tbl->count = count;
     size_t cap = 16;
     while (cap < count * 2 + 8) cap <<= 1;
-    size_t buckets_bytes = ((cap * sizeof(size_t)) + 4095) & ~4095ULL;
-    tbl->buckets = (size_t*)mmap(NULL, buckets_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    tbl->buckets = (size_t*)calloc(cap, sizeof(size_t));
+    if (!tbl->buckets) {
+        fprintf(stderr, "JIT Error: calloc failed for symbol table buckets\n");
+        exit(1);
+    }
     tbl->mask = cap - 1;
     for (size_t i = 0; i < count; i++) {
         uint64_t h = fnv1a_str_hash(syms[i].name);
@@ -276,6 +279,15 @@ static uintptr_t lookup_jit_sym(jit_sym_table_t* tbl, const char* name, int* fou
     }
     if (found_out) *found_out = 0;
     return 0;
+}
+
+static inline int32_t check_reloc_disp32(intptr_t disp, const char* sym_name, const char* reloc_kind) {
+    if (disp < INT32_MIN || disp > INT32_MAX) {
+        fprintf(stderr, "JIT Error: 32-bit %s relocation overflow for symbol '%s' (disp=%ld)\n",
+                reloc_kind, sym_name, (long)disp);
+        exit(1);
+    }
+    return (int32_t)disp;
 }
 
 intptr_t scheme_jit_execute_module(
@@ -342,8 +354,11 @@ intptr_t scheme_jit_execute_module(
     size_t next_got_off = got_offset_in_rodata;
 
     // Populate symbol table
-    size_t syms_bytes = ((sizeof(jit_sym_entry_t) * (num_syms + 1)) + 4095) & ~4095ULL;
-    jit_sym_entry_t* syms = (jit_sym_entry_t*)mmap(NULL, syms_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    jit_sym_entry_t* syms = (jit_sym_entry_t*)calloc(num_syms + 1, sizeof(jit_sym_entry_t));
+    if (!syms) {
+        fprintf(stderr, "JIT Error: calloc failed for symbol table\n");
+        exit(1);
+    }
     size_t idx = 0;
     for (intptr_t cur = sym_list; cur != SCHEME_NIL_VAL && idx < num_syms; cur = pair_cdr(cur)) {
         intptr_t entry = pair_car(cur);
@@ -399,12 +414,12 @@ intptr_t scheme_jit_execute_module(
             // R_X86_64_PC32: 32-bit PC-relative
             uintptr_t target = is_local ? local_addr : (uintptr_t)resolve_external_symbol(sym_name);
             intptr_t disp = (intptr_t)(target + addend) - (intptr_t)patch_ptr;
-            *(int32_t*)patch_ptr = (int32_t)disp;
+            *(int32_t*)patch_ptr = check_reloc_disp32(disp, sym_name, "R_X86_64_PC32");
         } else if (type_code == 4) {
             // R_X86_64_PLT32: Procedure call
             if (is_local) {
                 intptr_t disp = (intptr_t)(local_addr + addend) - (intptr_t)patch_ptr;
-                *(int32_t*)patch_ptr = (int32_t)disp;
+                *(int32_t*)patch_ptr = check_reloc_disp32(disp, sym_name, "R_X86_64_PLT32");
             } else {
                 uint64_t* got_slot = (uint64_t*)(rodata_base + next_got_off);
                 next_got_off += 8;
@@ -414,13 +429,13 @@ intptr_t scheme_jit_execute_module(
                 next_plt_off += 8;
                 plt_stub[0] = 0xff;
                 plt_stub[1] = 0x25; // jmpq *disp32(%rip)
-                int32_t got_disp = (int32_t)((intptr_t)got_slot - (intptr_t)(plt_stub + 6));
+                int32_t got_disp = check_reloc_disp32((intptr_t)got_slot - (intptr_t)(plt_stub + 6), sym_name, "PLT-GOT");
                 *(int32_t*)(plt_stub + 2) = got_disp;
                 plt_stub[6] = 0x90;
                 plt_stub[7] = 0x90;
 
                 intptr_t call_disp = (intptr_t)((uintptr_t)plt_stub + addend) - (intptr_t)patch_ptr;
-                *(int32_t*)patch_ptr = (int32_t)call_disp;
+                *(int32_t*)patch_ptr = check_reloc_disp32(call_disp, sym_name, "R_X86_64_PLT32");
             }
         } else if (type_code == 9) {
             // R_X86_64_GOTPCREL: 32-bit PC-relative to GOT slot
@@ -428,14 +443,14 @@ intptr_t scheme_jit_execute_module(
             next_got_off += 8;
             *got_slot = is_local ? (uint64_t)local_addr : (uint64_t)resolve_external_symbol(sym_name);
             intptr_t disp = (intptr_t)((uintptr_t)got_slot + addend) - (intptr_t)patch_ptr;
-            *(int32_t*)patch_ptr = (int32_t)disp;
+            *(int32_t*)patch_ptr = check_reloc_disp32(disp, sym_name, "R_X86_64_GOTPCREL");
         } else if (type_code == 22) {
             // R_X86_64_GOTTPOFF: 32-bit PC-relative to GOT slot holding TLS offset
             int64_t* got_slot = (int64_t*)(rodata_base + next_got_off);
             next_got_off += 8;
             *got_slot = (int64_t)resolve_tls_tpoff(sym_name);
             intptr_t disp = (intptr_t)((uintptr_t)got_slot + addend) - (intptr_t)patch_ptr;
-            *(int32_t*)patch_ptr = (int32_t)disp;
+            *(int32_t*)patch_ptr = check_reloc_disp32(disp, sym_name, "R_X86_64_GOTTPOFF");
         } else {
             fprintf(stderr, "JIT Error: Unsupported relocation type %d for '%s'\n", type_code, sym_name);
             exit(1);
@@ -490,16 +505,18 @@ intptr_t scheme_jit_execute_module(
             }
         }
         int slot = acquire_dynamic_so_slot();
-        if (slot >= 0 && slot < MAX_DYNAMIC_SO) {
-            dynamic_idx = slot;
-            __atomic_store_n(&dynamic_so_text_start[slot], (void*)text_base, __ATOMIC_RELEASE);
-            __atomic_store_n(&dynamic_so_text_end[slot], (void*)(text_base + text_total), __ATOMIC_RELEASE);
-            __atomic_store_n(&dynamic_so_sorted[slot], 1, __ATOMIC_RELEASE);
-            __atomic_store_n(&dynamic_so_stackmaps[slot], maps, __ATOMIC_RELEASE);
-            __atomic_store_n(&dynamic_so_closure_maps[slot], has_cm ? (uint64_t*)cm_addr : NULL, __ATOMIC_RELEASE);
-            __atomic_store_n(&dynamic_so_global_roots[slot], has_gr ? (intptr_t**)gr_addr : NULL, __ATOMIC_RELEASE);
-            __atomic_add_fetch(&dynamic_so_epoch, 1, __ATOMIC_SEQ_CST);
+        if (slot < 0 || slot >= MAX_DYNAMIC_SO) {
+            fprintf(stderr, "JIT Error: dynamic_so table exhausted (MAX_DYNAMIC_SO=%d)\n", MAX_DYNAMIC_SO);
+            exit(1);
         }
+        dynamic_idx = slot;
+        __atomic_store_n(&dynamic_so_text_start[slot], (void*)text_base, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_text_end[slot], (void*)(text_base + text_total), __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_sorted[slot], 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_stackmaps[slot], maps, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_closure_maps[slot], has_cm ? (uint64_t*)cm_addr : NULL, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_global_roots[slot], has_gr ? (intptr_t**)gr_addr : NULL, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&dynamic_so_epoch, 1, __ATOMIC_SEQ_CST);
     }
 
     int has_entry = 0;
@@ -509,9 +526,8 @@ intptr_t scheme_jit_execute_module(
         exit(1);
     }
 
-    size_t buckets_bytes = (((sym_tbl.mask + 1) * sizeof(size_t)) + 4095) & ~4095ULL;
-    munmap(sym_tbl.buckets, buckets_bytes);
-    munmap(syms, syms_bytes);
+    free(sym_tbl.buckets);
+    free(syms);
 
     if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST) || gc_pending) {
         scheme_enter_blocking_call();

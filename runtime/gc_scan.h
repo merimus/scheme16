@@ -45,7 +45,8 @@ static inline __attribute__((always_inline)) void gc_trace_stack_chain_generic(
                     *slot_ptr = forward_fn(ctx, val, "stack arg slot during GC", slot_ptr);
                 }
             }
-        } else if (curr == t->stack_bottom) {
+        } else if (saved_rbp != NULL && ((uintptr_t)saved_rbp & 7) == 0 && (uintptr_t)saved_rbp >= 0x1000 &&
+                   ((void**)saved_rbp)[0] == t->stack_bottom) {
             intptr_t eff_frame_size = (t->entry_frame_size > 0) ? t->entry_frame_size : ((t == &main_thread) ? scheme_entry_frame_size : 0);
             for (intptr_t i = 1; i < eff_frame_size; i++) {
                 intptr_t* slot_ptr = (intptr_t*)((uint8_t*)curr - (i * 8));
