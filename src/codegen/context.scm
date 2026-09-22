@@ -27,6 +27,7 @@
           codegen-context-flonums-list
           codegen-context-flonums-list-set!
           codegen-context-flonums-val
+          codegen-context-intern-flonum!
           codegen-context-symbols-list
           codegen-context-symbols-list-set!
           codegen-context-symbols-val
@@ -156,6 +157,21 @@
                 existing
                 (let ((new-lbl (gensym)))
                   (set-car! box (cons (list str new-lbl) lst))
+                  new-lbl))))))
+
+    (define (codegen-context-intern-flonum! ctx val)
+      (let* ((box (codegen-context-flonums-list ctx))
+             (lst (car box)))
+        (letrec ((loop (lambda (l)
+                         (cond
+                           ((null? l) #f)
+                           ((equal? (caar l) val) (cdar l))
+                           (else (loop (cdr l)))))))
+          (let ((existing (loop lst)))
+            (if existing
+                existing
+                (let ((new-lbl (gensym)))
+                  (set-car! box (cons (cons val new-lbl) lst))
                   new-lbl))))))
 
     (define (get-allocation-site-id type ctx)

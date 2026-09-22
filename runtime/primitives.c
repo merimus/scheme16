@@ -162,29 +162,40 @@ intptr_t allocate_pair(intptr_t car, intptr_t cdr) {
     return (intptr_t)res_payload | HEAP_PTR_TAG;
 }
 
-intptr_t allocate_string(const char* str) {
+static inline intptr_t allocate_raw_string(size_t len, uint64_t asid, int can_minor_gc, char** out_buf) {
+    size_t aligned_len = ((len + 1) + 7) & ~(size_t)7;
+    size_t total_bytes = 8 + aligned_len;
+    uint64_t nursery_size = nursery_end - nursery_start;
     uint8_t* free_ptr = r15;
-    
-    int len = strlen(str);
-    int aligned_len = ((len + 1) + 7) & ~7;
-    int total_bytes = 8 + aligned_len;
-    
-    if (free_ptr + total_bytes > r14) {
-        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
+
+    if (can_minor_gc && total_bytes <= (nursery_size / 2) && free_ptr + total_bytes > r14) {
+        scheme_collect_garbage();
+        free_ptr = r15;
+    }
+
+    if (total_bytes > (nursery_size / 2) || free_ptr + total_bytes > r14) {
+        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, asid);
         char* dest = (char*)UNTAG_HEAP_PTR(oldgen_obj);
-        memcpy(dest, str, len);
         dest[len] = '\0';
+        if (out_buf) *out_buf = dest;
         return oldgen_obj;
     }
-    
-    *(uint64_t*)free_ptr = MAKE_HEADER(len, TYPE_STRING, 0);
-    
-    memset(free_ptr + 8, 0, aligned_len);
-    strcpy((char*)(free_ptr + 8), str);
-    
-    uint8_t* res_payload = free_ptr + 8;
+
+    *(uint64_t*)free_ptr = MAKE_HEADER(len, TYPE_STRING, asid);
+    char* dest = (char*)(free_ptr + 8);
+    memset(dest, 0, aligned_len);
     r15 = free_ptr + total_bytes;
-    return (intptr_t)res_payload | HEAP_PTR_TAG;
+    if (out_buf) *out_buf = dest;
+    return (intptr_t)dest | HEAP_PTR_TAG;
+}
+
+intptr_t allocate_string(const char* str) {
+    size_t len = strlen(str);
+    char* dest;
+    intptr_t obj = allocate_raw_string(len, 0, 0, &dest);
+    memcpy(dest, str, len);
+    dest[len] = '\0';
+    return obj;
 }
 
 intptr_t scheme_string_append(intptr_t str1_val, intptr_t str2_val) {
@@ -207,35 +218,14 @@ intptr_t scheme_string_append_safepoint(intptr_t* str1_slot, intptr_t* str2_slot
     uint64_t header2 = GET_OBJECT_HEADER(str2_val);
     int len1 = GET_PAYLOAD_SIZE(header1);
     int len2 = GET_PAYLOAD_SIZE(header2);
-    
     int total_len = len1 + len2;
-    int aligned_len = ((total_len + 1) + 7) & ~7;
-    int total_bytes = 8 + aligned_len;
-    
-    uint8_t* free_ptr = r15;
-    if (free_ptr + total_bytes > r14) {
-        scheme_collect_garbage();
-        free_ptr = r15;
-        if (free_ptr + total_bytes > r14) {
-            intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, total_len, 0);
-            uint8_t* dest = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
-            memcpy(dest, (const void*)UNTAG_HEAP_PTR(*str1_slot), len1);
-            memcpy(dest + len1, (const void*)UNTAG_HEAP_PTR(*str2_slot), len2);
-            dest[total_len] = '\0';
-            return oldgen_obj;
-        }
-    }
 
-    *(uint64_t*)free_ptr = MAKE_HEADER(total_len, TYPE_STRING, 0);
-    uint8_t* dest = free_ptr + 8;
-    memset(dest, 0, aligned_len);
-    
+    char* dest;
+    intptr_t obj = allocate_raw_string(total_len, 0, 1, &dest);
     memcpy(dest, (const void*)UNTAG_HEAP_PTR(*str1_slot), len1);
     memcpy(dest + len1, (const void*)UNTAG_HEAP_PTR(*str2_slot), len2);
     dest[total_len] = '\0';
-    
-    r15 = free_ptr + total_bytes;
-    return (intptr_t)dest | HEAP_PTR_TAG;
+    return obj;
 }
 
 intptr_t scheme_string_append_multi(intptr_t list_val) {
@@ -261,37 +251,13 @@ intptr_t scheme_string_append_multi(intptr_t list_val) {
         total_len += GET_PAYLOAD_SIZE(header);
         curr = pair[1];
     }
-    
-    int aligned_len = ((total_len + 1) + 7) & ~7;
-    int total_bytes = 8 + aligned_len;
-    
-    uint64_t nursery_size = nursery_end - nursery_start;
-    uint8_t* free_ptr = r15;
-    if (total_bytes > (nursery_size / 2) || free_ptr + total_bytes > r14) {
-        intptr_t* prev_roots; int prev_count;
-        gc_push_extra_roots(&list_val, 1, &prev_roots, &prev_count);
-        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, total_len, 0);
-        gc_pop_extra_roots(prev_roots, prev_count);
-        uint8_t* dest = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
-        curr = list_val;
-        uint64_t offset = 0;
-        while (curr != SCHEME_NIL_VAL) {
-            intptr_t* pair = (intptr_t*)UNTAG_HEAP_PTR(curr);
-            intptr_t str_val = pair[0];
-            uint64_t header = GET_OBJECT_HEADER(str_val);
-            uint64_t s_len = GET_PAYLOAD_SIZE(header);
-            memcpy(dest + offset, (const void*)UNTAG_HEAP_PTR(str_val), s_len);
-            offset += s_len;
-            curr = pair[1];
-        }
-        dest[total_len] = '\0';
-        return oldgen_obj;
-    }
-    
-    *(uint64_t*)free_ptr = MAKE_HEADER(total_len, TYPE_STRING, 0);
-    uint8_t* dest = free_ptr + 8;
-    memset(dest, 0, aligned_len);
-    
+
+    intptr_t* prev_roots; int prev_count;
+    gc_push_extra_roots(&list_val, 1, &prev_roots, &prev_count);
+    char* dest;
+    intptr_t obj = allocate_raw_string(total_len, 0, 0, &dest);
+    gc_pop_extra_roots(prev_roots, prev_count);
+
     curr = list_val;
     uint64_t offset = 0;
     while (curr != SCHEME_NIL_VAL) {
@@ -304,9 +270,7 @@ intptr_t scheme_string_append_multi(intptr_t list_val) {
         curr = pair[1];
     }
     dest[total_len] = '\0';
-    
-    r15 = free_ptr + total_bytes;
-    return (intptr_t)dest | HEAP_PTR_TAG;
+    return obj;
 }
 
 intptr_t scheme_bytevector_copy_bytes(intptr_t to_val, intptr_t at_val, intptr_t from_val, intptr_t start_val, intptr_t end_val) {
@@ -328,25 +292,11 @@ intptr_t scheme_bytevector_copy_bytes(intptr_t to_val, intptr_t at_val, intptr_t
 
 intptr_t scheme_code_to_string(intptr_t code_val) {
     long code = code_val >> 3;
-    uint8_t* free_ptr = r15;
-    int len = 1;
-    int aligned_len = ((len + 1) + 7) & ~7;
-    int total_bytes = 8 + aligned_len;
-    
-    if (free_ptr + total_bytes > r14) {
-        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
-        char* dest = (char*)(oldgen_obj - 1);
-        dest[0] = (char)code;
-        dest[1] = '\0';
-        return oldgen_obj;
-    }
-    
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
-    free_ptr[8] = (char)code;
-    free_ptr[9] = '\0';
-    
-    r15 = free_ptr + total_bytes;
-    return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
+    char* dest;
+    intptr_t obj = allocate_raw_string(1, 0, 0, &dest);
+    dest[0] = (char)code;
+    dest[1] = '\0';
+    return obj;
 }
 
 intptr_t scheme_bytevector_slice_to_string(intptr_t bv_val, intptr_t start_val, intptr_t end_val) {
@@ -354,34 +304,21 @@ intptr_t scheme_bytevector_slice_to_string(intptr_t bv_val, intptr_t start_val, 
         fprintf(stderr, "Fatal: scheme_bytevector_slice_to_string expects heap pointer\n");
         exit(1);
     }
-    uint8_t* free_ptr = r15;
     intptr_t start = start_val >> 3;
     intptr_t end = end_val >> 3;
     int len = end - start;
     if (len < 0) len = 0;
-    
-    int aligned_len = ((len + 1) + 7) & ~7;
-    int total_bytes = 8 + aligned_len;
-    uint64_t nursery_size = nursery_end - nursery_start;
-    if (total_bytes > (nursery_size / 2) || free_ptr + total_bytes > r14) {
-        intptr_t* prev_roots; int prev_count;
-        gc_push_extra_roots(&bv_val, 1, &prev_roots, &prev_count);
-        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
-        gc_pop_extra_roots(prev_roots, prev_count);
-        uint8_t* dest = (uint8_t*)(oldgen_obj - 1);
-        const uint8_t* bv = (const uint8_t*)(bv_val - 1);
-        memcpy(dest, bv + start, len);
-        dest[len] = '\0';
-        return oldgen_obj;
-    }
-    
+
+    intptr_t* prev_roots; int prev_count;
+    gc_push_extra_roots(&bv_val, 1, &prev_roots, &prev_count);
+    char* dest;
+    intptr_t obj = allocate_raw_string(len, 0, 0, &dest);
+    gc_pop_extra_roots(prev_roots, prev_count);
+
     const uint8_t* bv = (const uint8_t*)(bv_val - 1);
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
-    memset(free_ptr + 8, 0, aligned_len);
-    memcpy(free_ptr + 8, bv + start, len);
-    
-    r15 = free_ptr + total_bytes;
-    return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
+    memcpy(dest, bv + start, len);
+    dest[len] = '\0';
+    return obj;
 }
 
 intptr_t scheme_bytevector_slice_to_string_safepoint(intptr_t* bv_slot, intptr_t start_val, intptr_t end_val) {
@@ -394,29 +331,12 @@ intptr_t scheme_bytevector_slice_to_string_safepoint(intptr_t* bv_slot, intptr_t
     intptr_t end = end_val >> 3;
     int len = end - start;
     if (len < 0) len = 0;
-    
-    int aligned_len = ((len + 1) + 7) & ~7;
-    int total_bytes = 8 + aligned_len;
-    
-    uint8_t* free_ptr = r15;
-    if (free_ptr + total_bytes > r14) {
-        scheme_collect_garbage();
-        free_ptr = r15;
-        if (free_ptr + total_bytes > r14) {
-            intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
-            uint8_t* dest = (uint8_t*)(oldgen_obj - 1);
-            memcpy(dest, (uint8_t*)(*bv_slot - 1) + start, len);
-            dest[len] = '\0';
-            return oldgen_obj;
-        }
-    }
-    
-    *(uint64_t*)free_ptr = (uint64_t)(((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING);
-    memset(free_ptr + 8, 0, aligned_len);
-    memcpy(free_ptr + 8, (uint8_t*)(*bv_slot - 1) + start, len);
-    
-    r15 = free_ptr + total_bytes;
-    return (intptr_t)(free_ptr + 8) | HEAP_PTR_TAG;
+
+    char* dest;
+    intptr_t obj = allocate_raw_string(len, 0, 1, &dest);
+    memcpy(dest, (const uint8_t*)(*bv_slot - 1) + start, len);
+    dest[len] = '\0';
+    return obj;
 }
 
 intptr_t scheme_make_vector(intptr_t size, intptr_t init_val, uint64_t asid) {
@@ -720,29 +640,13 @@ intptr_t scheme_flonum_p(intptr_t x) {
 }
 
 intptr_t scheme_integer_to_flonum(intptr_t x) {
-    if ((x & 7) == 0) {
-        long val = x >> 3;
-        return allocate_flonum((double)val, 0);
-    }
     if ((x & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
         uint64_t header = *(uint64_t*)((uint8_t*)(x - HEAP_PTR_TAG) - 8);
-        uint8_t type = (header & HEAP_TYPE_MASK);
-        if (type == TYPE_FLONUM) {
+        if ((header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
             return x;
         }
-        if (type == TYPE_BIGNUM) {
-            int64_t sign = bignum_sign(x);
-            uint32_t count = bignum_limb_count(x);
-            uint32_t* limbs = bignum_limbs(x);
-            double res = 0.0;
-            for (int i = (int)count - 1; i >= 0; i--) {
-                res = res * 4294967296.0 + (double)limbs[i];
-            }
-            return allocate_flonum((sign < 0) ? -res : res, 0);
-        }
     }
-    long val = x >> 3;
-    return allocate_flonum((double)val, 0);
+    return allocate_flonum(scheme_number_to_double(x), 0);
 }
 
 intptr_t scheme_flonum_to_integer(intptr_t x) {
@@ -847,29 +751,7 @@ const char* get_symbol_name(intptr_t sym) {
 
 intptr_t scheme_symbol_to_string(intptr_t sym) {
     const char* name = get_symbol_name(sym);
-    int len = strlen(name);
-    int aligned_len = ((len + 1) + 7) & ~7;
-    int total_bytes = 8 + aligned_len;
-    
-    uint8_t* free_ptr = r15;
-    if (free_ptr + total_bytes > r14) {
-        intptr_t oldgen_obj = scheme_allocate_raw_oldgen_object(TYPE_STRING, len, 0);
-        char* dest = (char*)(oldgen_obj - 1);
-        memcpy(dest, name, len);
-        dest[len] = '\0';
-        return oldgen_obj;
-    }
-    
-    uint64_t* str_obj = (uint64_t*)r15;
-    uint64_t header = ((uint64_t)len << HEAP_TYPE_SHIFT) | TYPE_STRING;
-    str_obj[0] = header;
-    char* dest = (char*)&str_obj[1];
-    memset(dest, 0, aligned_len);
-    strcpy(dest, name);
-    
-    intptr_t res = (intptr_t)dest | HEAP_PTR_TAG;
-    r15 += total_bytes;
-    return res;
+    return allocate_string(name);
 }
 
 intptr_t scheme_string_to_symbol(intptr_t str) {

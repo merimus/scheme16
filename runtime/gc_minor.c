@@ -343,35 +343,7 @@ void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roo
 
     // 8. Adaptive per-thread nursery sizing (only evaluated when nursery was >= 50% full)
     if (used_before >= (cap_before / 2)) {
-        double percent_moved = cap_before > 0 ? ((double)self->bytes_promoted_this_cycle / cap_before) * 100.0 : 0.0;
-        uint64_t max_allowed_nursery = 64ULL * 1024 * 1024;
-        if (old_gen_size / 8 < max_allowed_nursery) {
-            max_allowed_nursery = old_gen_size / 8;
-        }
-        if (percent_moved > 30.0 && cap_before * 2 <= max_allowed_nursery) {
-            self->consecutive_high_promotions++;
-            if (self->consecutive_high_promotions >= 2) {
-                uint64_t new_nursery_size = cap_before * 2;
-                uint8_t* new_ptr = (uint8_t*)malloc(new_nursery_size);
-                if (new_ptr) {
-                    scheme_rt_mutex_lock(&thread_table_mutex);
-                    free(self->nursery_start);
-                    self->nursery_start = new_ptr;
-                    self->nursery_end = new_ptr + new_nursery_size;
-                    self->nursery_free = new_ptr;
-                    uint64_t margin = new_nursery_size / 8;
-                    if (margin > 8 * 1024 * 1024) margin = 8 * 1024 * 1024;
-                    self->nursery_end_effective = self->nursery_end - margin;
-                    nursery_start = new_ptr;
-                    nursery_end = self->nursery_end;
-                    nursery_end_effective = self->nursery_end_effective;
-                    scheme_rt_mutex_unlock(&thread_table_mutex);
-                }
-                self->consecutive_high_promotions = 0;
-            }
-        } else {
-            self->consecutive_high_promotions = 0;
-        }
+        gc_maybe_grow_nursery(self, cap_before, 1);
     }
 
     refresh_nursery_registers(self);

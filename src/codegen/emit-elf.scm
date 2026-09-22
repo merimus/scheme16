@@ -14,6 +14,7 @@
           (scheme16 compat)
           (scheme16 constants)
           (codegen context)
+          (codegen emit-tables)
           (codegen lir)
           (codegen x86-64-encode)
           (codegen elf64)
@@ -79,34 +80,7 @@
 
         ;; Pre-process allocation sites to intern their strings in ctx
         (let* ((mod-prefix (codegen-context-module-prefix-val ctx))
-               (separate? (codegen-context-separate-mode? ctx))
-               (defined-globals (codegen-context-defined-globals-val ctx))
-               (imported-prefixes (codegen-context-imported-prefixes-val ctx))
-               (external-imported-global?
-                (lambda (sym)
-                  (if (memq sym defined-globals)
-                      #f
-                      (let ((s (symbol->string sym)))
-                        (or (let loop ((imps imported-prefixes))
-                              (if (null? imps)
-                                  #f
-                                  (let* ((imp-str (symbol->string (car imps)))
-                                         (p (string-append imp-str "_"))
-                                         (plen (string-length p)))
-                                    (if (and (>= (string-length s) plen)
-                                             (string=? (substring s 0 plen) p))
-                                        #t
-                                        (loop (cdr imps))))))
-                            (and (memq 'lib_scheme_base imported-prefixes)
-                                 (memq sym '(+ - * = < > <= >= string-append append list->vector char->integer char? integer->char string-ref-int string-set-int! error collect-garbage file-exists? delete-file))))))))
-               (local-globals (if separate?
-                                  (let loop ((lst (codegen-context-globals-val ctx)) (acc '()))
-                                    (if (null? lst)
-                                        (reverse acc)
-                                        (if (not (external-imported-global? (caar lst)))
-                                            (loop (cdr lst) (cons (car lst) acc))
-                                            (loop (cdr lst) acc))))
-                                  (codegen-context-globals-val ctx)))
+               (local-globals (compute-local-globals ctx))
                (suffix (if mod-prefix (string-append "__" (symbol->string mod-prefix)) ""))
                (stackmaps-lbl (string-append "scheme_stackmaps" suffix))
                (closure-maps-lbl (string-append "scheme_closure_maps" suffix))
@@ -122,15 +96,7 @@
                (entry-lbl (if mod-prefix
                               (string-append "scheme_module_init__" (symbol->string mod-prefix))
                               "scheme_entry"))
-               (sites-assembly-data
-                (map (lambda (site)
-                       (let ((id (car site))
-                             (proc-sym (if (and (pair? (cdr site)) (symbol? (cadr site))) (cadr site) (string->symbol entry-lbl)))
-                             (type-sym (if (symbol? (cddr site)) (cddr site) 'unknown)))
-                         (let ((proc-lbl (codegen-context-intern-string! ctx (symbol->string proc-sym)))
-                               (type-lbl (codegen-context-intern-string! ctx (symbol->string type-sym))))
-                           (list id proc-lbl type-lbl))))
-                     (codegen-context-allocation-sites-val ctx))))
+               (sites-assembly-data (prepare-allocation-sites-data ctx entry-lbl)))
 
           ;; ==================================================================
           ;; 1. Encode .text Section
@@ -147,29 +113,9 @@
             all-lambdas-assembly)
 
           ;; Encode scheme_init_symbols procedure
-          (encode-x86-64-insn! text-buf text-ctx (list 'label (string->symbol init-syms-lbl)))
-          (encode-x86-64-insn! text-buf text-ctx '(pushq %rbp))
-          (encode-x86-64-insn! text-buf text-ctx '(movq %rsp %rbp))
           (for-each
-            (lambda (pair)
-              (let ((lbl (cdr pair)))
-                (encode-x86-64-insn! text-buf text-ctx (list 'leaq (list 'offset lbl '%rip) '%rdi))
-                (for-each
-                  (lambda (insn) (encode-x86-64-insn! text-buf text-ctx insn))
-                  (list '(movq %rsp %r11)
-                        '(subq (imm 8) %rsp)
-                        '(andq (imm -16) %rsp)
-                        '(movq %r11 (offset 0 %rsp))
-                        '(call "get_symbol")
-                        '(movq (offset 0 %rsp) %rsp)))
-                (encode-x86-64-insn! text-buf text-ctx
-                  (list 'movq '%rax (list 'offset (string-append (symbol->string lbl) "_slot") '%rip)))))
-            (codegen-context-symbols-val ctx))
-          (encode-x86-64-insn! text-buf text-ctx '(movq %rbp %rsp))
-          (encode-x86-64-insn! text-buf text-ctx '(popq %rbp))
-          (encode-x86-64-insn! text-buf text-ctx '(ret))
-          (encode-x86-64-insn! text-buf text-ctx (list 'label (string->symbol (string-append ".Lend_" init-syms-lbl))))
-          (encode-x86-64-insn! text-buf text-ctx (list 'label (string->symbol text-end-lbl)))
+            (lambda (insn) (encode-x86-64-insn! text-buf text-ctx insn))
+            (build-scheme-init-symbols-lir ctx init-syms-lbl text-end-lbl))
 
           ;; Resolve local branches in .text
           (resolve-local-branches! text-buf text-ctx)

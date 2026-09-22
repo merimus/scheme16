@@ -15,6 +15,7 @@ int64_t bignum_sign(intptr_t bn);
 intptr_t bignum_normalize(intptr_t bn);
 intptr_t bignum_from_int64(int64_t val);
 int64_t bignum_to_int64(intptr_t bn);
+double scheme_number_to_double(intptr_t val);
 int is_integer(intptr_t val);
 void bignum_print(intptr_t bn);
 

@@ -11,7 +11,7 @@ static inline int is_flonum(intptr_t val) {
     return (header & HEAP_TYPE_MASK) == TYPE_FLONUM;
 }
 
-static double to_double(intptr_t val) {
+double scheme_number_to_double(intptr_t val) {
     if ((val & FIXNUM_MASK) == FIXNUM_TAG) return (double)UNTAG_FIXNUM(val);
     if (is_flonum(val)) return *(double*)UNTAG_HEAP_PTR(val);
     if (is_bignum(val)) {
@@ -25,6 +25,10 @@ static double to_double(intptr_t val) {
         return (sign < 0) ? -res : res;
     }
     return 0.0;
+}
+
+static inline double to_double(intptr_t val) {
+    return scheme_number_to_double(val);
 }
 
 int is_bignum(intptr_t val) {
@@ -700,7 +704,7 @@ static void div_mod_limbs(const uint32_t* a, uint32_t na, const uint32_t* b, uin
     free_limbs(un, un_stack);
 }
 
-intptr_t bignum_quotient(intptr_t x, intptr_t y) {
+static intptr_t bignum_div_mod(intptr_t x, intptr_t y, int want_rem) {
     int64_t sx, sy;
     uint32_t nx, ny, nq, nr;
     const uint32_t *lx, *ly;
@@ -709,7 +713,7 @@ intptr_t bignum_quotient(intptr_t x, intptr_t y) {
     get_integer_limbs(y, &sy, &ly, &ny, fx_y);
 
     if (sy == 0) {
-        fprintf(stderr, "Error: division by zero in quotient\n");
+        fprintf(stderr, "Error: division by zero in %s\n", want_rem ? "remainder" : "quotient");
         exit(1);
     }
     if (sx == 0) return 0;
@@ -723,50 +727,33 @@ intptr_t bignum_quotient(intptr_t x, intptr_t y) {
     div_mod_limbs(lx, nx, ly, ny, lq, &nq, lr, &nr);
 
     intptr_t res = 0;
-    if (nq > 0) {
-        int64_t sq = (sx == sy) ? 1 : -1;
-        intptr_t bn = allocate_bignum(sq, nq, 0);
-        uint32_t* dst = bignum_limbs(bn);
-        for (uint32_t i = 0; i < nq; i++) dst[i] = lq[i];
-        res = bignum_normalize(bn);
+    if (want_rem) {
+        if (nr > 0) {
+            intptr_t bn = allocate_bignum(sx, nr, 0);
+            uint32_t* dst = bignum_limbs(bn);
+            for (uint32_t i = 0; i < nr; i++) dst[i] = lr[i];
+            res = bignum_normalize(bn);
+        }
+    } else {
+        if (nq > 0) {
+            int64_t sq = (sx == sy) ? 1 : -1;
+            intptr_t bn = allocate_bignum(sq, nq, 0);
+            uint32_t* dst = bignum_limbs(bn);
+            for (uint32_t i = 0; i < nq; i++) dst[i] = lq[i];
+            res = bignum_normalize(bn);
+        }
     }
     free_limbs(lq, lq_stack);
     free_limbs(lr, lr_stack);
     return res;
 }
 
+intptr_t bignum_quotient(intptr_t x, intptr_t y) {
+    return bignum_div_mod(x, y, 0);
+}
+
 intptr_t bignum_remainder(intptr_t x, intptr_t y) {
-    int64_t sx, sy;
-    uint32_t nx, ny, nq, nr;
-    const uint32_t *lx, *ly;
-    uint32_t fx_x[2], fx_y[2];
-    get_integer_limbs(x, &sx, &lx, &nx, fx_x);
-    get_integer_limbs(y, &sy, &ly, &ny, fx_y);
-
-    if (sy == 0) {
-        fprintf(stderr, "Error: division by zero in remainder\n");
-        exit(1);
-    }
-    if (sx == 0) return 0;
-
-    uint32_t max_q = (nx >= ny) ? (nx - ny + 1) : 1;
-    uint32_t max_r = ny;
-    uint32_t lq_stack[BIGNUM_STACK_LIMBS], lr_stack[BIGNUM_STACK_LIMBS];
-    uint32_t* lq = alloc_limbs(max_q, lq_stack, BIGNUM_STACK_LIMBS);
-    uint32_t* lr = alloc_limbs(max_r, lr_stack, BIGNUM_STACK_LIMBS);
-
-    div_mod_limbs(lx, nx, ly, ny, lq, &nq, lr, &nr);
-
-    intptr_t res = 0;
-    if (nr > 0) {
-        intptr_t bn = allocate_bignum(sx, nr, 0);
-        uint32_t* dst = bignum_limbs(bn);
-        for (uint32_t i = 0; i < nr; i++) dst[i] = lr[i];
-        res = bignum_normalize(bn);
-    }
-    free_limbs(lq, lq_stack);
-    free_limbs(lr, lr_stack);
-    return res;
+    return bignum_div_mod(x, y, 1);
 }
 
 intptr_t bignum_modulo(intptr_t x, intptr_t y) {

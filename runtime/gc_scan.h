@@ -204,4 +204,83 @@ static inline __attribute__((always_inline)) void gc_scan_single_object_generic(
     }
 }
 
+static inline void format_bytes(char* buf, size_t buf_size, uint64_t bytes) {
+    if (bytes >= 1024ULL * 1024 * 1024) {
+        double gb = (double)bytes / (1024.0 * 1024.0 * 1024.0);
+        if (gb == (uint64_t)gb) snprintf(buf, buf_size, "%luGB", (uint64_t)gb);
+        else snprintf(buf, buf_size, "%.1fGB", gb);
+    } else if (bytes >= 1024ULL * 1024) {
+        double mb = (double)bytes / (1024.0 * 1024.0);
+        if (mb == (uint64_t)mb) snprintf(buf, buf_size, "%luMB", (uint64_t)mb);
+        else snprintf(buf, buf_size, "%.1fMB", mb);
+    } else if (bytes >= 1024ULL) {
+        double kb = (double)bytes / 1024.0;
+        if (kb == (uint64_t)kb) snprintf(buf, buf_size, "%luKB", (uint64_t)kb);
+        else snprintf(buf, buf_size, "%.1fKB", kb);
+    } else {
+        snprintf(buf, buf_size, "%luB", bytes);
+    }
+}
+
+static inline void gc_apply_new_nursery_locked(thread_t* t, uint8_t* new_ptr, uint64_t new_nursery_size, int update_tls) REQUIRES(thread_table_mutex) {
+    free(t->nursery_start);
+    t->nursery_start = new_ptr;
+    t->nursery_end = new_ptr + new_nursery_size;
+    t->nursery_free = new_ptr;
+    uint64_t margin = new_nursery_size / 8;
+    if (margin > 8 * 1024 * 1024) margin = 8 * 1024 * 1024;
+    t->nursery_end_effective = t->nursery_end - margin;
+    if (t == &main_thread || update_tls) {
+        nursery_start = new_ptr;
+        nursery_end = t->nursery_end;
+        nursery_end_effective = t->nursery_end_effective;
+    }
+}
+
+static inline uint64_t gc_check_nursery_growth_size(thread_t* t, uint64_t nursery_sz) {
+    double percent_moved = nursery_sz > 0 ? ((double)t->bytes_promoted_this_cycle / nursery_sz) * 100.0 : 0.0;
+    uint64_t max_allowed_nursery = 64ULL * 1024 * 1024;
+    if (old_gen_size / 8 < max_allowed_nursery) {
+        max_allowed_nursery = old_gen_size / 8;
+    }
+    if (percent_moved > 30.0 && nursery_sz * 2 <= max_allowed_nursery) {
+        t->consecutive_high_promotions++;
+        if (t->consecutive_high_promotions >= 2) {
+            t->consecutive_high_promotions = 0;
+            return nursery_sz * 2;
+        }
+    } else {
+        t->consecutive_high_promotions = 0;
+    }
+    return 0;
+}
+
+static inline void gc_maybe_grow_nursery(thread_t* t, uint64_t nursery_sz, int lock_table) {
+    (void)lock_table;
+    uint64_t new_nursery_size = gc_check_nursery_growth_size(t, nursery_sz);
+    if (new_nursery_size > 0) {
+        uint8_t* new_ptr = (uint8_t*)malloc(new_nursery_size);
+        if (new_ptr) {
+            scheme_rt_mutex_lock(&thread_table_mutex);
+            gc_apply_new_nursery_locked(t, new_ptr, new_nursery_size, 1);
+            scheme_rt_mutex_unlock(&thread_table_mutex);
+        }
+    }
+}
+
+static inline void gc_maybe_grow_nursery_locked(thread_t* t, uint64_t nursery_sz) REQUIRES(thread_table_mutex) {
+    uint64_t new_nursery_size = gc_check_nursery_growth_size(t, nursery_sz);
+    if (new_nursery_size > 0) {
+        uint8_t* new_ptr = (uint8_t*)malloc(new_nursery_size);
+        if (new_ptr) {
+            gc_apply_new_nursery_locked(t, new_ptr, new_nursery_size, 0);
+            char sz_str[32];
+            format_bytes(sz_str, sizeof(sz_str), new_nursery_size);
+            fprintf(stderr, "[GC] Doubled nursery size of thread %p to %s\n", t, sz_str);
+        } else {
+            fprintf(stderr, "[GC-WARNING] Failed to allocate memory to double nursery size of thread %p\n", t);
+        }
+    }
+}
+
 #endif // GC_SCAN_H

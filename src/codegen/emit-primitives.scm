@@ -336,34 +336,12 @@
      (emit-unary-simple-c-call-lir "scheme_set_active_winds" expr env si ctx))
 
     (('LitStr val)
-     (let* ((strings-box (codegen-context-strings-list ctx))
-            (lbl (letrec ((loop (lambda (lst)
-                                  (cond
-                                    ((null? lst) #f)
-                                    ((equal? (caar lst) val) (cadar lst))
-                                    (else (loop (cdr lst)))))))
-                   (loop (car strings-box)))))
-       (let ((target-lbl (if lbl
-                             lbl
-                             (let ((new-lbl (gensym)))
-                               (set-car! strings-box (cons (list val new-lbl) (car strings-box)))
-                               new-lbl))))
-         (list (list 'leaq (list 'offset (string-append (symbol->string target-lbl) "+1") '%rip) '%rax)))))
+     (let ((target-lbl (codegen-context-intern-string! ctx val)))
+       (list (list 'leaq (list 'offset (string-append (symbol->string target-lbl) "+1") '%rip) '%rax))))
 
     (('Flonum val)
-     (let* ((flonums-box (codegen-context-flonums-list ctx))
-            (lbl (letrec ((loop (lambda (lst)
-                                  (cond
-                                    ((null? lst) #f)
-                                    ((equal? (caar lst) val) (cdar lst))
-                                    (else (loop (cdr lst)))))))
-                   (loop (car flonums-box)))))
-       (let ((target-lbl (if lbl
-                             lbl
-                             (let ((new-lbl (gensym)))
-                               (set-car! flonums-box (cons (cons val new-lbl) (car flonums-box)))
-                               new-lbl))))
-         (list (list 'leaq (list 'offset (string-append (symbol->string target-lbl) "+1") '%rip) '%rax)))))
+     (let ((target-lbl (codegen-context-intern-flonum! ctx val)))
+       (list (list 'leaq (list 'offset (string-append (symbol->string target-lbl) "+1") '%rip) '%rax))))
 
     (('FlPlus left right)
      (emit-fl-binop-lir 'addsd left right env si ctx))
