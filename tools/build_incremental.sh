@@ -56,7 +56,7 @@ build_lib() {
     done
     local obj="$OBJ_DIR/${name}.o"
     local iface="$OBJ_DIR/${name}.s16i"
-    if need_rebuild "$obj" "$src" "${extra_deps[@]}"; then
+    if need_rebuild "$obj" "$src" "$STDLIB_DIR/libscheme16_stdlib.a" "${extra_deps[@]}"; then
         echo "[inc] Compiling module $name ($src)..."
         rm -f "$iface"
         "$COMPILER" --use-stdlib "${extra_flags[@]}" --compile-lib "$src" -o "$obj" --emit-interface "$iface"
@@ -79,13 +79,15 @@ BASE_FLAGS=(
 build_lib src/scheme16/library.scm scheme16_library "${BASE_FLAGS[@]}" &
 build_lib src/macro.scm macro "${BASE_FLAGS[@]}" &
 build_lib src/parse.scm parse "${BASE_FLAGS[@]}" &
-build_lib src/desugar.scm desugar "${BASE_FLAGS[@]}" &
 build_lib src/anf.scm anf "${BASE_FLAGS[@]}" &
 build_lib src/analysis.scm analysis "${BASE_FLAGS[@]}" &
 build_lib src/box-convert.scm box_convert "${BASE_FLAGS[@]}" &
 build_lib src/closure.scm closure "${BASE_FLAGS[@]}" &
 build_lib src/contify.scm contify "${BASE_FLAGS[@]}" &
 wait
+
+# desugar imports (parse), so build it with parse.s16i after parse finishes
+build_lib src/desugar.scm desugar "${BASE_FLAGS[@]}" --use-lib "$OBJ_DIR/parse.s16i" --deps src/scheme16/foreign.scm "$OBJ_DIR/parse.o"
 
 PASS_FLAGS=(
     "${BASE_FLAGS[@]}"
@@ -100,10 +102,25 @@ PASS_FLAGS=(
     --use-lib "$OBJ_DIR/contify.s16i"
 )
 
+PASS_OBJS=(
+    "$OBJ_DIR/scheme16_constants.o"
+    "$OBJ_DIR/scheme16_stats.o"
+    "$OBJ_DIR/scheme16_primitives.o"
+    "$OBJ_DIR/scheme16_library.o"
+    "$OBJ_DIR/macro.o"
+    "$OBJ_DIR/parse.o"
+    "$OBJ_DIR/desugar.o"
+    "$OBJ_DIR/anf.o"
+    "$OBJ_DIR/analysis.o"
+    "$OBJ_DIR/box_convert.o"
+    "$OBJ_DIR/closure.o"
+    "$OBJ_DIR/contify.o"
+)
+
 # Tier 3: Simplify & Codegen
-SIMPLIFY_DEPS=(src/simplify.scm src/type-inference.scm $(find src/pass -name "*.scm" 2>/dev/null || true))
-CODEGEN_DEPS=(src/codegen.scm src/type-inference.scm $(find src/codegen -name "*.scm" 2>/dev/null || true))
-PASS_MANAGER_DEPS=(src/escape-analysis.scm src/scalar-replacement.scm src/licm.scm src/loop-unroll.scm)
+SIMPLIFY_DEPS=(src/simplify.scm src/type-inference.scm "${PASS_OBJS[@]}" $(find src/pass -name "*.scm" 2>/dev/null || true))
+CODEGEN_DEPS=(src/codegen.scm src/type-inference.scm "${PASS_OBJS[@]}" $(find src/codegen -name "*.scm" 2>/dev/null || true))
+PASS_MANAGER_DEPS=(src/escape-analysis.scm src/scalar-replacement.scm src/licm.scm src/loop-unroll.scm "$OBJ_DIR/simplify.o" "${PASS_OBJS[@]}" $(find src/pass -name "*.scm" 2>/dev/null || true))
 
 build_lib src/simplify.scm simplify "${PASS_FLAGS[@]}" --deps "${SIMPLIFY_DEPS[@]}" &
 build_lib src/codegen.scm codegen "${PASS_FLAGS[@]}" --deps "${CODEGEN_DEPS[@]}" &

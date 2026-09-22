@@ -114,37 +114,6 @@ intptr_t bignum_normalize(intptr_t bn) {
     return bn;
 }
 
-intptr_t bignum_from_int64(int64_t val) {
-    if (val == 0) return 0;
-    int64_t sign = (val < 0) ? -1 : 1;
-    uint64_t mag = (val < 0) ? -(uint64_t)val : (uint64_t)val;
-    uint32_t limbs_buf[2];
-    limbs_buf[0] = (uint32_t)(mag & 0xFFFFFFFF);
-    limbs_buf[1] = (uint32_t)(mag >> 32);
-    uint32_t n = (limbs_buf[1] != 0) ? 2 : 1;
-    intptr_t bn = allocate_bignum(sign, n, 0);
-    uint32_t* dst = bignum_limbs(bn);
-    for (uint32_t i = 0; i < n; i++) dst[i] = limbs_buf[i];
-    return bn;
-}
-
-int64_t bignum_to_int64(intptr_t bn) {
-    if ((bn & HEAP_PTR_MASK) == 0) {
-        return bn >> 3;
-    }
-    if (!is_bignum(bn)) return 0;
-    uint32_t n = bignum_limb_count(bn);
-    uint32_t* limbs = bignum_limbs(bn);
-    uint64_t mag = 0;
-    if (n > 0) mag |= (uint64_t)limbs[0];
-    if (n > 1) mag |= ((uint64_t)limbs[1] << 32);
-    return (bignum_sign(bn) < 0) ? -(int64_t)mag : (int64_t)mag;
-}
-
-int is_integer(intptr_t val) {
-    return ((val & HEAP_PTR_MASK) == 0) || is_bignum(val);
-}
-
 intptr_t scheme_bignum_p(intptr_t x) {
     return SCHEME_BOOL_VAL(is_bignum(x));
 }

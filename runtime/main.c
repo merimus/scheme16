@@ -100,10 +100,6 @@ void scheme_runtime_cleanup(void) {
         free(old_gen_space1);
         old_gen_space1 = NULL;
     }
-    if (old_gen_space2) {
-        free(old_gen_space2);
-        old_gen_space2 = NULL;
-    }
 }
 
 int main(int argc, char** argv) {
@@ -146,7 +142,6 @@ int main(int argc, char** argv) {
         aligned_old_gen = NULL;
     }
     old_gen_space1 = (uint8_t*)aligned_old_gen;
-    old_gen_space2 = NULL;
     
     old_gen_active_start = old_gen_space1;
     old_gen_active_free = old_gen_active_start;

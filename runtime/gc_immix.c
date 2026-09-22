@@ -60,8 +60,6 @@ void gc_init_immix_heap(uint8_t* start, uint64_t size_bytes) {
     gc_card_table_biased = gc_card_table - ((uintptr_t)start >> GC_CARD_SHIFT);
     immix_current_block = 0;
     immix_highest_used_block = 0;
-    immix_cursor = NULL;
-    immix_limit = NULL;
     immix_total_allocated_bytes = 0;
     main_thread.immix_local_block = 0;
     main_thread.immix_local_cursor = NULL;
@@ -340,7 +338,7 @@ uint8_t* immix_allocate_old_gen_mutator(uint64_t total_object_size) {
 }
 
 static uint64_t immix_get_available_bytes(void) {
-    uint64_t avail = (immix_cursor && immix_limit > immix_cursor) ? (uint64_t)(immix_limit - immix_cursor) : 0;
+    uint64_t avail = 0;
     uint64_t limit_b = immix_highest_used_block + 1;
     if (limit_b > immix_block_count) limit_b = immix_block_count;
     for (uint64_t b = 0; b < limit_b; b++) {
@@ -502,8 +500,6 @@ static void immix_sweep_after_major_gc(void) REQUIRES(thread_table_mutex) {
 
     immix_highest_used_block = new_highest_used_block;
     immix_current_block = 0;
-    immix_cursor = NULL;
-    immix_limit = NULL;
     immix_total_allocated_bytes = total_live_lines * GC_LINE_SIZE;
     old_gen_active_free = old_gen_active_start + immix_total_allocated_bytes;
     gc_reset_all_thread_tlabs();

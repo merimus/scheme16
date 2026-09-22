@@ -10,12 +10,6 @@
   (begin
 
     
-    (define (all-symbols? lst)
-      (cond
-        ((null? lst) #t)
-        ((symbol? (car lst)) (all-symbols? (cdr lst)))
-        (else #f)))
-    
     (define (parse-lambda-args args)
       (cond
         ((symbol? args)
@@ -67,10 +61,6 @@
         ((symbol? datum) `(LitSym ,datum))
         (else (parse datum))))
 
-    (define (make-cons-list lst)
-      (if (null? lst)
-          ''()
-          (list 'cons (car lst) (make-cons-list (cdr lst)))))
     (define (splice-body-begins exprs)
       (letrec ((loop (lambda (lst acc)
                        (if (null? lst)

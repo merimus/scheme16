@@ -13,7 +13,6 @@ __thread uint8_t* nursery_end = NULL;
 __thread uint8_t* nursery_end_effective = NULL;
 
 uint8_t* old_gen_space1 = NULL;
-uint8_t* old_gen_space2 = NULL;
 uint64_t old_gen_size = 0;
 uint64_t old_gen_max_size = 8ULL * 1024 * 1024 * 1024; // 8GB default max
 
@@ -35,8 +34,6 @@ uint64_t immix_block_count = 0;
 
 static uint64_t immix_current_block = 0;
 static uint64_t immix_highest_used_block = 0;
-static uint8_t* immix_cursor = NULL;
-static uint8_t* immix_limit = NULL;
 static uint64_t immix_total_allocated_bytes = 0;
 
 // Worklist for transitive graph scanning

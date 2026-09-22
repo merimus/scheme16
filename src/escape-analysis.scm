@@ -17,20 +17,14 @@
     (define (make-escape-info)
       (list (make-hash-table eq?)  ; 0: var -> escape-status ('no-escape, 'arg-escape, 'global-escape)
             (make-hash-table eq?)  ; 1: var -> list of contained vars (parent -> children)
-            (make-hash-table eq?)  ; 2: var -> list of containing vars (child -> parents)
-            (make-hash-table eq?)  ; 3: var -> allocation-kind ('cons, 'vector, 'bytevector, 'lambda, 'other)
-            (make-hash-table eq?)  ; 4: global vars set
-            (make-hash-table eq?)  ; 5: proc-name -> list of param symbols
-            (make-hash-table eq?)  ; 6: param symbol -> list of passed arg vars
+            (make-hash-table eq?)  ; 2: proc-name -> list of param symbols
+            (make-hash-table eq?)  ; 3: param symbol -> list of passed arg vars
             ))
 
     (define (escape-info-status-ht info) (list-ref info 0))
     (define (escape-info-contains-ht info) (list-ref info 1))
-    (define (escape-info-parents-ht info) (list-ref info 2))
-    (define (escape-info-kind-ht info) (list-ref info 3))
-    (define (escape-info-globals-ht info) (list-ref info 4))
-    (define (escape-info-proc-params info) (list-ref info 5))
-    (define (escape-info-param-args info) (list-ref info 6))
+    (define (escape-info-proc-params info) (list-ref info 2))
+    (define (escape-info-param-args info) (list-ref info 3))
 
     (define (lookup-var-escape info sym)
       (hash-table-ref/default (escape-info-status-ht info) sym 'global-escape))
@@ -56,14 +50,10 @@
 
     (define (add-contains-edge! info parent child)
       (when (and (symbol? parent) (symbol? child))
-        (let ((contains (escape-info-contains-ht info))
-              (parents (escape-info-parents-ht info)))
+        (let ((contains (escape-info-contains-ht info)))
           (let ((curr-children (hash-table-ref/default contains parent '())))
             (unless (memq child curr-children)
-              (hash-table-set! contains parent (cons child curr-children))))
-          (let ((curr-parents (hash-table-ref/default parents child '())))
-            (unless (memq parent curr-parents)
-              (hash-table-set! parents child (cons parent curr-parents)))))))
+              (hash-table-set! contains parent (cons child curr-children)))))))
 
     (define (add-param-arg-edge! info param arg-var)
       (when (and (symbol? param) (symbol? arg-var))
@@ -86,26 +76,6 @@
            (equal? (cadr node) '(Int 5))
            (pair? (cddr node))))
 
-    (define (allocation-node? node)
-      (and (pair? node)
-           (or (memq (car node) '(Cons MakeVector MakeBytevector Lambda LambdaRest))
-               (raw-vector-alloc-node? node)
-               (raw-bytevector-alloc-node? node))))
-
-    (define (allocation-kind node)
-      (if (pair? node)
-          (cond
-            ((raw-vector-alloc-node? node) 'vector)
-            ((raw-bytevector-alloc-node? node) 'bytevector)
-            (else
-             (case (car node)
-               ((Cons) 'cons)
-               ((MakeVector) 'vector)
-               ((MakeBytevector) 'bytevector)
-               ((Lambda LambdaRest) 'lambda)
-               (else 'other))))
-          'other))
-
     (define (extract-contained-vars val-node)
       (let ((vars '()))
         (letrec ((walk (lambda (n)
@@ -121,8 +91,6 @@
       (let* ((info (make-escape-info))
              (worklist-box (list '()))
              (status-ht (escape-info-status-ht info))
-             (kind-ht (escape-info-kind-ht info))
-             (globals-ht (escape-info-globals-ht info))
              (proc-params (escape-info-proc-params info)))
 
         ;; Pass 1: Collect bindings and initialize escape lattice
@@ -137,14 +105,11 @@
                     (lambda (b)
                       (let ((var (car b))
                             (val (cadr b)))
-                        (hash-table-set! globals-ht var #t)
                         (when (and (pair? val) (memq (car val) '(Lambda LambdaRest)))
                           (let ((params (if (eq? (car val) 'Lambda)
                                             (cadr val)
                                             (append (cadr val) (list (caddr val))))))
                             (hash-table-set! proc-params var params)))
-                        (when (allocation-node? val)
-                          (hash-table-set! kind-ht var (allocation-kind val)))
                         (for-each
                          (lambda (cvar)
                            (add-contains-edge! info var cvar))
@@ -168,8 +133,6 @@
                             (hash-table-set! proc-params var params)))
                         (when (and (pair? val) (eq? (car val) 'JoinLabel))
                           (hash-table-set! proc-params var (caddr val)))
-                        (when (allocation-node? val)
-                          (hash-table-set! kind-ht var (allocation-kind val)))
                         (for-each
                          (lambda (cvar)
                            (add-contains-edge! info var cvar))

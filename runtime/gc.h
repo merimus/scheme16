@@ -31,7 +31,6 @@ extern __thread uint8_t* nursery_end;
 extern __thread uint8_t* nursery_end_effective;
 
 extern uint8_t* old_gen_space1;
-extern uint8_t* old_gen_space2;
 extern uint64_t old_gen_size;
 extern uint64_t old_gen_max_size;
 
@@ -78,8 +77,6 @@ uint8_t* immix_allocate_old_gen_local(thread_t* self, uint64_t total_object_size
 void gc_print_stats_summary(void);
 
 // Helper & forwarding functions
-int is_in_nursery(void* ptr);
-int should_forward(void* ptr);
 int is_heap_ptr(intptr_t val);
 int is_char(intptr_t val);
 uint64_t get_object_alloc_size(uint64_t type, uint64_t payload_size);

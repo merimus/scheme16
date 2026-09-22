@@ -181,12 +181,6 @@ if need_rebuild "$OUT_DIR/libscheme16_stdlib.a" "${STDLIB_OBJS[@]}"; then
     ar rcs "$OUT_DIR/libscheme16_stdlib.a" "${STDLIB_OBJS[@]}"
 fi
 
-if [ -f "build/runtime_standalone.o" ]; then
-    if need_rebuild "build/runtime_with_stdlib.o" "build/runtime_standalone.o" "$OUT_DIR/libscheme16_stdlib.a"; then
-        ld -r build/runtime_standalone.o --whole-archive "$OUT_DIR/libscheme16_stdlib.a" -o build/runtime_with_stdlib.o
-    fi
-fi
-
 # Persist updated stdlib cache in .bin/stdlib so incremental builds stay warm across make clean
 mkdir -p "$CACHE_DIR"
 cp -a "$OUT_DIR"/. "$CACHE_DIR"/

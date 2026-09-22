@@ -15,20 +15,6 @@ int is_in_nursery(void* ptr) REQUIRES(thread_table_mutex) {
     return 0;
 }
 
-int should_forward(void* ptr) REQUIRES(thread_table_mutex) {
-    if (is_in_nursery(ptr)) {
-        return 1;
-    }
-    if (gc_in_compacting_resize && old_gen_inactive_start &&
-        (uint8_t*)ptr >= old_gen_inactive_start && (uint8_t*)ptr < old_gen_inactive_end) {
-        return 1;
-    }
-    if (gc_in_major_cycle && (uint8_t*)ptr >= old_gen_active_start && (uint8_t*)ptr < old_gen_active_end) {
-        return 1;
-    }
-    return 0;
-}
-
 int is_heap_ptr(intptr_t val) {
     return (val & HEAP_PTR_MASK) == HEAP_PTR_TAG;
 }

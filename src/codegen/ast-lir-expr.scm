@@ -47,30 +47,6 @@
                  (let ((res (and (pair? (car lst)) (loop (car lst)))))
                    (if res res (loop-list (cdr lst))))))))))
 
-    (define (fixnum-expr? expr param-names letrec-ast)
-      (cond
-        ((not (pair? expr)) #f)
-        (else
-         (let ((tag (car expr)))
-           (cond
-             ((eq? tag 'Int) #t)
-             ((eq? tag 'Char) #t)
-             ((eq? tag 'Bool) #t)
-             ((eq? tag 'Null) #t)
-             ((eq? tag 'Void) #t)
-             ((eq? tag 'Var)
-              (or (memq (cadr expr) param-names)
-                  (let ((val (find-let-binding-expr (cadr expr) letrec-ast)))
-                    (and val (not (eq? val expr)) (fixnum-expr? val param-names letrec-ast)))))
-             ((memq tag arithmetic-operators)
-              #t)
-             ((eq? tag 'If)
-               (and (fixnum-expr? (caddr expr) param-names letrec-ast)
-                    (fixnum-expr? (cadddr expr) param-names letrec-ast)))
-             ((eq? tag 'Let)
-              (fixnum-expr? (caddr expr) param-names letrec-ast))
-             (else #f))))))
-
     (define (collect-calls-to label ast)
       (cond
         ((not (pair? ast)) '())
@@ -80,20 +56,6 @@
          (cons ast (append-map (lambda (x) (collect-calls-to label x)) (cdr ast))))
         (else
          (append-map (lambda (x) (collect-calls-to label x)) (cdr ast)))))
-
-    (define (is-fixnum-param? idx params label letrec-ast)
-      (let ((calls (collect-calls-to label letrec-ast)))
-        (if (null? calls)
-            #f
-            (let loop-calls ((cs calls))
-              (if (null? cs)
-                  #t
-                  (let* ((c (car cs))
-                         (args (caddr c))
-                         (arg (and (< idx (length args)) (list-ref args idx))))
-                    (if (and arg (fixnum-expr? arg params letrec-ast))
-                        (loop-calls (cdr cs))
-                        #f)))))))
 
     (define (flonum-expr? expr param-names letrec-ast)
       (cond
@@ -1308,23 +1270,9 @@
                                               (let* ((name (car b))
                                                      (val (cadr b))
                                                      (slot-label (register-global-variable! name ctx)))
-                                                (cond
-                                                  ((and (pair? val) (eq? (car val) 'Lambda))
-                                                   (compile-global-lambda-label-lir val extended-env si ctx slot-label)
-                                                   (append
-                                                     (emit-make-closure (list 'MakeClosure slot-label '()) extended-env si ctx)
-                                                     (list (list 'comment (string-append "initialize global lambda '" (symbol->string name) "'"))
-                                                           (list 'movq '%rax (list 'offset (string-append (symbol->string slot-label) "_slot") '%rip)))))
-                                                  ((and (pair? val) (eq? (car val) 'LambdaRest))
-                                                   (compile-global-lambdarest-label-lir val extended-env si ctx slot-label)
-                                                   (append
-                                                     (emit-make-closure (list 'MakeClosure slot-label '()) extended-env si ctx)
-                                                     (list (list 'comment (string-append "initialize global lambdarest '" (symbol->string name) "'"))
-                                                           (list 'movq '%rax (list 'offset (string-append (symbol->string slot-label) "_slot") '%rip)))))
-                                                  (else
-                                                   (append (expr->lir val extended-env si ctx #f)
-                                                           (list (list 'comment (string-append "initialize global var '" (symbol->string name) "'"))
-                                                                 (list 'movq '%rax (list 'offset (string-append (symbol->string slot-label) "_slot") '%rip))))))))
+                                                (append (expr->lir val extended-env si ctx #f)
+                                                        (list (list 'comment (string-append "initialize global var '" (symbol->string name) "'"))
+                                                              (list 'movq '%rax (list 'offset (string-append (symbol->string slot-label) "_slot") '%rip))))))
                                             bindings)))
                   (append init-lir
                           (expr->lir body extended-env si ctx #t)))))))

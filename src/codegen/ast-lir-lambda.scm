@@ -41,6 +41,14 @@
               (list 'raw (string-append "    .size " lbl-str ", .Lend_" lbl-str " - " lbl-str "\n"))
               '(cfi ".cfi_endproc"))))
 
+    (define (count-var-bindings env)
+      (let loop ((e env) (cnt 0))
+        (if (null? e)
+            cnt
+            (if (and (pair? (car e)) (pair? (cdar e)) (eq? (cadar e) 'local))
+                (loop (cdr e) (+ cnt 1))
+                (loop (cdr e) cnt)))))
+
     (define (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell global?)
       (let* ((arg-count (length args))
              (reg-count (if (< arg-count 6) arg-count 6))
