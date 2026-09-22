@@ -101,14 +101,15 @@ PASS_FLAGS=(
 )
 
 # Tier 3: Simplify & Codegen
-SIMPLIFY_DEPS=(src/simplify.scm $(find src/pass -name "*.scm" 2>/dev/null || true))
-CODEGEN_DEPS=(src/codegen.scm $(find src/codegen -name "*.scm" 2>/dev/null || true))
+SIMPLIFY_DEPS=(src/simplify.scm src/type-inference.scm $(find src/pass -name "*.scm" 2>/dev/null || true))
+CODEGEN_DEPS=(src/codegen.scm src/type-inference.scm $(find src/codegen -name "*.scm" 2>/dev/null || true))
+PASS_MANAGER_DEPS=(src/escape-analysis.scm src/scalar-replacement.scm src/licm.scm src/loop-unroll.scm)
 
 build_lib src/simplify.scm simplify "${PASS_FLAGS[@]}" --deps "${SIMPLIFY_DEPS[@]}" &
 build_lib src/codegen.scm codegen "${PASS_FLAGS[@]}" --deps "${CODEGEN_DEPS[@]}" &
 wait
 
-build_lib src/pass-manager.scm pass_manager "${PASS_FLAGS[@]}" --use-lib "$OBJ_DIR/simplify.s16i"
+build_lib src/pass-manager.scm pass_manager "${PASS_FLAGS[@]}" --use-lib "$OBJ_DIR/simplify.s16i" --deps "${PASS_MANAGER_DEPS[@]}"
 
 ALL_IFACE_FLAGS=(
     "${PASS_FLAGS[@]}"

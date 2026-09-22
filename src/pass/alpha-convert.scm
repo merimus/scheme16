@@ -69,6 +69,30 @@
           (make-ast-app
            (alpha-convert (ast-app-proc ast) rename-map)
            (map (lambda (o) (alpha-convert o rename-map)) (ast-app-args ast))))
+         ((ast-program? ast)
+          (make-ast-program
+           (map (lambda (b)
+                  (list (ast-binding-var b)
+                        (alpha-convert (ast-binding-val b) rename-map)))
+                (ast-program-bindings ast))
+           (alpha-convert (ast-program-body ast) rename-map)))
+         ((ast-begin? ast)
+          (make-ast-begin
+           (map (lambda (e) (alpha-convert e rename-map)) (ast-begin-exprs ast))))
+         ((eq? tag 'JoinLabel)
+          (let* ((lbl (cadr ast))
+                 (params (caddr ast))
+                 (body (cadddr ast))
+                 (new-params (map (lambda (p) (cons p (gensym p))) params))
+                 (new-rename-map (append new-params rename-map)))
+            (list 'JoinLabel
+                  lbl
+                  (map cdr new-params)
+                  (alpha-convert body new-rename-map))))
+         ((eq? tag 'Jump)
+          (list 'Jump
+                (alpha-convert (cadr ast) rename-map)
+                (map (lambda (a) (alpha-convert a rename-map)) (caddr ast))))
          ((ast-if? ast)
           (make-ast-if
            (alpha-convert (ast-if-test ast) rename-map)

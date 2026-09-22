@@ -72,18 +72,38 @@
             (unless (memq arg-var curr-args)
               (hash-table-set! param-args param (cons arg-var curr-args)))))))
 
+    (define (raw-vector-alloc-node? node)
+      (and (pair? node)
+           (eq? (car node) 'AllocateRawNurseryObject)
+           (pair? (cdr node))
+           (equal? (cadr node) '(Int 4))
+           (pair? (cddr node))))
+
+    (define (raw-bytevector-alloc-node? node)
+      (and (pair? node)
+           (eq? (car node) 'AllocateRawNurseryObject)
+           (pair? (cdr node))
+           (equal? (cadr node) '(Int 5))
+           (pair? (cddr node))))
+
     (define (allocation-node? node)
       (and (pair? node)
-           (memq (car node) '(Cons MakeVector MakeBytevector Lambda LambdaRest))))
+           (or (memq (car node) '(Cons MakeVector MakeBytevector Lambda LambdaRest))
+               (raw-vector-alloc-node? node)
+               (raw-bytevector-alloc-node? node))))
 
     (define (allocation-kind node)
       (if (pair? node)
-          (case (car node)
-            ((Cons) 'cons)
-            ((MakeVector) 'vector)
-            ((MakeBytevector) 'bytevector)
-            ((Lambda LambdaRest) 'lambda)
-            (else 'other))
+          (cond
+            ((raw-vector-alloc-node? node) 'vector)
+            ((raw-bytevector-alloc-node? node) 'bytevector)
+            (else
+             (case (car node)
+               ((Cons) 'cons)
+               ((MakeVector) 'vector)
+               ((MakeBytevector) 'bytevector)
+               ((Lambda LambdaRest) 'lambda)
+               (else 'other))))
           'other))
 
     (define (extract-contained-vars val-node)
@@ -212,6 +232,8 @@
                                (if (and (pair? cd) (eq? (car cd) 'Var))
                                    (add-contains-edge! info b-var (cadr cd))
                                    (scan-escapes! cd #f new-scope))))
+                            ((raw-vector-alloc-node? b-val)
+                             (scan-escapes! (caddr b-val) #f new-scope))
                             ((and (pair? b-val) (eq? (car b-val) 'MakeVector))
                              (let ((fill (caddr b-val)))
                                (scan-escapes! (cadr b-val) #f new-scope)
@@ -241,6 +263,8 @@
                                (if (and (pair? cd) (eq? (car cd) 'Var))
                                    (add-contains-edge! info b-var (cadr cd))
                                    (scan-escapes! cd #f new-scope))))
+                            ((raw-vector-alloc-node? b-val)
+                             (scan-escapes! (caddr b-val) #f new-scope))
                             ((and (pair? b-val) (eq? (car b-val) 'MakeVector))
                              (let ((fill (caddr b-val)))
                                (scan-escapes! (cadr b-val) #f new-scope)
@@ -277,12 +301,15 @@
                     (mark-escape! info v 'global-escape worklist-box))
                   active-scope))
 
-                ((Car Cdr VectorLength BytevectorLength StringLength PairQ VectorQ NullQ BooleanQ SymbolQ FixnumQ FlonumQ CharQ BytevectorQ)
+                ((Car Cdr VectorLength BytevectorLength StringLength
+                  PairP VectorP NullP BooleanP SymbolP IntegerP FlonumP CharP BytevectorP EofObjectP ProcedureP
+                  PairQ VectorQ NullQ BooleanQ SymbolQ FixnumQ FlonumQ CharQ BytevectorQ
+                  CharToInteger IntegerToChar IntegerToFlonum FlonumToInteger)
                  (let ((arg (cadr node)))
                    (unless (and (pair? arg) (eq? (car arg) 'Var))
                      (scan-escapes! arg #f active-scope))))
 
-                ((VectorRef BytevectorRef StringRef)
+                ((VectorRef BytevectorU8Ref StringRefInt BytevectorRef StringRef)
                  (let ((target (cadr node))
                        (idx (caddr node)))
                    (unless (and (pair? target) (eq? (car target) 'Var))
@@ -297,7 +324,7 @@
                      (mark-escape! info (cadr target) 'global-escape worklist-box))
                    (scan-escapes! val #t active-scope)))
 
-                ((VectorSet! BytevectorSet!)
+                ((VectorSet BytevectorU8Set StringSetInt VectorSet! BytevectorSet!)
                  (let ((target (cadr node))
                        (idx (caddr node))
                        (val (cadddr node)))

@@ -104,7 +104,7 @@
                             (else
                              (loop (cdr l) (cons insn acc)))))))))
                (raw-main-lir (ast->lir ast '() -16 ctx))
-               (lowered-main-lir (lower-symbolic-lir raw-main-lir -16 parent-lowered-mappings-box global-lowered-mappings-box (collect-captured-vars ast) '() variable-unboxed? '()))
+               (lowered-main-lir (lower-symbolic-lir raw-main-lir -16 parent-lowered-mappings-box global-lowered-mappings-box (append (collect-captured-vars ast) (collect-join-point-free-vars ast)) '() variable-unboxed? '()))
                (calc (calculate-frame-size-from-lir lowered-main-lir -16))
                (w (max (codegen-context-frame-size-val ctx) (+ calc 1) main-word-count))
                (even-w (if (= (remainder w 2) 0) w (+ w 1)))

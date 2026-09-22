@@ -49,7 +49,8 @@
                     (pair? (cadr body))
                     (eq? (car (cadr body)) 'Var)
                     (pair? (cdr (cadr body)))
-                    (eq? (cadr (cadr body)) (cadr (cadr (car bindings))))
+                    (or (eq? (cadr (cadr body)) (car (car bindings)))
+                        (eq? (cadr (cadr body)) (cadr (cadr (car bindings)))))
                     (pair? (cddr body))))
           #f
           (let* ((loop-def (car bindings))
@@ -61,6 +62,8 @@
                  (init-args (caddr body)))
             (if (not (and (list? params)
                           (>= (length params) 1)
+                          (list? init-args)
+                          (= (length init-args) (length params))
                           (pair? lbody)
                           (eq? (car lbody) 'If)
                           (pair? (cdr lbody))
@@ -81,7 +84,14 @@
                                  (pair? (cdr (caddr test)))
                                  (pair? then-branch)
                                  (eq? (car then-branch) 'Jump)
+                                 (pair? (cdr then-branch))
+                                 (pair? (cadr then-branch))
+                                 (eq? (car (cadr then-branch)) 'Var)
+                                 (or (eq? (cadr (cadr then-branch)) loop-var)
+                                     (eq? (cadr (cadr then-branch)) loop-lbl))
                                  (pair? (cddr then-branch))
+                                 (list? (caddr then-branch))
+                                 (= (length (caddr then-branch)) (length params))
                                  (pair? init-args)
                                  (pair? (car init-args))
                                  (eq? (car (car init-args)) 'Int)
@@ -98,43 +108,61 @@
                        (step-expr (if (pair? jump-args) (car jump-args) #f))
                        (next-acc-exprs (if (pair? jump-args) (cdr jump-args) '()))
                        (step-val
-                        (if (and (pair? step-expr)
-                                 (eq? (car step-expr) 'Plus)
-                                 (pair? (cddr step-expr))
-                                 (pair? (caddr step-expr))
-                                 (eq? (car (caddr step-expr)) 'Int)
-                                 (pair? (cdr (caddr step-expr))))
-                            (cadr (caddr step-expr))
-                            1))
+                        (cond
+                          ((and (pair? step-expr)
+                                (eq? (car step-expr) 'Plus)
+                                (pair? (cddr step-expr))
+                                (equal? (cadr step-expr) (list 'Var i-param))
+                                (pair? (caddr step-expr))
+                                (eq? (car (caddr step-expr)) 'Int)
+                                (> (cadr (caddr step-expr)) 0))
+                           (cadr (caddr step-expr)))
+                          ((and (pair? step-expr)
+                                (eq? (car step-expr) 'Plus)
+                                (pair? (cddr step-expr))
+                                (equal? (caddr step-expr) (list 'Var i-param))
+                                (pair? (cadr step-expr))
+                                (eq? (car (cadr step-expr)) 'Int)
+                                (> (cadr (cadr step-expr)) 0))
+                           (cadr (cadr step-expr)))
+                          (else #f)))
                        (exit-expr (cadddr lbody)))
-                  (let* ((trip-count (if (<= limit-n start-i)
-                                         0
-                                         (quotient (+ (- limit-n start-i) (- step-val 1)) step-val))))
-                    (if (or (<= trip-count 0) (> trip-count 4))
-                        #f
-                        ;; Fully unroll trip-count iterations!
-                        (let loop-unroll ((iter 0)
-                                          (curr-i start-i)
-                                          (curr-acc-bindings
-                                           (map (lambda (p a) (list p a)) acc-params init-accs)))
-                          (if (= iter trip-count)
-                              (list 'Let curr-acc-bindings
-                                    (subst-vars exit-expr (cons (cons i-param (list 'Int curr-i)) '())))
-                              (let* ((i-subst (cons (cons i-param (list 'Int curr-i)) '()))
-                                     (new-acc-vals
-                                      (map (lambda (e) (subst-vars e i-subst)) next-acc-exprs))
-                                     (temp-acc-bindings
-                                      (map (lambda (p val)
-                                             (list (gensym (symbol->string p)) val))
-                                           acc-params new-acc-vals))
-                                     (next-acc-bindings
-                                      (map (lambda (p tb) (list p (list 'Var (car tb))))
-                                           acc-params temp-acc-bindings)))
-                                (list 'Let curr-acc-bindings
-                                      (list 'Let temp-acc-bindings
-                                            (loop-unroll (+ iter 1)
-                                                         (+ curr-i step-val)
-                                                         next-acc-bindings)))))))))))))
+                  (if (or (not step-val)
+                          (unrolled-has-jump? exit-expr loop-var)
+                          (unrolled-has-jump? exit-expr loop-lbl)
+                          (any (lambda (e)
+                                 (or (unrolled-has-jump? e loop-var)
+                                     (unrolled-has-jump? e loop-lbl)))
+                               next-acc-exprs))
+                      #f
+                      (let* ((trip-count (if (<= limit-n start-i)
+                                             0
+                                             (quotient (+ (- limit-n start-i) (- step-val 1)) step-val))))
+                        (if (or (<= trip-count 0) (> trip-count 4))
+                            #f
+                            ;; Fully unroll trip-count iterations!
+                            (let loop-unroll ((iter 0)
+                                              (curr-i start-i)
+                                              (curr-acc-bindings
+                                               (map (lambda (p a) (list p a)) acc-params init-accs)))
+                              (if (= iter trip-count)
+                                  (list 'Let curr-acc-bindings
+                                        (subst-vars exit-expr (cons (cons i-param (list 'Int curr-i)) '())))
+                                  (let* ((i-subst (cons (cons i-param (list 'Int curr-i)) '()))
+                                         (new-acc-vals
+                                          (map (lambda (e) (subst-vars e i-subst)) next-acc-exprs))
+                                         (temp-acc-bindings
+                                          (map (lambda (p val)
+                                                 (list (gensym (symbol->string p)) val))
+                                               acc-params new-acc-vals))
+                                         (next-acc-bindings
+                                          (map (lambda (p tb) (list p (list 'Var (car tb))))
+                                               acc-params temp-acc-bindings)))
+                                    (list 'Let curr-acc-bindings
+                                          (list 'Let temp-acc-bindings
+                                                (loop-unroll (+ iter 1)
+                                                             (+ curr-i step-val)
+                                                             next-acc-bindings))))))))))))))
 
     ;; Transform AST by unrolling small constant-iteration loops
     (define (loop-unroll-ast ast)
@@ -143,15 +171,51 @@
             node
             (let ((tag (car node)))
               (cond
+                ((memq tag '(Int Flonum Bool Char LitStr LitSym Null Void Quote Lit Var))
+                 node)
+                ((eq? tag 'Program)
+                 (list 'Program
+                       (map (lambda (b) (list (car b) (transform (cadr b)))) (cadr node))
+                       (transform (caddr node))))
+                ((eq? tag 'Let)
+                 (list 'Let
+                       (map (lambda (b) (list (car b) (transform (cadr b)))) (cadr node))
+                       (transform (caddr node))))
                 ((eq? tag 'Letrec)
                  (let ((bindings (cadr node))
                        (body (caddr node)))
                    (let ((unrolled (try-unroll-letrec-loop bindings body transform)))
                      (if unrolled
-                         unrolled
+                         (transform unrolled)
                          (list 'Letrec
                                (map (lambda (b) (list (car b) (transform (cadr b)))) bindings)
                                (transform body))))))
+                ((eq? tag 'Lambda)
+                 (cons 'Lambda
+                       (cons (cadr node)
+                             (cons (transform (caddr node))
+                                   (cdddr node)))))
+                ((eq? tag 'LambdaRest)
+                 (cons 'LambdaRest
+                       (cons (cadr node)
+                             (cons (caddr node)
+                                   (cons (transform (cadddr node))
+                                         (cddddr node))))))
+                ((eq? tag 'JoinLabel)
+                 (list 'JoinLabel
+                       (cadr node)
+                       (caddr node)
+                       (transform (cadddr node))))
+                ((or (eq? tag 'App) (eq? tag 'Jump))
+                 (list tag
+                       (transform (cadr node))
+                       (map transform (caddr node))))
+                ((eq? tag 'Begin)
+                 (if (and (pair? (cdr node)) (list? (cadr node)))
+                     (list 'Begin (map transform (cadr node)))
+                     (cons 'Begin (map transform (cdr node)))))
+                ((eq? tag 'SetVar)
+                 (list 'SetVar (cadr node) (transform (caddr node))))
                 (else
                  (cons tag (map transform (cdr node))))))))
 

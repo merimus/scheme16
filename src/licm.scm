@@ -17,6 +17,7 @@
                   Equal Less Greater LessEqual GreaterEqual
                   FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual
                   Eq VectorLength BytevectorLength StringLength
+                  CharToInteger IntegerToChar
                   Char->Integer Integer->Char)))
 
     (define (ast-children node)

@@ -95,8 +95,14 @@
           (let-unboxed-flonum-var? b)))
 
     (define (variable-unboxed? var)
-      (or (variable-unboxed-fixnum? var)
-          (variable-unboxed-flonum? var)))
+      (and (not (variable-escapes? var))
+           (let ((t (hash-table-ref/default global-var-types-ht var #f)))
+             (and (integer? t)
+                  (> t 0)
+                  (or (type-equal? t type-fixnum)
+                      (type-equal? t type-boolean)
+                      (type-equal? t type-char)
+                      (type-equal? t type-null))))))
 
     (define (has-flonum-safe-point? ast)
       (cond

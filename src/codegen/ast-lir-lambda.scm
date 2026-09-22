@@ -122,7 +122,7 @@
                                               '(cfi ".cfi_endproc"))))))
                                 #f
                                 new-parent-cell
-                                global-captured-vars
+                                (append global-captured-vars global-join-point-fvs)
                                 args
                                 dbg
                                 #f)
@@ -330,7 +330,7 @@
                                               '(cfi ".cfi_endproc"))))))
                               #f
                               new-parent-cell
-                              global-captured-vars
+                              (append global-captured-vars global-join-point-fvs)
                               args
                               dbg
                               #t)
@@ -433,7 +433,7 @@
                                                '(cfi ".cfi_endproc"))))))
                                 #f
                                 new-parent-cell
-                                global-captured-vars
+                                (append global-captured-vars global-join-point-fvs)
                                 args
                                 dbg
                                 #f)
@@ -615,7 +615,7 @@
                                            '(cfi ".cfi_endproc"))))))
                               #f
                               new-parent-cell
-                              global-captured-vars
+                              (append global-captured-vars global-join-point-fvs)
                               args
                               dbg
                               #t)
@@ -691,6 +691,6 @@
                                     (patch-safepoint-frame-size lir-instructions final-words final-local)))
                                 si
                                 (codegen-context-parent-cell ctx)
-                                global-captured-vars
+                                (append global-captured-vars global-join-point-fvs)
                                 params)
                           (car lambdas-to-emit-box))))))

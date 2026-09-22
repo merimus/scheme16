@@ -41,7 +41,7 @@ $CC build/test-native-elf-main.c build/test-native-elf.o -o build/test-native-el
 ./build/test-native-elf-native
 
 echo "[4/5] Compiling Scheme Program Directly to ELF64 Object via --emit-obj ($COMPILER)..."
-$COMPILER --use-stdlib --emit-obj build/test-dwarf5-native.o tests/test-dwarf5.scm
+SCHEME16_INLINE_LIMIT=0 $COMPILER --use-stdlib --emit-obj build/test-dwarf5-native.o tests/test-dwarf5.scm
 $CC -gdwarf-5 -g -pthread -O2 -fno-omit-frame-pointer -no-pie -rdynamic $RUNTIME_OBJ build/test-dwarf5-native.o build/stdlib/libscheme16_stdlib.a -o build/test-dwarf5-native -ldl -lm
 OUT=$(./build/test-dwarf5-native)
 if [ "$OUT" != "15" ]; then

@@ -109,7 +109,7 @@
              (if (and (pair? target) (eq? (car target) 'Var) (eq? (cadr target) var))
                  #t
                  (check target))))
-          ((eq? (car n) 'PairQ)
+          ((or (eq? (car n) 'PairP) (eq? (car n) 'PairQ))
            (let ((target (cadr n)))
              (if (and (pair? target) (eq? (car target) 'Var) (eq? (cadr target) var))
                  #t
@@ -168,7 +168,7 @@
           (else
            (all? check (cdr n))))))
 
-    ;; Check if all occurrences of target-var in node are strictly in constant-indexed vector contexts (VectorRef, VectorLength, VectorQ)
+    ;; Check if all occurrences of target-var in node are strictly in constant-indexed vector contexts (VectorRef, VectorLength, VectorP/VectorQ)
     (define (all-uses-destructured-vector? node var size)
       (let check ((n node))
         (cond
@@ -189,7 +189,7 @@
              (if (and (pair? target) (eq? (car target) 'Var) (eq? (cadr target) var))
                  #t
                  (check target))))
-          ((eq? (car n) 'VectorQ)
+          ((or (eq? (car n) 'VectorP) (eq? (car n) 'VectorQ))
            (let ((target (cadr n)))
              (if (and (pair? target) (eq? (car target) 'Var) (eq? (cadr target) var))
                  #t
@@ -288,31 +288,46 @@
                                    next-sra)))
 
                                ;; SRA Candidate: Non-escaping small Vector where all uses are static index refs
-                               ((and (var-no-escape? escape-info var)
-                                     (pair? val)
-                                     (eq? (car val) 'MakeVector)
-                                     (pair? (cadr val))
-                                     (eq? (car (cadr val)) 'Int)
-                                     (<= (cadr (cadr val)) 8)
-                                     (all-uses-destructured-vector? body var (cadr (cadr val)))
-                                     (all? (lambda (ob) (all-uses-destructured-vector? (cadr ob) var (cadr (cadr val)))) (cdr bs)))
-                                (when (stats-enabled?) (stats-increment-sra-scalar!))
-                                (let* ((size (cadr (cadr val)))
-                                       (fill-val (transform (caddr val) curr-sra))
-                                       (slot-syms
-                                        (let loop-slots ((i 0) (acc '()))
-                                          (if (= i size)
-                                              (reverse acc)
-                                              (loop-slots
-                                               (+ i 1)
-                                               (cons (gensym (string-append (symbol->string var) "$" (number->string i)))
-                                                     acc))))))
-                                  (let ((vec-bindings (map (lambda (sym) (list sym fill-val)) slot-syms))
-                                        (next-sra (cons (cons var (list 'vector size slot-syms)) curr-sra)))
-                                    (loop-bindings
-                                     (cdr bs)
-                                     (append (reverse vec-bindings) new-bs)
-                                     next-sra))))
+                               ((let ((vec-size-and-fill
+                                       (cond
+                                         ((and (pair? val)
+                                               (eq? (car val) 'MakeVector)
+                                               (pair? (cadr val))
+                                               (eq? (car (cadr val)) 'Int))
+                                          (cons (cadr (cadr val)) (caddr val)))
+                                         ((and (pair? val)
+                                               (eq? (car val) 'AllocateRawNurseryObject)
+                                               (pair? (cdr val))
+                                               (equal? (cadr val) '(Int 4))
+                                               (pair? (cddr val))
+                                               (pair? (caddr val))
+                                               (eq? (car (caddr val)) 'Int))
+                                          (cons (cadr (caddr val)) '(Bool #f)))
+                                         (else #f))))
+                                  (and vec-size-and-fill
+                                       (var-no-escape? escape-info var)
+                                       (<= (car vec-size-and-fill) 8)
+                                       (all-uses-destructured-vector? body var (car vec-size-and-fill))
+                                       (all? (lambda (ob) (all-uses-destructured-vector? (cadr ob) var (car vec-size-and-fill))) (cdr bs))
+                                       vec-size-and-fill))
+                                => (lambda (vec-size-and-fill)
+                                     (when (stats-enabled?) (stats-increment-sra-scalar!))
+                                     (let* ((size (car vec-size-and-fill))
+                                            (fill-val (transform (cdr vec-size-and-fill) curr-sra))
+                                            (slot-syms
+                                             (let loop-slots ((i 0) (acc '()))
+                                               (if (= i size)
+                                                   (reverse acc)
+                                                   (loop-slots
+                                                    (+ i 1)
+                                                    (cons (gensym (string-append (symbol->string var) "$" (number->string i)))
+                                                          acc))))))
+                                       (let ((vec-bindings (map (lambda (sym) (list sym fill-val)) slot-syms))
+                                             (next-sra (cons (cons var (list 'vector size slot-syms)) curr-sra)))
+                                         (loop-bindings
+                                          (cdr bs)
+                                          (append (reverse vec-bindings) new-bs)
+                                          next-sra)))))
 
                                (else
                                 (loop-bindings
@@ -338,14 +353,14 @@
                                (list 'Cdr (transform target sra-env))))
                          (list 'Cdr (transform target sra-env)))))
 
-                  ((PairQ)
+                  ((PairP PairQ)
                    (let ((target (cadr node)))
                      (if (and (pair? target) (eq? (car target) 'Var))
                          (let ((entry (assq (cadr target) sra-env)))
                            (if (and entry (eq? (sra-entry-kind (cdr entry)) 'pair))
                                '(Bool #t)
-                               (list 'PairQ (transform target sra-env))))
-                         (list 'PairQ (transform target sra-env)))))
+                               (list tag (transform target sra-env))))
+                         (list tag (transform target sra-env)))))
 
                   ((VectorRef)
                    (let ((target (cadr node))
@@ -368,14 +383,14 @@
                                (list 'VectorLength (transform target sra-env))))
                          (list 'VectorLength (transform target sra-env)))))
 
-                  ((VectorQ)
+                  ((VectorP VectorQ)
                    (let ((target (cadr node)))
                      (if (and (pair? target) (eq? (car target) 'Var))
                          (let ((entry (assq (cadr target) sra-env)))
                            (if (and entry (eq? (sra-entry-kind (cdr entry)) 'vector))
                                '(Bool #t)
-                               (list 'VectorQ (transform target sra-env))))
-                         (list 'VectorQ (transform target sra-env)))))
+                               (list tag (transform target sra-env))))
+                         (list tag (transform target sra-env)))))
 
                   ((Begin)
                    (let ((exprs (if (list? (cadr node)) (cadr node) (cdr node))))
