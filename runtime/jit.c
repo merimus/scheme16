@@ -69,27 +69,66 @@ static intptr_t resolve_tls_tpoff(const char* name) {
     exit(1);
 }
 
-static void* resolve_external_symbol(const char* name) {
+static scheme_rt_mutex_t jit_slot_mutex = SCHEME_RT_MUTEX_INITIALIZER;
+static int dynamic_so_free_slots[MAX_DYNAMIC_SO] GUARDED_BY(jit_slot_mutex);
+static int dynamic_so_free_count GUARDED_BY(jit_slot_mutex) = 0;
+
+#define EXT_SYM_CACHE_SIZE 512
+typedef struct {
+    char name[64];
+    void* addr;
+} ext_sym_cache_entry_t;
+
+static ext_sym_cache_entry_t ext_sym_cache[EXT_SYM_CACHE_SIZE];
+
+static uint64_t fnv1a_str_hash(const char* s);
+
+static void* resolve_external_symbol(const char* name) EXCLUDES(jit_slot_mutex) {
     if (strcmp(name, "scheme_entry_frame_size") == 0) {
         if (current_thread_descriptor) {
             return (void*)&current_thread_descriptor->entry_frame_size;
         }
         return (void*)&scheme_entry_frame_size;
     }
-    if (strcmp(name, "old_gen_active_start") == 0) return (void*)&old_gen_active_start;
-    if (strcmp(name, "old_gen_active_end") == 0) return (void*)&old_gen_active_end;
-    if (strcmp(name, "gc_card_table_biased") == 0) return (void*)&gc_card_table_biased;
-    void* addr = dlsym(RTLD_DEFAULT, name);
+    size_t len = strlen(name);
+    uint32_t base_idx = 0;
+    if (len < sizeof(ext_sym_cache[0].name)) {
+        base_idx = (uint32_t)fnv1a_str_hash(name) & (EXT_SYM_CACHE_SIZE - 1);
+        for (uint32_t p = 0; p < 8; p++) {
+            uint32_t slot = (base_idx + p) & (EXT_SYM_CACHE_SIZE - 1);
+            void* cached = __atomic_load_n(&ext_sym_cache[slot].addr, __ATOMIC_ACQUIRE);
+            if (!cached) break;
+            if (strcmp(ext_sym_cache[slot].name, name) == 0) {
+                return cached;
+            }
+        }
+    }
+    void* addr = NULL;
+    if (strcmp(name, "old_gen_active_start") == 0) addr = (void*)&old_gen_active_start;
+    else if (strcmp(name, "old_gen_active_end") == 0) addr = (void*)&old_gen_active_end;
+    else if (strcmp(name, "gc_card_table_biased") == 0) addr = (void*)&gc_card_table_biased;
+    else addr = dlsym(RTLD_DEFAULT, name);
     if (!addr) {
         fprintf(stderr, "JIT Error: Undefined symbol '%s': %s\n", name, dlerror());
         exit(1);
     }
+    if (len < sizeof(ext_sym_cache[0].name)) {
+        scheme_rt_mutex_lock(&jit_slot_mutex);
+        for (uint32_t p = 0; p < 8; p++) {
+            uint32_t slot = (base_idx + p) & (EXT_SYM_CACHE_SIZE - 1);
+            void* existing = __atomic_load_n(&ext_sym_cache[slot].addr, __ATOMIC_RELAXED);
+            if (!existing) {
+                memcpy(ext_sym_cache[slot].name, name, len + 1);
+                __atomic_store_n(&ext_sym_cache[slot].addr, addr, __ATOMIC_RELEASE);
+                break;
+            } else if (strcmp(ext_sym_cache[slot].name, name) == 0) {
+                break;
+            }
+        }
+        scheme_rt_mutex_unlock(&jit_slot_mutex);
+    }
     return addr;
 }
-
-static scheme_rt_mutex_t jit_slot_mutex = SCHEME_RT_MUTEX_INITIALIZER;
-static int dynamic_so_free_slots[MAX_DYNAMIC_SO] GUARDED_BY(jit_slot_mutex);
-static int dynamic_so_free_count GUARDED_BY(jit_slot_mutex) = 0;
 
 static int acquire_dynamic_so_slot(void) EXCLUDES(jit_slot_mutex) {
     scheme_rt_mutex_lock(&jit_slot_mutex);

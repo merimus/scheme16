@@ -9,6 +9,12 @@
           (scheme16 compat))
   (begin
 
+    (define (begin-has-list-form? ast)
+      (and (= (length ast) 2)
+           (or (null? (cadr ast))
+               (and (pair? (cadr ast))
+                    (pair? (caadr ast))))))
+
     ;; Helper to build the reference/caller map.
     ;; Fills a hash table mapping sym -> list of (caller . tail?)
     (define (analyze-refs ast tail? caller acc-ht)
@@ -23,6 +29,15 @@
                        (hash-table-set! acc-ht sym (cons (cons caller #f) curr))
                        (hash-table-set! acc-ht sym (list (cons caller #f))))
                    acc-ht)))
+
+              ((eq? tag 'SetVar)
+               (let ((sym (cadr ast))
+                     (val (caddr ast)))
+                 (let ((curr (hash-table-ref/default acc-ht sym #f)))
+                   (if curr
+                       (hash-table-set! acc-ht sym (cons (cons caller #f) curr))
+                       (hash-table-set! acc-ht sym (list (cons caller #f)))))
+                 (analyze-refs val #f caller acc-ht)))
 
               ((eq? tag 'App)
                (let ((proc (cadr ast))
@@ -58,8 +73,15 @@
                  acc-ht))
 
               ((eq? tag 'Begin)
-               (for-each (lambda (e) (analyze-refs e #f caller acc-ht)) (cdr ast))
-               acc-ht)
+               (let ((exprs (if (begin-has-list-form? ast) (cadr ast) (cdr ast))))
+                 (let loop ((es exprs))
+                   (cond
+                     ((null? es) acc-ht)
+                     ((null? (cdr es))
+                      (analyze-refs (car es) tail? caller acc-ht))
+                     (else
+                      (analyze-refs (car es) #f caller acc-ht)
+                      (loop (cdr es)))))))
 
               ((eq? tag 'Let)
                (let ((bindings (cadr ast))
@@ -105,7 +127,12 @@
                   ((eq? tag 'Letrec)
                    (let ((bindings (cadr node))
                          (body (caddr node)))
-                     (for-each (lambda (x) (set! acc (cons (car x) acc))) bindings)
+                     (for-each (lambda (x)
+                                 (if (and (pair? (cadr x))
+                                          (memq (caadr x) '(Lambda LambdaRest)))
+                                     (set! acc (cons (car x) acc))
+                                     #f))
+                               bindings)
                      (for-each (lambda (x) (rec (cadr x))) bindings)
                      (rec body)))
                   (else
@@ -140,7 +167,8 @@
                                                   (let ((ref-list (hash-table-ref/default refs v #f)))
                                                     (if (not ref-list)
                                                         #f
-                                                        (and (every (lambda (ref) (cdr ref)) ref-list)
+                                                        (and (any (lambda (ref) (memq (car ref) cands)) ref-list)
+                                                             (every (lambda (ref) (cdr ref)) ref-list)
                                                              (every (lambda (ref)
                                                                       (let ((caller (car ref)))
                                                                         (or (eq? caller 'top)
@@ -238,7 +266,9 @@
                                  (else
                                   (cons (transform-ast (car es) #f parent contified-vars)
                                         (loop (cdr es))))))))
-                (cons 'Begin (loop (cdr ast)))))
+                (if (begin-has-list-form? ast)
+                    (list 'Begin (loop (cadr ast)))
+                    (cons 'Begin (loop (cdr ast))))))
 
              ((eq? tag 'Let)
               (list 'Let

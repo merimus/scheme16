@@ -511,12 +511,10 @@
 
     ;; --- Mutated & SetVar Analysis ---
     (define (count-setvars ast)
-      (let ((counts '()))
+      (let ((counts-ht (make-hash-table eq?)))
         (letrec ((add-count! (lambda (var)
-                               (let ((pair (assq var counts)))
-                                 (if pair
-                                     (set-cdr! pair (+ (cdr pair) 1))
-                                     (set! counts (cons (cons var 1) counts))))))
+                               (hash-table-set! counts-ht var
+                                                (+ 1 (hash-table-ref/default counts-ht var 0)))))
                  (rec (lambda (node)
                         (cond
                           ((not (pair? node)) #f)
@@ -544,7 +542,7 @@
                                 (rec (car node))
                                 (rec (cdr node))))))))))
           (rec ast)
-          counts)))
+          (hash-table->alist counts-ht))))
 
     (define (collect-mutated-vars ast . opt-globals)
       (let* ((globals (if (null? opt-globals) '() (car opt-globals)))
