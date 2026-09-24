@@ -40,32 +40,6 @@ void* extract_c_pointer(intptr_t val) {
     return NULL;
 }
 
-intptr_t scheme_c_pointer_p(intptr_t val) {
-    if ((val & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(val);
-        if ((header & HEAP_TYPE_MASK) == TYPE_C_POINTER) {
-            return SCHEME_TRUE_VAL;
-        }
-    }
-    return SCHEME_FALSE_VAL;
-}
-
-intptr_t scheme_c_null_p(intptr_t val) {
-    if (val == SCHEME_FALSE_VAL) return SCHEME_TRUE_VAL;
-    if ((val & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
-        uint64_t header = GET_OBJECT_HEADER(val);
-        if ((header & HEAP_TYPE_MASK) == TYPE_C_POINTER) {
-            void* ptr = *(void**)UNTAG_HEAP_PTR(val);
-            return SCHEME_BOOL_VAL(ptr == NULL);
-        }
-    }
-    return SCHEME_FALSE_VAL;
-}
-
-intptr_t scheme_c_null_pointer(uint64_t asid) {
-    return allocate_c_pointer(NULL, asid);
-}
-
 intptr_t scheme_c_pointer_to_address(intptr_t val) {
     void* ptr = extract_c_pointer(val);
     return TAG_FIXNUM((intptr_t)ptr);
@@ -73,19 +47,6 @@ intptr_t scheme_c_pointer_to_address(intptr_t val) {
 
 intptr_t scheme_address_to_c_pointer(intptr_t addr_val, uint64_t asid) {
     void* ptr = (void*)UNTAG_FIXNUM(addr_val);
-    return allocate_c_pointer(ptr, asid);
-}
-
-intptr_t scheme_c_malloc(intptr_t size_val, uint64_t asid) {
-    size_t size = (size_t)UNTAG_FIXNUM(size_val);
-    void* ptr = malloc(size);
-    return allocate_c_pointer(ptr, asid);
-}
-
-intptr_t scheme_c_calloc(intptr_t count_val, intptr_t size_val, uint64_t asid) {
-    size_t count = (size_t)UNTAG_FIXNUM(count_val);
-    size_t size = (size_t)UNTAG_FIXNUM(size_val);
-    void* ptr = calloc(count, size);
     return allocate_c_pointer(ptr, asid);
 }
 
@@ -112,11 +73,6 @@ intptr_t scheme_make_pinned_bytevector(intptr_t k_val, intptr_t fill_val, uint64
     uint8_t* payload = (uint8_t*)UNTAG_HEAP_PTR(oldgen_obj);
     memset(payload, fill, (size_t)byte_count);
     return oldgen_obj;
-}
-
-intptr_t scheme_bytevector_to_c_pointer(intptr_t bv_val, uint64_t asid) {
-    void* ptr = extract_c_pointer(bv_val);
-    return allocate_c_pointer(ptr, asid);
 }
 
 intptr_t scheme_c_ref_u8(intptr_t ptr_val, intptr_t offset_val) {
@@ -202,42 +158,6 @@ intptr_t scheme_c_string_to_string(intptr_t ptr_val, uint64_t asid) {
     return allocate_string(s);
 }
 
-intptr_t scheme_string_to_c_string(intptr_t str_val, uint64_t asid) {
-    const char* s = (const char*)extract_c_pointer(str_val);
-    if (!s) return allocate_c_pointer(NULL, asid);
-    char* copy = strdup(s);
-    return allocate_c_pointer(copy, asid);
-}
-
-intptr_t scheme_foreign_load_library(intptr_t path_val, uint64_t asid) {
-    const char* path = NULL;
-    if (path_val != SCHEME_FALSE_VAL && path_val != SCHEME_NIL_VAL) {
-        path = (const char*)extract_c_pointer(path_val);
-        if (path && strlen(path) == 0) path = NULL;
-    }
-    void* handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
-    if (!handle) {
-        return SCHEME_FALSE_VAL;
-    }
-    return allocate_c_pointer(handle, asid);
-}
-
-intptr_t scheme_foreign_dlsym(intptr_t handle_val, intptr_t sym_val, uint64_t asid) {
-    void* handle = extract_c_pointer(handle_val);
-    const char* sym = (const char*)extract_c_pointer(sym_val);
-    if (!sym) return SCHEME_FALSE_VAL;
-    void* fn = dlsym(handle ? handle : RTLD_DEFAULT, sym);
-    if (!fn) return SCHEME_FALSE_VAL;
-    return allocate_c_pointer(fn, asid);
-}
-
-intptr_t scheme_foreign_dlerror(uint64_t asid) {
-    (void)asid;
-    const char* err = dlerror();
-    if (!err) return SCHEME_FALSE_VAL;
-    return allocate_string(err);
-}
-
 // ============================================================================
 // C-to-Scheme Callback Trampolines
 // ============================================================================
@@ -253,8 +173,13 @@ typedef struct {
 static scheme_rt_mutex_t ffi_callbacks_mutex = SCHEME_RT_MUTEX_INITIALIZER;
 static ffi_callback_entry_t ffi_callbacks[MAX_FFI_CALLBACKS] GUARDED_BY(ffi_callbacks_mutex);
 
+intptr_t scheme_bignum_handler_closure = SCHEME_FALSE_VAL;
+
 void gc_scan_ffi_roots(void) REQUIRES(thread_table_mutex) EXCLUDES(ffi_callbacks_mutex) {
     scheme_rt_mutex_lock(&ffi_callbacks_mutex);
+    if (is_heap_ptr(scheme_bignum_handler_closure)) {
+        scheme_bignum_handler_closure = forward(scheme_bignum_handler_closure);
+    }
     for (int i = 0; i < MAX_FFI_CALLBACKS; i++) {
         if (ffi_callbacks[i].active && is_heap_ptr(ffi_callbacks[i].closure_val)) {
             ffi_callbacks[i].closure_val = forward(ffi_callbacks[i].closure_val);
@@ -268,6 +193,12 @@ extern intptr_t evacuate_value_local(thread_t* self, intptr_t val);
 void gc_scan_ffi_roots_local(thread_t* self) EXCLUDES(ffi_callbacks_mutex) {
     if (!self || !self->nursery_start) return;
     scheme_rt_mutex_lock(&ffi_callbacks_mutex);
+    if (is_heap_ptr(scheme_bignum_handler_closure)) {
+        uint8_t* ptr = (uint8_t*)UNTAG_HEAP_PTR(scheme_bignum_handler_closure);
+        if (ptr >= self->nursery_start && ptr < self->nursery_end) {
+            scheme_bignum_handler_closure = evacuate_value_local(self, scheme_bignum_handler_closure);
+        }
+    }
     for (int i = 0; i < MAX_FFI_CALLBACKS; i++) {
         if (ffi_callbacks[i].active && is_heap_ptr(ffi_callbacks[i].closure_val)) {
             uint8_t* ptr = (uint8_t*)UNTAG_HEAP_PTR(ffi_callbacks[i].closure_val);
@@ -321,6 +252,43 @@ static intptr_t call_scheme_closure_with_args(intptr_t proc_val, int argc, intpt
         : "r"(rax_val)
         : "r8", "r9", "memory"
     );
+    return res;
+}
+
+intptr_t scheme_call_closure(intptr_t proc_val, int argc, intptr_t* args) {
+    thread_t* self = current_thread_descriptor;
+    void* prev_last_rbp = self->last_scheme_rbp;
+    void* prev_ret_addr = self->blocking_c_call_return_address;
+    int prev_in_c = in_c_runtime;
+
+    if (self->ffi_depth < 16) {
+        int d = self->ffi_depth;
+        self->ffi_saved_rbp[d] = prev_last_rbp;
+        self->ffi_saved_ret_addr[d] = prev_ret_addr;
+        self->ffi_saved_rbx[d] = self->saved_rbx;
+        self->ffi_saved_r12[d] = self->saved_r12;
+        self->ffi_saved_r13[d] = self->saved_r13;
+        self->ffi_depth = d + 1;
+    }
+    self->last_scheme_rbp = NULL;
+    self->blocking_c_call_return_address = NULL;
+    in_c_runtime = 0;
+
+    intptr_t res = call_scheme_closure_with_args(proc_val, argc, args);
+
+    if (self->ffi_depth > 0) {
+        self->ffi_depth--;
+        int d = self->ffi_depth;
+        self->last_scheme_rbp = self->ffi_saved_rbp[d];
+        self->blocking_c_call_return_address = self->ffi_saved_ret_addr[d];
+        self->saved_rbx = self->ffi_saved_rbx[d];
+        self->saved_r12 = self->ffi_saved_r12[d];
+        self->saved_r13 = self->ffi_saved_r13[d];
+    } else {
+        self->last_scheme_rbp = prev_last_rbp;
+        self->blocking_c_call_return_address = prev_ret_addr;
+    }
+    in_c_runtime = prev_in_c;
     return res;
 }
 

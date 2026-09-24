@@ -32,22 +32,6 @@ intptr_t scheme_get_current_rss_kb(void) {
     return 0;
 }
 
-typedef struct {
-    const char* name;
-    uintptr_t addr;
-    int sec_idx;
-    int type;
-    size_t size;
-} jit_sym_entry_t;
-
-static inline intptr_t pair_car(intptr_t p) {
-    return ((intptr_t*)UNTAG_HEAP_PTR(p))[0];
-}
-
-static inline intptr_t pair_cdr(intptr_t p) {
-    return ((intptr_t*)UNTAG_HEAP_PTR(p))[1];
-}
-
 static inline const char* scheme_str_ptr(intptr_t s) {
     return (const char*)UNTAG_HEAP_PTR(s);
 }
@@ -238,98 +222,9 @@ static uint64_t fnv1a_str_hash(const char* s) {
     return h ? h : 1;
 }
 
-typedef struct {
-    jit_sym_entry_t* syms;
-    size_t count;
-    size_t* buckets;
-    size_t mask;
-} jit_sym_table_t;
-
-static void init_jit_sym_table(jit_sym_table_t* tbl, jit_sym_entry_t* syms, size_t count) {
-    tbl->syms = syms;
-    tbl->count = count;
-    size_t cap = 16;
-    while (cap < count * 2 + 8) cap <<= 1;
-    tbl->buckets = (size_t*)calloc(cap, sizeof(size_t));
-    if (!tbl->buckets) {
-        fprintf(stderr, "JIT Error: calloc failed for symbol table buckets\n");
-        exit(1);
-    }
-    tbl->mask = cap - 1;
-    for (size_t i = 0; i < count; i++) {
-        uint64_t h = fnv1a_str_hash(syms[i].name);
-        size_t pos = h & tbl->mask;
-        while (tbl->buckets[pos] != 0) {
-            pos = (pos + 1) & tbl->mask;
-        }
-        tbl->buckets[pos] = i + 1;
-    }
-}
-
-static uintptr_t lookup_jit_sym(jit_sym_table_t* tbl, const char* name, int* found_out) {
-    uint64_t h = fnv1a_str_hash(name);
-    size_t pos = h & tbl->mask;
-    while (tbl->buckets[pos] != 0) {
-        size_t idx = tbl->buckets[pos] - 1;
-        if (strcmp(tbl->syms[idx].name, name) == 0) {
-            if (found_out) *found_out = 1;
-            return tbl->syms[idx].addr;
-        }
-        pos = (pos + 1) & tbl->mask;
-    }
-    if (found_out) *found_out = 0;
-    return 0;
-}
-
-static inline int32_t check_reloc_disp32(intptr_t disp, const char* sym_name, const char* reloc_kind) {
-    if (disp < INT32_MIN || disp > INT32_MAX) {
-        fprintf(stderr, "JIT Error: 32-bit %s relocation overflow for symbol '%s' (disp=%ld)\n",
-                reloc_kind, sym_name, (long)disp);
-        exit(1);
-    }
-    return (int32_t)disp;
-}
-
-intptr_t scheme_jit_execute_module(
-    intptr_t text_bv,
-    intptr_t rodata_bv,
-    intptr_t data_bv,
-    intptr_t sym_list,
-    intptr_t reloc_list)
-{
-    uint64_t text_hdr = GET_OBJECT_HEADER(text_bv);
-    size_t text_len = GET_PAYLOAD_SIZE(text_hdr);
-    uint8_t* text_src = (uint8_t*)UNTAG_HEAP_PTR(text_bv);
-
-    uint64_t rodata_hdr = GET_OBJECT_HEADER(rodata_bv);
-    size_t rodata_len = GET_PAYLOAD_SIZE(rodata_hdr);
-    uint8_t* rodata_src = (uint8_t*)UNTAG_HEAP_PTR(rodata_bv);
-
-    uint64_t data_hdr = GET_OBJECT_HEADER(data_bv);
-    size_t data_len = GET_PAYLOAD_SIZE(data_hdr);
-    uint8_t* data_src = (uint8_t*)UNTAG_HEAP_PTR(data_bv);
-
-    // Count symbols and relocations
-    size_t num_syms = 0;
-    for (intptr_t cur = sym_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
-        num_syms++;
-    }
-    size_t num_relocs = 0;
-    for (intptr_t cur = reloc_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
-        num_relocs++;
-    }
-
-    size_t page_size = 4096;
-    size_t plt_max_size = (num_relocs + 1) * 8;
-    size_t got_max_size = (num_relocs + 1) * 8;
-
-    size_t text_total = ((text_len + plt_max_size + page_size - 1) / page_size) * page_size;
-    size_t rodata_aligned = (rodata_len + 7) & ~7ULL;
-    size_t got_offset_in_rodata = rodata_aligned;
-    size_t rodata_total = (rodata_aligned + got_max_size + 7) & ~7ULL;
-    size_t data_aligned = (data_len + 7) & ~7ULL;
-    size_t data_total = ((rodata_total + data_aligned + page_size - 1) / page_size) * page_size;
-
+intptr_t scheme_jit_alloc_region(intptr_t text_total_val, intptr_t data_total_val) {
+    size_t text_total = (size_t)(text_total_val >> 3);
+    size_t data_total = (size_t)(data_total_val >> 3);
     uint8_t* region = (uint8_t*)mmap(
         NULL,
         text_total + data_total,
@@ -341,155 +236,57 @@ intptr_t scheme_jit_execute_module(
         perror("JIT Error: mmap failed");
         exit(1);
     }
+    return ((intptr_t)region) << 3;
+}
+
+intptr_t scheme_jit_resolve_symbol(intptr_t name_str) {
+    const char* name = scheme_str_ptr(name_str);
+    void* addr = resolve_external_symbol(name);
+    return ((intptr_t)addr) << 3;
+}
+
+intptr_t scheme_jit_resolve_tls_tpoff(intptr_t name_str) {
+    const char* name = scheme_str_ptr(name_str);
+    intptr_t off = resolve_tls_tpoff(name);
+    return off << 3;
+}
+
+intptr_t scheme_jit_run_linked_image(
+    intptr_t text_full_bv,
+    intptr_t rodata_full_bv,
+    intptr_t data_full_bv,
+    intptr_t meta_vec)
+{
+    intptr_t* vec_fields = (intptr_t*)UNTAG_HEAP_PTR(meta_vec);
+    uint8_t* region = (uint8_t*)(vec_fields[0] >> 3);
+    size_t text_total = (size_t)(vec_fields[1] >> 3);
+    size_t rodata_total = (size_t)(vec_fields[2] >> 3);
+    size_t data_total = (size_t)(vec_fields[3] >> 3);
+    uintptr_t entry_addr = (uintptr_t)(vec_fields[4] >> 3);
+    uintptr_t sm_addr = (uintptr_t)(vec_fields[5] >> 3);
+    uintptr_t cm_addr = (uintptr_t)(vec_fields[6] >> 3);
+    uintptr_t gr_addr = (uintptr_t)(vec_fields[7] >> 3);
+    int has_sm = (int)(vec_fields[8] >> 3);
 
     uint8_t* text_base = region;
     uint8_t* rodata_base = region + text_total;
     uint8_t* data_base = rodata_base + rodata_total;
 
-    memcpy(text_base, text_src, text_len);
-    memcpy(rodata_base, rodata_src, rodata_len);
-    memcpy(data_base, data_src, data_len);
+    size_t text_copy_len = GET_PAYLOAD_SIZE(GET_OBJECT_HEADER(text_full_bv));
+    size_t rodata_copy_len = GET_PAYLOAD_SIZE(GET_OBJECT_HEADER(rodata_full_bv));
+    size_t data_copy_len = GET_PAYLOAD_SIZE(GET_OBJECT_HEADER(data_full_bv));
 
-    size_t next_plt_off = (text_len + 7) & ~7ULL;
-    size_t next_got_off = got_offset_in_rodata;
+    memcpy(text_base, (void*)UNTAG_HEAP_PTR(text_full_bv), text_copy_len);
+    memcpy(rodata_base, (void*)UNTAG_HEAP_PTR(rodata_full_bv), rodata_copy_len);
+    memcpy(data_base, (void*)UNTAG_HEAP_PTR(data_full_bv), data_copy_len);
 
-    // Populate symbol table
-    jit_sym_entry_t* syms = (jit_sym_entry_t*)calloc(num_syms + 1, sizeof(jit_sym_entry_t));
-    if (!syms) {
-        fprintf(stderr, "JIT Error: calloc failed for symbol table\n");
-        exit(1);
-    }
-    size_t idx = 0;
-    for (intptr_t cur = sym_list; cur != SCHEME_NIL_VAL && idx < num_syms; cur = pair_cdr(cur)) {
-        intptr_t entry = pair_car(cur);
-        const char* name = scheme_str_ptr(pair_car(entry));
-        intptr_t r1 = pair_cdr(entry);
-        int sec_idx = (int)(pair_car(r1) >> 3);
-        intptr_t r2 = pair_cdr(r1);
-        size_t offset = (size_t)(pair_car(r2) >> 3);
-        intptr_t r3 = pair_cdr(r2);
-        intptr_t r4 = (r3 != SCHEME_NIL_VAL) ? pair_cdr(r3) : SCHEME_NIL_VAL;
-        int type = (r4 != SCHEME_NIL_VAL) ? (int)(pair_car(r4) >> 3) : 0;
-        intptr_t r5 = (r4 != SCHEME_NIL_VAL) ? pair_cdr(r4) : SCHEME_NIL_VAL;
-        size_t sz = (r5 != SCHEME_NIL_VAL) ? (size_t)(pair_car(r5) >> 3) : 0;
-
-        uintptr_t base = (sec_idx == 1) ? (uintptr_t)text_base
-                       : (sec_idx == 2) ? (uintptr_t)rodata_base
-                                        : (uintptr_t)data_base;
-        syms[idx].name = name;
-        syms[idx].addr = base + offset;
-        syms[idx].sec_idx = sec_idx;
-        syms[idx].type = type;
-        syms[idx].size = sz;
-        idx++;
-    }
-    jit_sym_table_t sym_tbl;
-    init_jit_sym_table(&sym_tbl, syms, idx);
-
-    // Apply relocations
-    for (intptr_t cur = reloc_list; cur != SCHEME_NIL_VAL; cur = pair_cdr(cur)) {
-        intptr_t entry = pair_car(cur);
-        int sec_idx = (int)(pair_car(entry) >> 3);
-        intptr_t r1 = pair_cdr(entry);
-        size_t offset = (size_t)(pair_car(r1) >> 3);
-        intptr_t r2 = pair_cdr(r1);
-        const char* sym_name = scheme_str_ptr(pair_car(r2));
-        intptr_t r3 = pair_cdr(r2);
-        int type_code = (int)(pair_car(r3) >> 3);
-        intptr_t r4 = pair_cdr(r3);
-        intptr_t addend = (pair_car(r4) >> 3);
-
-        uint8_t* patch_ptr = (sec_idx == 1) ? (text_base + offset)
-                           : (sec_idx == 2) ? (rodata_base + offset)
-                                            : (data_base + offset);
-
-        int is_local = 0;
-        uintptr_t local_addr = lookup_jit_sym(&sym_tbl, sym_name, &is_local);
-
-        if (type_code == 1) {
-            // R_X86_64_64: 64-bit absolute
-            uintptr_t target = is_local ? local_addr : (uintptr_t)resolve_external_symbol(sym_name);
-            *(uint64_t*)patch_ptr = (uint64_t)(target + addend);
-        } else if (type_code == 2) {
-            // R_X86_64_PC32: 32-bit PC-relative
-            uintptr_t target = is_local ? local_addr : (uintptr_t)resolve_external_symbol(sym_name);
-            intptr_t disp = (intptr_t)(target + addend) - (intptr_t)patch_ptr;
-            *(int32_t*)patch_ptr = check_reloc_disp32(disp, sym_name, "R_X86_64_PC32");
-        } else if (type_code == 4) {
-            // R_X86_64_PLT32: Procedure call
-            if (is_local) {
-                intptr_t disp = (intptr_t)(local_addr + addend) - (intptr_t)patch_ptr;
-                *(int32_t*)patch_ptr = check_reloc_disp32(disp, sym_name, "R_X86_64_PLT32");
-            } else {
-                uint64_t* got_slot = (uint64_t*)(rodata_base + next_got_off);
-                next_got_off += 8;
-                *got_slot = (uint64_t)resolve_external_symbol(sym_name);
-
-                uint8_t* plt_stub = text_base + next_plt_off;
-                next_plt_off += 8;
-                plt_stub[0] = 0xff;
-                plt_stub[1] = 0x25; // jmpq *disp32(%rip)
-                int32_t got_disp = check_reloc_disp32((intptr_t)got_slot - (intptr_t)(plt_stub + 6), sym_name, "PLT-GOT");
-                *(int32_t*)(plt_stub + 2) = got_disp;
-                plt_stub[6] = 0x90;
-                plt_stub[7] = 0x90;
-
-                intptr_t call_disp = (intptr_t)((uintptr_t)plt_stub + addend) - (intptr_t)patch_ptr;
-                *(int32_t*)patch_ptr = check_reloc_disp32(call_disp, sym_name, "R_X86_64_PLT32");
-            }
-        } else if (type_code == 9) {
-            // R_X86_64_GOTPCREL: 32-bit PC-relative to GOT slot
-            uint64_t* got_slot = (uint64_t*)(rodata_base + next_got_off);
-            next_got_off += 8;
-            *got_slot = is_local ? (uint64_t)local_addr : (uint64_t)resolve_external_symbol(sym_name);
-            intptr_t disp = (intptr_t)((uintptr_t)got_slot + addend) - (intptr_t)patch_ptr;
-            *(int32_t*)patch_ptr = check_reloc_disp32(disp, sym_name, "R_X86_64_GOTPCREL");
-        } else if (type_code == 22) {
-            // R_X86_64_GOTTPOFF: 32-bit PC-relative to GOT slot holding TLS offset
-            int64_t* got_slot = (int64_t*)(rodata_base + next_got_off);
-            next_got_off += 8;
-            *got_slot = (int64_t)resolve_tls_tpoff(sym_name);
-            intptr_t disp = (intptr_t)((uintptr_t)got_slot + addend) - (intptr_t)patch_ptr;
-            *(int32_t*)patch_ptr = check_reloc_disp32(disp, sym_name, "R_X86_64_GOTTPOFF");
-        } else {
-            fprintf(stderr, "JIT Error: Unsupported relocation type %d for '%s'\n", type_code, sym_name);
-            exit(1);
-        }
-    }
-
-    // Make .text executable
     if (mprotect(text_base, text_total, PROT_READ | PROT_EXEC) != 0) {
         fprintf(stderr, "JIT Error: mprotect(PROT_READ | PROT_EXEC) failed\n");
         exit(1);
     }
 
-    // Write perf map if SCHEME16_PERF_MAP is enabled
-    const char* perf_env = getenv("SCHEME16_PERF_MAP");
-    if (perf_env && strcmp(perf_env, "1") == 0) {
-        char path[128];
-        snprintf(path, sizeof(path), "/tmp/perf-%d.map", getpid());
-        FILE* fp = fopen(path, "a");
-        if (fp) {
-            for (size_t i = 0; i < num_syms; i++) {
-                if (syms[i].type == 2 && syms[i].size > 0) {
-                    fprintf(fp, "%lx %lx %s\n",
-                            (unsigned long)syms[i].addr,
-                            (unsigned long)syms[i].size,
-                            syms[i].name);
-                }
-            }
-            fclose(fp);
-        }
-    }
-
-    // Register dynamic stackmaps, closure maps, and global roots for GC
-    int has_sm = 0, has_cm = 0, has_gr = 0;
-    uintptr_t sm_addr = lookup_jit_sym(&sym_tbl, "scheme_stackmaps", &has_sm);
-    uintptr_t cm_addr = lookup_jit_sym(&sym_tbl, "scheme_closure_maps", &has_cm);
-    uintptr_t gr_addr = lookup_jit_sym(&sym_tbl, "scheme_global_roots", &has_gr);
-
     int dynamic_idx = -1;
-    if (has_sm) {
+    if (has_sm && sm_addr != 0) {
         uint64_t* maps = (uint64_t*)sm_addr;
         uint64_t dynamic_count = maps[0];
         if (dynamic_count > 1) {
@@ -514,20 +311,10 @@ intptr_t scheme_jit_execute_module(
         __atomic_store_n(&dynamic_so_text_end[slot], (void*)(text_base + text_total), __ATOMIC_RELEASE);
         __atomic_store_n(&dynamic_so_sorted[slot], 1, __ATOMIC_RELEASE);
         __atomic_store_n(&dynamic_so_stackmaps[slot], maps, __ATOMIC_RELEASE);
-        __atomic_store_n(&dynamic_so_closure_maps[slot], has_cm ? (uint64_t*)cm_addr : NULL, __ATOMIC_RELEASE);
-        __atomic_store_n(&dynamic_so_global_roots[slot], has_gr ? (intptr_t**)gr_addr : NULL, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_closure_maps[slot], cm_addr != 0 ? (uint64_t*)cm_addr : NULL, __ATOMIC_RELEASE);
+        __atomic_store_n(&dynamic_so_global_roots[slot], gr_addr != 0 ? (intptr_t**)gr_addr : NULL, __ATOMIC_RELEASE);
         __atomic_add_fetch(&dynamic_so_epoch, 1, __ATOMIC_SEQ_CST);
     }
-
-    int has_entry = 0;
-    uintptr_t entry_addr = lookup_jit_sym(&sym_tbl, "scheme_entry", &has_entry);
-    if (!has_entry) {
-        fprintf(stderr, "JIT Error: 'scheme_entry' symbol not found in JIT module\n");
-        exit(1);
-    }
-
-    free(sym_tbl.buckets);
-    free(syms);
 
     if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST) || gc_pending) {
         scheme_enter_blocking_call();

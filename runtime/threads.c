@@ -190,11 +190,11 @@ void sigsegv_handler(int sig, siginfo_t* info, void* context) {
 }
 
 void sigusr1_handler(int sig, siginfo_t* info, void* context) {
+    (void)sig;
+    (void)info;
+    (void)context;
     thread_t* self = current_thread_descriptor;
     if (!self) return;
-    if (self->state != THREAD_RUNNING && self->state != THREAD_SUSPEND_PENDING) return;
-    
-    self->state = THREAD_SUSPEND_PENDING;
     gc_pending = 1;
 }
 
@@ -418,7 +418,7 @@ void* scheme_thread_entry(void* arg) {
     self->blocking_c_call_return_address = NULL;
 
     // Promote self->result (and any remaining young objects) to Old Gen so nursery is 100% empty on exit
-    if (self->nursery_free > self->nursery_start) {
+    if (self->nursery_free > self->nursery_start || r15 > self->nursery_start || remembered_set_count > 0) {
         scheme_collect_garbage_local_with_roots(self, NULL, 0);
     }
     
@@ -667,8 +667,9 @@ intptr_t scheme_mutex_lock(intptr_t mutex_obj) {
 }
 
 intptr_t scheme_mutex_unlock(intptr_t mutex_obj) {
-    if (remembered_set_count > 0) {
-        scheme_collect_garbage_local_with_roots(current_thread_descriptor, &mutex_obj, 1);
+    thread_t* self = current_thread_descriptor;
+    if (self && ((r15 > self->nursery_start) || (self->nursery_free > self->nursery_start) || remembered_set_count > 0)) {
+        scheme_collect_garbage_local_with_roots(self, &mutex_obj, 1);
     }
     pthread_mutex_t* m = *(pthread_mutex_t**)UNTAG_HEAP_PTR(mutex_obj);
     if (!m) {
@@ -719,10 +720,11 @@ intptr_t scheme_sys_condvar_make(uint64_t asid) {
 }
 
 intptr_t scheme_sys_condvar_wait(intptr_t cond_obj, intptr_t mutex_obj) {
-    if (remembered_set_count > 0) {
+    thread_t* self = current_thread_descriptor;
+    if (self && ((r15 > self->nursery_start) || (self->nursery_free > self->nursery_start) || remembered_set_count > 0)) {
         scheme_exit_blocking_call();
         intptr_t roots[2] = { cond_obj, mutex_obj };
-        scheme_collect_garbage_local_with_roots(current_thread_descriptor, roots, 2);
+        scheme_collect_garbage_local_with_roots(self, roots, 2);
         cond_obj = roots[0];
         mutex_obj = roots[1];
         scheme_enter_blocking_call();

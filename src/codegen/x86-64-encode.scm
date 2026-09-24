@@ -794,6 +794,14 @@
                #f)
            (asm-buf-emit-u8! buf #x89)
            (asm-buf-emit-u8! buf (modrm-byte 3 (reg-low3 src) (reg-low3 dst))))
+          ((and (pair? src) (symbol? dst))
+           (emit-rex-mem! buf #f dst src)
+           (asm-buf-emit-u8! buf #x8b)
+           (emit-mem-modrm! buf ctx (reg-low3 dst) src))
+          ((and (symbol? src) (pair? dst))
+           (emit-rex-mem! buf #f src dst)
+           (asm-buf-emit-u8! buf #x89)
+           (emit-mem-modrm! buf ctx (reg-low3 src) dst))
           (else
            (error "Invalid operands for movl" (list src dst))))))
 

@@ -31,13 +31,6 @@ intptr_t evacuate_value_local(thread_t* self, intptr_t val) {
     uint64_t type = header & HEAP_TYPE_MASK;
     uint64_t alloc_size = get_object_alloc_size(type, payload_size);
     uint64_t total_object_size = alloc_size + 8;
-    if (total_object_size > 256ULL * 1024 * 1024 || type > MAX_HEAP_TYPE) {
-        fprintf(stderr, "\n[GC-DIAG] evacuate_value_local(tid=%d, bench=%s) corrupt header=0x%lx (type=%lu, payload=%lu) at old_hdr_ptr=%p (val=0x%lx, nursery=[%p..%p], free=%p)\n",
-                self->thread_index, self->active_task_label,
-                (unsigned long)header, (unsigned long)type, (unsigned long)payload_size, old_hdr_ptr, (unsigned long)val,
-                self->nursery_start, self->nursery_end, self->nursery_free);
-        _exit(1);
-    }
 
     __atomic_fetch_add(&gc_stats_objects_promoted, 1, __ATOMIC_RELAXED);
     self->bytes_promoted_this_cycle += total_object_size;
@@ -60,8 +53,17 @@ intptr_t evacuate_value_local(thread_t* self, intptr_t val) {
 
 static inline __attribute__((always_inline)) intptr_t local_forward_slot_cb(void* ctx, intptr_t val, const char* desc, intptr_t* slot_ptr) {
     (void)desc;
-    (void)slot_ptr;
-    return evacuate_value_local((thread_t*)ctx, val);
+    intptr_t new_val = evacuate_value_local((thread_t*)ctx, val);
+    if (slot_ptr && is_heap_ptr(new_val)) {
+        uint8_t* slot_u8 = (uint8_t*)slot_ptr;
+        if (slot_u8 >= old_gen_active_start && slot_u8 < old_gen_active_end) {
+            uint8_t* target_u8 = (uint8_t*)UNTAG_HEAP_PTR(new_val);
+            if (target_u8 < old_gen_active_start || target_u8 >= old_gen_active_end) {
+                gc_mark_card(slot_ptr);
+            }
+        }
+    }
+    return new_val;
 }
 
 static void gc_scan_single_object_local(thread_t* self, uint8_t* scan) {
@@ -193,26 +195,28 @@ void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roo
     intptr_t* prev_extra_roots = self->local_gc_extra_roots;
     int prev_extra_count = self->local_gc_extra_root_count;
     if (extra_roots != NULL && extra_root_count > 0) {
-        self->local_gc_extra_roots = extra_roots;
-        self->local_gc_extra_root_count = extra_root_count;
+        gc_push_extra_roots(extra_roots, extra_root_count, &prev_extra_roots, &prev_extra_count);
     }
 
     scheme_rt_mutex_lock(&resume_mutex);
     if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
         wait_for_stw_gc_under_resume_mutex(self);
         scheme_rt_mutex_unlock(&resume_mutex);
-        self->local_gc_extra_roots = prev_extra_roots;
-        self->local_gc_extra_root_count = prev_extra_count;
+        if (extra_roots != NULL && extra_root_count > 0) {
+            gc_pop_extra_roots(prev_extra_roots, prev_extra_count);
+        }
         return;
     }
 
     uint64_t self_nursery_sz = (uint64_t)(self->nursery_end - self->nursery_start);
     if (immix_get_available_bytes() < self_nursery_sz * 4 ||
-        old_gen_resize_pending) {
+        old_gen_resize_pending ||
+        (self->remembered_set_count_ptr && *(self->remembered_set_count_ptr) >= REMEMBERED_SET_CAPACITY)) {
         scheme_rt_mutex_unlock(&resume_mutex);
         scheme_collect_garbage_stw();
-        self->local_gc_extra_roots = prev_extra_roots;
-        self->local_gc_extra_root_count = prev_extra_count;
+        if (extra_roots != NULL && extra_root_count > 0) {
+            gc_pop_extra_roots(prev_extra_roots, prev_extra_count);
+        }
         return;
     }
 
@@ -249,7 +253,8 @@ void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roo
                 }
             }
         }
-    } else if (prev_extra_roots && prev_extra_count > 0) {
+    }
+    if (prev_extra_roots && prev_extra_count > 0) {
         for (int i = 0; i < prev_extra_count; i++) {
             if (is_heap_ptr(prev_extra_roots[i])) {
                 prev_extra_roots[i] = evacuate_value_local(self, prev_extra_roots[i]);
@@ -407,8 +412,9 @@ void scheme_collect_garbage_local_with_roots(thread_t* self, intptr_t* extra_roo
     if (__atomic_load_n(&gc_in_progress, __ATOMIC_SEQ_CST)) {
         wait_for_stw_gc_under_resume_mutex(self);
     }
-    self->local_gc_extra_roots = prev_extra_roots;
-    self->local_gc_extra_root_count = prev_extra_count;
+    if (extra_roots != NULL && extra_root_count > 0) {
+        gc_pop_extra_roots(prev_extra_roots, prev_extra_count);
+    }
     scheme_rt_mutex_unlock(&resume_mutex);
 }
 

@@ -11,20 +11,13 @@ uint32_t bignum_limb_count(intptr_t bn);
 uint32_t* bignum_limbs(intptr_t bn);
 int64_t bignum_sign(intptr_t bn);
 
-// Normalization & conversion
-intptr_t bignum_normalize(intptr_t bn);
+// Conversion & printing
 double scheme_number_to_double(intptr_t val);
 void bignum_print(intptr_t bn);
 
 // Primitives for Scheme binding
-intptr_t scheme_bignum_p(intptr_t x);
 intptr_t scheme_bignum_make(intptr_t sign_val, intptr_t limbs_val);
-intptr_t scheme_bignum_ref(intptr_t bn, intptr_t idx_val);
-intptr_t scheme_bignum_set(intptr_t bn, intptr_t idx_val, intptr_t val);
-intptr_t scheme_bignum_sign(intptr_t bn);
-intptr_t scheme_bignum_length(intptr_t bn);
-intptr_t scheme_bignum_normalize(intptr_t bn);
-intptr_t scheme_bignum_abs(intptr_t bn);
+intptr_t scheme_register_bignum_handler(intptr_t closure_val);
 
 intptr_t scheme_bin_eq(intptr_t x, intptr_t y);
 intptr_t scheme_bin_lt(intptr_t x, intptr_t y);

@@ -1,3 +1,409 @@
+(define (not x) (if x #f #t))
+
+;; Fixnum boundary constants
+(define %fixnum-min -1152921504606846976) ;; -2^60: smallest 61-bit signed fixnum
+(define %fixnum-min-string "-1152921504606846976")
+
+(define (%bignum-normalize bn)
+  (if (not (%bignum? bn))
+      bn
+      (let* ((orig-n (%bignum-length bn))
+             (n (let loop ((k orig-n))
+                  (if (%bin= k 0)
+                      0
+                      (if (%bin= (%bignum-ref bn (%bin- k 1)) 0)
+                          (loop (%bin- k 1))
+                          k)))))
+        (if (%bin= n 0)
+            0
+            (let ((sign (%bignum-sign bn)))
+              (cond
+                ((%bin= n 1)
+                 (%bin* (%bignum-ref bn 0) sign))
+                ((%bin= n 2)
+                 (let ((l0 (%bignum-ref bn 0))
+                       (l1 (%bignum-ref bn 1)))
+                   (cond
+                     ((and (%bin> sign 0) (%bin<= l1 268435455))
+                      (%or l0 (%ashift l1 32)))
+                     ((and (%bin< sign 0) (%bin<= l1 268435455))
+                      (%bin- 0 (%or l0 (%ashift l1 32))))
+                     ((and (%bin< sign 0) (%bin= l1 268435456) (%bin= l0 0))
+                      %fixnum-min)
+                     (else
+                      (if (%bin= n orig-n)
+                          bn
+                          (let ((res (%bignum-make sign 2)))
+                            (%bignum-set! res 0 l0)
+                            (%bignum-set! res 1 l1)
+                            res))))))
+                (else
+                 (if (%bin= n orig-n)
+                     bn
+                     (let ((res (%bignum-make sign n)))
+                       (let loop ((i 0))
+                         (if (%bin= i n)
+                             res
+                             (begin
+                               (%bignum-set! res i (%bignum-ref bn i))
+                               (loop (%bin+ i 1))))))))))))))
+
+(define (%int-sign x)
+  (if (%bignum? x)
+      (%bignum-sign x)
+      (if (eq? x 0)
+          0
+          (if (%bin< x 0) -1 1))))
+
+(define (%int-limb-count x)
+  (if (%bignum? x)
+      (let loop ((k (%bignum-length x)))
+        (if (%bin= k 0)
+            0
+            (if (%bin= (%bignum-ref x (%bin- k 1)) 0)
+                (loop (%bin- k 1))
+                k)))
+      (cond
+        ((eq? x 0) 0)
+        ((eq? x %fixnum-min) 2)
+        (else
+         (let ((mag (if (%bin< x 0) (%bin- 0 x) x)))
+           (if (%bin= (%ashift mag -32) 0) 1 2))))))
+
+(define (%int-limb-ref x i)
+  (if (%bignum? x)
+      (if (%bin< i (%bignum-length x))
+          (%bignum-ref x i)
+          0)
+      (cond
+        ((eq? x 0) 0)
+        ((eq? x %fixnum-min)
+         (if (%bin= i 1) 268435456 0))
+        (else
+         (let ((mag (if (%bin< x 0) (%bin- 0 x) x)))
+           (cond
+             ((%bin= i 0) (%and mag 4294967295))
+             ((%bin= i 1) (%ashift mag -32))
+             (else 0)))))))
+
+(define (%bignum-cmp-mag x nx y ny)
+  (if (not (%bin= nx ny))
+      (if (%bin< nx ny) -1 1)
+      (if (%bin= nx 0)
+          0
+          (let loop ((i (%bin- nx 1)))
+            (let ((lx (%int-limb-ref x i))
+                  (ly (%int-limb-ref y i)))
+              (if (not (%bin= lx ly))
+                  (if (%bin< lx ly) -1 1)
+                  (if (%bin= i 0)
+                      0
+                      (loop (%bin- i 1)))))))))
+
+(define (%bignum-cmp x y)
+  (if (eq? x y)
+      0
+      (let ((sx (%int-sign x))
+            (sy (%int-sign y)))
+        (if (not (%bin= sx sy))
+            (if (%bin< sx sy) -1 1)
+            (if (%bin= sx 0)
+                0
+                (let ((mag (%bignum-cmp-mag x (%int-limb-count x) y (%int-limb-count y))))
+                  (if (%bin> sx 0) mag (%bin- 0 mag))))))))
+
+(define (%bignum-add-mag x nx y ny sign)
+  (let* ((max-n (if (%bin> nx ny) nx ny))
+         (bn (%bignum-make sign (%bin+ max-n 1))))
+    (let loop ((i 0) (carry 0))
+      (if (%bin= i max-n)
+          (begin
+            (%bignum-set! bn max-n carry)
+            (%bignum-normalize bn))
+          (let* ((va (%int-limb-ref x i))
+                 (vb (%int-limb-ref y i))
+                 (sum (%bin+ (%bin+ va vb) carry)))
+            (%bignum-set! bn i (%and sum 4294967295))
+            (loop (%bin+ i 1) (%ashift sum -32)))))))
+
+(define (%bignum-sub-mag x nx y ny sign)
+  (let ((bn (%bignum-make sign nx)))
+    (let loop ((i 0) (borrow 0))
+      (if (%bin= i nx)
+          (%bignum-normalize bn)
+          (let* ((va (%int-limb-ref x i))
+                 (vb (%int-limb-ref y i))
+                 (diff (%bin- (%bin- va vb) borrow)))
+            (if (%bin< diff 0)
+                (begin
+                  (%bignum-set! bn i (%bin+ diff 4294967296))
+                  (loop (%bin+ i 1) 1))
+                (begin
+                  (%bignum-set! bn i diff)
+                  (loop (%bin+ i 1) 0))))))))
+
+(define (%bignum-add-signed x sx y sy)
+  (cond
+    ((%bin= sx 0)
+     (cond
+       ((%bin= sy 0) 0)
+       ((%bin= sy (%int-sign y)) y)
+       (else
+        (let* ((ny (%int-limb-count y))
+               (bn (%bignum-make sy ny)))
+          (let loop ((i 0))
+            (if (%bin= i ny)
+                (%bignum-normalize bn)
+                (begin
+                  (%bignum-set! bn i (%int-limb-ref y i))
+                  (loop (%bin+ i 1)))))))))
+    ((%bin= sy 0) x)
+    (else
+     (let ((nx (%int-limb-count x))
+           (ny (%int-limb-count y)))
+       (if (%bin= sx sy)
+           (%bignum-add-mag x nx y ny sx)
+           (let ((c (%bignum-cmp-mag x nx y ny)))
+             (cond
+               ((%bin= c 0) 0)
+               ((%bin> c 0) (%bignum-sub-mag x nx y ny sx))
+               (else (%bignum-sub-mag y ny x nx sy)))))))))
+
+(define (%bignum-add x y)
+  (%bignum-add-signed x (%int-sign x) y (%int-sign y)))
+
+(define (%bignum-sub x y)
+  (%bignum-add-signed x (%int-sign x) y (%bin- 0 (%int-sign y))))
+
+(define (%bignum-mul x y)
+  (let ((sx (%int-sign x))
+        (sy (%int-sign y)))
+    (if (or (%bin= sx 0) (%bin= sy 0))
+        0
+        (let* ((nx (%int-limb-count x))
+               (ny (%int-limb-count y))
+               (sres (if (%bin= sx sy) 1 -1))
+               (bn (%bignum-make sres (%bin+ nx ny))))
+          (let outer ((i 0))
+            (if (%bin= i nx)
+                (%bignum-normalize bn)
+                (let* ((ai (%int-limb-ref x i))
+                       (ai-lo (%and ai 65535))
+                       (ai-hi (%ashift ai -16)))
+                  (let inner ((j 0) (carry 0))
+                    (if (%bin= j ny)
+                        (begin
+                          (%bignum-set! bn (%bin+ i ny) carry)
+                          (outer (%bin+ i 1)))
+                        (let* ((idx (%bin+ i j))
+                               (cur (%bignum-ref bn idx))
+                               (bj (%int-limb-ref y j))
+                               (p0 (%bin+ (%bin* ai-lo bj)
+                                          (%bin+ (%and cur 65535) (%and carry 65535))))
+                               (p1 (%bin+ (%bin* ai-hi bj)
+                                          (%bin+ (%ashift cur -16)
+                                                 (%bin+ (%ashift carry -16) (%ashift p0 -16)))))
+                               (lo32 (%or (%and p0 65535) (%ashift (%and p1 65535) 16)))
+                               (hi32 (%ashift p1 -16)))
+                          (%bignum-set! bn idx lo32)
+                          (inner (%bin+ j 1) hi32)))))))))))
+
+(define (%clz32 v)
+  (let loop ((x v) (s 0))
+    (if (%bin>= x 2147483648)
+        s
+        (loop (%ashift x 1) (%bin+ s 1)))))
+
+(define (%bignum-div-mod x y want-rem?)
+  (let ((sx (%int-sign x))
+        (sy (%int-sign y)))
+    (if (%bin= sy 0)
+        (error "division by zero" x y)
+        (if (%bin= sx 0)
+            0
+            (let* ((nx (%int-limb-count x))
+                   (ny (%int-limb-count y))
+                   (c (%bignum-cmp-mag x nx y ny)))
+              (cond
+                ((%bin< c 0)
+                 (if want-rem? x 0))
+                ((%bin= c 0)
+                 (if want-rem? 0 (if (%bin= sx sy) 1 -1)))
+                ((%bin= ny 1)
+                 (let ((d (%int-limb-ref y 0))
+                       (q-bn (if want-rem? #f (%bignum-make (if (%bin= sx sy) 1 -1) nx))))
+                   (let loop ((i (%bin- nx 1)) (rem 0))
+                     (let* ((ui (%int-limb-ref x i))
+                            (cur1 (%or (%ashift rem 16) (%ashift ui -16)))
+                            (q-hi (quotient cur1 d))
+                            (r1 (remainder cur1 d))
+                            (cur0 (%or (%ashift r1 16) (%and ui 65535)))
+                            (q-lo (quotient cur0 d))
+                            (rem-next (remainder cur0 d)))
+                       (if q-bn
+                           (%bignum-set! q-bn i (%or (%ashift q-hi 16) q-lo))
+                           #f)
+                       (if (%bin= i 0)
+                           (if want-rem?
+                               (%bin* rem-next sx)
+                               (%bignum-normalize q-bn))
+                           (loop (%bin- i 1) rem-next))))))
+                (else
+                 (let* ((shift (%clz32 (%int-limb-ref y (%bin- ny 1))))
+                        (rshift (%bin- 32 shift))
+                        (vn (%bignum-make 1 ny))
+                        (un (%bignum-make 1 (%bin+ nx 2)))
+                        (m (%bin- nx ny))
+                        (q-bn (%bignum-make (if (%bin= sx sy) 1 -1) (%bin+ m 1))))
+                   (if (%bin= shift 0)
+                       (let loop ((i 0))
+                         (if (%bin< i ny)
+                             (begin
+                               (%bignum-set! vn i (%int-limb-ref y i))
+                               (loop (%bin+ i 1)))
+                             #f))
+                       (let loop ((i 0) (carry 0))
+                         (if (%bin< i ny)
+                             (let ((yi (%int-limb-ref y i)))
+                               (%bignum-set! vn i (%or (%and (%ashift yi shift) 4294967295) carry))
+                               (loop (%bin+ i 1) (%ashift yi (%bin- 0 rshift))))
+                             #f)))
+                   (if (%bin= shift 0)
+                       (let loop ((i 0))
+                         (if (%bin< i nx)
+                             (begin
+                               (%bignum-set! un i (%int-limb-ref x i))
+                               (loop (%bin+ i 1)))
+                             (%bignum-set! un nx 0)))
+                       (let loop ((i 0) (carry 0))
+                         (if (%bin< i nx)
+                             (let ((xi (%int-limb-ref x i)))
+                               (%bignum-set! un i (%or (%and (%ashift xi shift) 4294967295) carry))
+                               (loop (%bin+ i 1) (%ashift xi (%bin- 0 rshift))))
+                             (%bignum-set! un nx carry))))
+                   (let ((v-top (%bignum-ref vn (%bin- ny 1)))
+                         (v-sec (%bignum-ref vn (%bin- ny 2))))
+                     (let div-loop ((j m))
+                       (if (%bin>= j 0)
+                           (let* ((u-top (%bignum-ref un (%bin+ j ny)))
+                                  (u-mid (%bignum-ref un (%bin- (%bin+ j ny) 1)))
+                                  (u-low (%bignum-ref un (%bin- (%bin+ j ny) 2)))
+                                  (q-init (if (%bin>= u-top v-top)
+                                              4294967295
+                                              (let* ((cur1 (%or (%ashift u-top 16) (%ashift u-mid -16)))
+                                                     (q-hi (quotient cur1 v-top))
+                                                     (r1 (remainder cur1 v-top))
+                                                     (cur0 (%or (%ashift r1 16) (%and u-mid 65535)))
+                                                     (q-lo (quotient cur0 v-top)))
+                                                (%or (%ashift q-hi 16) q-lo))))
+                                  (r-init (if (%bin>= u-top v-top)
+                                              (%bin+ u-mid v-top)
+                                              (let* ((cur1 (%or (%ashift u-top 16) (%ashift u-mid -16)))
+                                                     (r1 (remainder cur1 v-top))
+                                                     (cur0 (%or (%ashift r1 16) (%and u-mid 65535))))
+                                                (remainder cur0 v-top))))
+                                  (qh (let refine ((qh q-init) (rh r-init))
+                                        (if (%bin>= rh 4294967296)
+                                            qh
+                                            (let* ((p0 (%bin* (%and qh 65535) v-sec))
+                                                   (p1 (%bin+ (%bin* (%ashift qh -16) v-sec) (%ashift p0 -16)))
+                                                   (prod-hi (%ashift p1 -16))
+                                                   (prod-lo (%or (%ashift (%and p1 65535) 16) (%and p0 65535))))
+                                              (if (or (%bin> prod-hi rh)
+                                                      (and (%bin= prod-hi rh) (%bin> prod-lo u-low)))
+                                                  (refine (%bin- qh 1) (%bin+ rh v-top))
+                                                  qh)))))
+                                  (qh-lo (%and qh 65535))
+                                  (qh-hi (%ashift qh -16))
+                                  (borrow (let sub-loop ((i 0) (b 0))
+                                            (if (%bin= i ny)
+                                                b
+                                                (let* ((vi (%bignum-ref vn i))
+                                                       (p0 (%bin+ (%bin* qh-lo vi) (%and b 65535)))
+                                                       (p1 (%bin+ (%bin* qh-hi vi)
+                                                                  (%bin+ (%ashift b -16) (%ashift p0 -16))))
+                                                       (p-low (%or (%ashift (%and p1 65535) 16) (%and p0 65535)))
+                                                       (p-high (%ashift p1 -16))
+                                                       (u-idx (%bin+ j i))
+                                                       (u-val (%bignum-ref un u-idx)))
+                                                  (if (%bin< u-val p-low)
+                                                      (begin
+                                                        (%bignum-set! un u-idx (%bin- (%bin+ u-val 4294967296) p-low))
+                                                        (sub-loop (%bin+ i 1) (%bin+ p-high 1)))
+                                                      (begin
+                                                        (%bignum-set! un u-idx (%bin- u-val p-low))
+                                                        (sub-loop (%bin+ i 1) p-high))))))))
+                             (let ((u-top-cur (%bignum-ref un (%bin+ j ny))))
+                               (if (%bin>= u-top-cur borrow)
+                                   (begin
+                                     (%bignum-set! un (%bin+ j ny) (%bin- u-top-cur borrow))
+                                     (%bignum-set! q-bn j qh))
+                                   (let ((carry (let add-back ((i 0) (c 0))
+                                                  (if (%bin= i ny)
+                                                      c
+                                                      (let* ((u-idx (%bin+ j i))
+                                                             (sum (%bin+ (%bignum-ref un u-idx)
+                                                                         (%bin+ (%bignum-ref vn i) c))))
+                                                        (%bignum-set! un u-idx (%and sum 4294967295))
+                                                        (add-back (%bin+ i 1) (%ashift sum -32)))))))
+                                     (%bignum-set! un (%bin+ j ny)
+                                                   (%and (%bin+ (%bin- (%bin+ u-top-cur 4294967296) borrow) carry)
+                                                         4294967295))
+                                     (%bignum-set! q-bn j (%bin- qh 1)))))
+                             (div-loop (%bin- j 1)))
+                           #f)))
+                   (if (not want-rem?)
+                       (%bignum-normalize q-bn)
+                       (let ((r-bn (%bignum-make sx ny)))
+                         (if (%bin= shift 0)
+                             (let loop ((i 0))
+                               (if (%bin< i ny)
+                                   (begin
+                                     (%bignum-set! r-bn i (%bignum-ref un i))
+                                     (loop (%bin+ i 1)))
+                                   #f))
+                             (let loop ((i 0))
+                               (if (%bin< i ny)
+                                   (let ((u0 (%bignum-ref un i))
+                                         (u1 (%bignum-ref un (%bin+ i 1))))
+                                     (%bignum-set! r-bn i
+                                                   (%or (%ashift u0 (%bin- 0 shift))
+                                                        (%and (%ashift u1 rshift) 4294967295)))
+                                     (loop (%bin+ i 1)))
+                                   #f)))
+                         (%bignum-normalize r-bn)))))))))))
+
+(define (%bignum-quotient x y)
+  (%bignum-div-mod x y #f))
+
+(define (%bignum-remainder x y)
+  (%bignum-div-mod x y #t))
+
+(define (%bignum-modulo x y)
+  (let ((rem (%bignum-div-mod x y #t)))
+    (if (eq? rem 0)
+        0
+        (if (not (%bin= (%int-sign rem) (%int-sign y)))
+            (%bignum-add rem y)
+            rem))))
+
+(define (%scheme-bignum-dispatch op x y)
+  (cond
+    ((%bin= op 0) (%bignum-add x y))
+    ((%bin= op 1) (%bignum-sub x y))
+    ((%bin= op 2) (%bignum-mul x y))
+    ((%bin= op 3) (%bignum-quotient x y))
+    ((%bin= op 4) (%bignum-remainder x y))
+    ((%bin= op 5) (%bignum-modulo x y))
+    ((%bin= op 6) (%bin= (%bignum-cmp x y) 0))
+    ((%bin= op 7) (%bin< (%bignum-cmp x y) 0))
+    ((%bin= op 8) (%bin> (%bignum-cmp x y) 0))
+    ((%bin= op 9) (%bin<= (%bignum-cmp x y) 0))
+    ((%bin= op 10) (%bin>= (%bignum-cmp x y) 0))
+    (else (error "unknown bignum op" op))))
+
+(%register-bignum-handler! %scheme-bignum-dispatch)
+
 (define (heap-object-type x)
   (if (%heap-ptr? x)
       (%heap-tag x)
@@ -423,10 +829,6 @@
                            (loop (binary-- acc (car rest)) (cdr rest))))))
         (loop x args))))
 
-;; Fixnum boundary constants
-(define %fixnum-min -1152921504606846976) ;; -2^60: smallest 61-bit signed fixnum
-(define %fixnum-min-string "-1152921504606846976")
-
 (define (number->string n . opt-radix)
   (let ((radix (if (null? opt-radix) 10 (car opt-radix))))
     (cond
@@ -527,8 +929,6 @@
         (loop x args))))
 
 ;; Standard helper definitions
-(define (not x) (if x #f #t))
-
 (define (eqv? x y)
   (if (eq? x y)
       #t
@@ -976,7 +1376,16 @@
 
 (define (abs x)
   (if (%bignum? x)
-      (%bignum-abs x)
+      (if (%bin= (%bignum-sign x) 1)
+          x
+          (let* ((n (%bignum-length x))
+                 (res (%bignum-make 1 n)))
+            (let loop ((i 0))
+              (if (%bin= i n)
+                  res
+                  (begin
+                    (%bignum-set! res i (%bignum-ref x i))
+                    (loop (%bin+ i 1)))))))
       (if (< x 0)
           (- 0 x)
           x)))

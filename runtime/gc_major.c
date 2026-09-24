@@ -76,13 +76,6 @@ intptr_t forward(intptr_t val) REQUIRES(thread_table_mutex) {
         uint64_t type = header & HEAP_TYPE_MASK;
         uint64_t alloc_size = get_object_alloc_size(type, payload_size);
         uint64_t total_object_size = alloc_size + 8;
-        if (total_object_size > 256ULL * 1024 * 1024 || type > MAX_HEAP_TYPE) {
-            fprintf(stderr, "\n[GC-DIAG] forward() corrupt header=0x%lx (type=%lu, payload=%lu) at old_hdr_ptr=%p (val=0x%lx, in_nursery=%d, in_compacting_old=%d, major=%d, old_active=[%p..%p], old_inactive=[%p..%p])\n",
-                    (unsigned long)header, (unsigned long)type, (unsigned long)payload_size, old_hdr_ptr, (unsigned long)val,
-                    in_nursery, in_compacting_old, gc_in_major_cycle,
-                    old_gen_active_start, old_gen_active_end, old_gen_inactive_start, old_gen_inactive_end);
-            _exit(1);
-        }
 
         if (in_nursery) {
             gc_stats_objects_promoted++;
@@ -584,7 +577,8 @@ void scheme_collect_garbage_internal(void) REQUIRES(thread_table_mutex) {
                     }
                 }
             }
-        } else if (t->local_gc_extra_roots && t->local_gc_extra_root_count > 0) {
+        }
+        if (t->local_gc_extra_roots && t->local_gc_extra_root_count > 0) {
             for (int er = 0; er < t->local_gc_extra_root_count; er++) {
                 if (is_heap_ptr(t->local_gc_extra_roots[er])) {
                     t->local_gc_extra_roots[er] = forward(t->local_gc_extra_roots[er]);

@@ -27,7 +27,7 @@
         file-exists? delete-file flonum? integer->flonum flonum->integer %heap-ptr? %heap-tag
         %object-address %sin %cos %tan %asin %acos %atan %log %exp %sqrt %nan? %infinite?
         %finite? %not %string-append-multi %bignum? %bignum-sign %bignum-length
-        bignum-normalize %bignum-abs sys-close sys-exit sys-thread-make sys-thread-start!
+        %register-bignum-handler! sys-close sys-exit sys-thread-make sys-thread-start!
         sys-thread-join! sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-set-active-winds!
         get-environment-variable call/cc call-with-current-continuation %primitive-call/cc
@@ -121,7 +121,7 @@
         guard define-record-type let-values let*-values parameterize case when unless
         quasiquote unquote unquote-splicing append list->vector else => %and %or %xor %not
         %ashift %bignum? %bignum-make %bignum-ref %bignum-set! %bignum-sign %bignum-length
-        bignum-normalize %bignum-abs sys-open sys-read sys-write sys-close sys-exit
+        %register-bignum-handler! sys-open sys-read sys-write sys-close sys-exit
         sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make
         sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
