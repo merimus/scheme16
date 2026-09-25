@@ -32,35 +32,7 @@ int dynamic_so_sorted[MAX_DYNAMIC_SO];
 volatile uint64_t dynamic_so_epoch = 1;
 int dynamic_so_count = 0;
 
-intptr_t scheme_execute_repl_so(const char* so_path) {
-    void* handle = dlopen(so_path, RTLD_NOW | RTLD_LOCAL);
-    if (!handle) {
-        fprintf(stderr, "REPL Error: Failed to load shared library: %s\n", dlerror());
-        return SCHEME_VOID_VAL;
-    }
-    
-    intptr_t (*entry)(void*, void*) = dlsym(handle, "scheme_entry");
-    if (!entry) {
-        fprintf(stderr, "REPL Error: Failed to find entry point: %s\n", dlerror());
-        dlclose(handle);
-        return SCHEME_VOID_VAL;
-    }
-    unlink(so_path);
-    
-    uint64_t* so_maps = (uint64_t*)dlsym(handle, "scheme_stackmaps");
-    uint64_t* so_closure_maps = (uint64_t*)dlsym(handle, "scheme_closure_maps");
-    if (so_maps && dynamic_so_count < MAX_DYNAMIC_SO) {
-        dynamic_so_stackmaps[dynamic_so_count] = so_maps;
-        dynamic_so_closure_maps[dynamic_so_count] = so_closure_maps;
-        dynamic_so_count++;
-    }
-    
-    void* old_bottom = scheme_stack_bottom;
-    intptr_t val = safe_call_scheme_entry(entry, nursery_start, nursery_end_effective);
-    scheme_stack_bottom = old_bottom;
-    
-    return val;
-}
+
 
 // Profiler structures & implementation
 
@@ -220,114 +192,7 @@ int main(int argc, char** argv) {
     }
 
     
-#ifndef STANDALONE
-    if (isatty(0) && argc == 1) {
-        printf("===============================================\n");
-        printf("       Scheme16 Native Self-Hosting REPL      \n");
-        printf("===============================================\n");
-        printf("Type Scheme expressions and press Enter.\n");
-        printf("Type ,q or ,exit to quit.\n\n");
-        
-        char input_buf[8192];
-        char self_path[1024];
-        ssize_t self_len = readlink("/proc/self/exe", self_path, sizeof(self_path) - 1);
-        if (self_len == -1) {
-            perror("Fatal: Failed to read /proc/self/exe");
-            return 1;
-        }
-        self_path[self_len] = '\0';
-        
-        while (1) {
-            printf("scheme16> ");
-            fflush(stdout);
-            
-            if (fgets(input_buf, sizeof(input_buf), stdin) == NULL) {
-                printf("\nGoodbye!\n");
-                break;
-            }
-            
-            // Strip trailing whitespace
-            int len = strlen(input_buf);
-            while (len > 0 && (input_buf[len - 1] == '\n' || input_buf[len - 1] == '\r' || input_buf[len - 1] == ' ')) {
-                input_buf[len - 1] = '\0';
-                len--;
-            }
-            
-            if (len == 0) continue;
-            
-            if (strcmp(input_buf, ",q") == 0 || strcmp(input_buf, ",exit") == 0) {
-                printf("Goodbye!\n");
-                break;
-            }
-            
-            static int repl_counter = 0;
-            repl_counter++;
-            char scm_path[512];
-            char s_path[512];
-            char so_path[512];
-            snprintf(scm_path, sizeof(scm_path), "build/repl_input_%d.scm", repl_counter);
-            snprintf(s_path, sizeof(s_path), "build/repl_tmp_%d.s", repl_counter);
-            snprintf(so_path, sizeof(so_path), "build/repl_tmp_%d.so", repl_counter);
-            
-            // Write expression to input file
-            FILE* f = fopen(scm_path, "w");
-            if (!f) {
-                perror("Error: Failed to open input file");
-                continue;
-            }
-            fprintf(f, "%s\n", input_buf);
-            fclose(f);
-            
-            // Compile via current running executable
-            char compile_cmd[4096];
-            snprintf(compile_cmd, sizeof(compile_cmd), "SCHEME16_OLD_GEN_SIZE=67108864 SCHEME16_NURSERY_SIZE=67108864 %s < %s > %s 2>build/repl_err.log", self_path, scm_path, s_path);
-            int status = system(compile_cmd);
-            if (status != 0) {
-                fprintf(stderr, "Error: Compilation failed:\n");
-                FILE* err_f = fopen("build/repl_err.log", "r");
-                if (err_f) {
-                    char err_line[256];
-                    while (fgets(err_line, sizeof(err_line), err_f)) {
-                        fprintf(stderr, "  %s", err_line);
-                    }
-                    fclose(err_f);
-                }
-                unlink(scm_path);
-                continue;
-            }
-            
-            // Link to shared library
-            const char* cc_env = getenv("CC");
-            if (!cc_env) cc_env = "clang-19";
-            char cc_cmd[4096];
-            snprintf(cc_cmd, sizeof(cc_cmd), "%s -shared -fPIC -o %s %s 2>/dev/null", cc_env, so_path, s_path);
-            status = system(cc_cmd);
-            if (status != 0) {
-                fprintf(stderr, "Error: Linker failed.\n");
-                unlink(scm_path);
-                unlink(s_path);
-                continue;
-            }
-            
-            // Execute shared library
-            intptr_t res = scheme_execute_repl_so(so_path);
-            
-            // Print result
-            if (res != SCHEME_VOID_VAL) {
-                print_value(res);
-                printf("\n");
-            }
-            
-            // Clean up temporary files
-            unlink(scm_path);
-            unlink(s_path);
-            // so_path is unlinked internally by scheme_execute_repl_so
-        }
-        
-        dump_heap_allocation_profile();
-        return 0;
-    }
-#endif
+
     
     int enable_auto_profile = 0;
     for (int i = 1; i < argc; i++) {

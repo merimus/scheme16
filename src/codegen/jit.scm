@@ -11,7 +11,6 @@
           (scheme cxr)
           (scheme write)
           (scheme time)
-          (scheme thread)
           (scheme16 compat)
           (scheme16 context)
           (scheme16 library)
@@ -27,7 +26,16 @@
           (codegen)
           (srfi 69))
   (begin
-    (define (void) #f)
+    (cond-expand
+      (gauche
+       (define (void) #f)
+       (define (make-mutex) #f)
+       (define (mutex-lock! m) #f)
+       (define (mutex-unlock! m) #f))
+      (else
+       (define (make-mutex) (sys-mutex-make))
+       (define (mutex-lock! m) (sys-mutex-lock! m))
+       (define (mutex-unlock! m) (sys-mutex-unlock! m))))
 
     (define jit-compiler-mutex (make-mutex))
     (define jit-expanded-lib-cache-box (cons '() '()))
@@ -89,13 +97,14 @@
             (cond
               ((and (pair? target) (symbol? (car target)))
                (car target))
-              ((and (symbol? target)
-                    (pair? (cddr f))
-                    (pair? (caddr f))
-                    (memq (caaddr f) '(lambda lambda-rest)))
+              ((symbol? target)
                target)
               (else #f)))
           #f))
+
+    (define (ignorable-jit-lib-form? f)
+      (or (equal? f '(void))
+          (and (pair? f) (eq? (car f) '%register-bignum-handler!))))
 
     (define (build-lib-cache-entry prog-imports compiled-bodies)
       (reset-macro-env!)
@@ -110,16 +119,43 @@
                  (let ((deps (collect-sexp-symbols (cddr f) '()))
                        (prev (hash-table-ref/default proc-deps-ht pname '())))
                    (hash-table-set! proc-deps-ht pname (append deps prev)))
-                 (if (not (equal? f '(void)))
+                 (if (not (ignorable-jit-lib-form? f))
                      (set-car! non-proc-syms-box
                                (collect-sexp-symbols f (car non-proc-syms-box)))
                      #f))))
          expanded-lib-forms)
         (list prog-imports expanded-lib-forms proc-deps-ht (car non-proc-syms-box) macro-env-snapshot)))
 
-    (define (prune-unused-lib-defs expanded-lib-forms proc-deps-ht non-proc-syms expanded-prog-forms)
+    (define (check-prog-uses-output proc-deps-ht expanded-prog-forms)
+      (let ((visited (make-hash-table eq?)))
+        (let bfs ((wl (collect-sexp-symbols expanded-prog-forms '())))
+          (if (null? wl)
+              #f
+              (let ((sym (car wl))
+                    (rest (cdr wl)))
+                (cond
+                  ((memq sym '(lib_scheme_base_current-output-port
+                               lib_scheme_base_current-error-port
+                               lib_scheme_base_write-char-to-port
+                               lib_scheme_base_write-u8
+                               lib_scheme_base_flush-output-port))
+                   #t)
+                  ((hash-table-ref/default visited sym #f)
+                   (bfs rest))
+                  (else
+                   (hash-table-set! visited sym #t)
+                   (let ((deps (hash-table-ref/default proc-deps-ht sym '())))
+                     (bfs (if (null? deps) rest (append deps rest)))))))))))
+
+    (define (prune-unused-lib-defs expanded-lib-forms proc-deps-ht non-proc-syms expanded-prog-forms uses-output?)
       (let ((reachable-ht (make-hash-table eq?))
-            (initial-work (collect-sexp-symbols expanded-prog-forms non-proc-syms)))
+            (initial-work (collect-sexp-symbols expanded-prog-forms
+                                                (if uses-output?
+                                                    (append '(lib_scheme_base_flush-output-port
+                                                              lib_scheme_base_current-output-port
+                                                              lib_scheme_base_current-error-port)
+                                                            non-proc-syms)
+                                                    non-proc-syms))))
         (let bfs ((worklist initial-work))
           (if (null? worklist)
               #t
@@ -140,7 +176,7 @@
                     (if (hash-table-ref/default reachable-ht pname #f)
                         (filter-loop (cdr forms) (cons (copy-sexp f) acc))
                         (filter-loop (cdr forms) acc))
-                    (if (equal? f '(void))
+                    (if (ignorable-jit-lib-form? f)
                         (filter-loop (cdr forms) acc)
                         (filter-loop (cdr forms) (cons (copy-sexp f) acc)))))))))
 
@@ -154,7 +190,7 @@
                                  (loop (cdr lst) (cons form acc))))))))
         (reverse (loop forms '()))))
 
-    (define (bundle-forms->program forms return-last?)
+    (define (bundle-forms->program forms return-last? uses-output?)
       (letrec ((collect-defs
                 (lambda (lst bindings-acc body-acc)
                   (if (null? lst)
@@ -162,7 +198,7 @@
                       (let ((form (car lst)))
                         (if (and (pair? form) (eq? (car form) 'define))
                             (let ((target (cadr form)))
-                              (if (pair? target)
+                                (if (pair? target)
                                   (let* ((name (car target))
                                          (args (cdr target))
                                          (body-exprs-def (cddr form))
@@ -193,21 +229,25 @@
                     ,(if return-last?
                          (if (null? body-exprs)
                              '(void)
-                             (let loop ((lst body-exprs) (acc '()))
-                               (if (null? (cdr lst))
-                                   (let ((last-expr (car lst)))
-                                     `(begin
-                                        ,@(reverse acc)
-                                        (let ((__jit_res ,last-expr))
-                                          (lib_scheme_base_flush-output-port (lib_scheme_base_current-output-port))
-                                          (lib_scheme_base_flush-output-port (lib_scheme_base_current-error-port))
-                                          __jit_res)))
-                                   (loop (cdr lst) (cons (car lst) acc)))))
-                         `(begin
-                            ,@body-exprs
-                            (lib_scheme_base_flush-output-port (lib_scheme_base_current-output-port))
-                            (lib_scheme_base_flush-output-port (lib_scheme_base_current-error-port))
-                            (void)))))))
+                             (if uses-output?
+                                 (let loop ((lst body-exprs) (acc '()))
+                                   (if (null? (cdr lst))
+                                       (let ((last-expr (car lst)))
+                                         `(begin
+                                            ,@(reverse acc)
+                                            (let ((__jit_res ,last-expr))
+                                              (lib_scheme_base_flush-output-port (lib_scheme_base_current-output-port))
+                                              (lib_scheme_base_flush-output-port (lib_scheme_base_current-error-port))
+                                              __jit_res)))
+                                       (loop (cdr lst) (cons (car lst) acc))))
+                                 `(begin ,@body-exprs)))
+                         (if uses-output?
+                             `(begin
+                                ,@body-exprs
+                                (lib_scheme_base_flush-output-port (lib_scheme_base_current-output-port))
+                                (lib_scheme_base_flush-output-port (lib_scheme_base_current-error-port))
+                                (void))
+                             `(begin ,@body-exprs (void))))))))
 
     (define (jit-compile-and-run ast . opt-source-file)
       (let ((src (if (null? opt-source-file) "<jit>" (car opt-source-file))))
@@ -222,39 +262,42 @@
                 (with-compiler-context
                  ctx
                  (lambda ()
-                   (let ((start-jiffy (current-jiffy)))
-                     (let* ((raw-forms (if (and (pair? expr) (eq? (car expr) 'begin))
-                                           (cdr expr)
-                                           (list expr)))
-                            (forms (cons `(define __jit_compile_start_jiffy ,start-jiffy) raw-forms))
-                            (prog-forms (cons '(import (scheme base)) forms))
-                            (split (bundle-program-forms-split prog-forms "." '("src" "tests" ".")))
-                            (compiled-bodies (car split))
-                            (renamed-prog (cadr split))
-                            (prog-imports (caddr split))
-                            (cached-entry (assoc prog-imports (car jit-expanded-lib-cache-box)))
-                            (lib-entry (if cached-entry
-                                           cached-entry
-                                           (let ((new-e (build-lib-cache-entry prog-imports compiled-bodies)))
-                                             (set-car! jit-expanded-lib-cache-box
-                                                       (cons new-e (car jit-expanded-lib-cache-box)))
-                                             new-e)))
-                            (expanded-lib-forms (list-ref lib-entry 1))
-                            (proc-deps-ht (list-ref lib-entry 2))
-                            (non-proc-syms (list-ref lib-entry 3))
-                            (macro-env-snap (list-ref lib-entry 4))
-                            (_ (set-macro-env! macro-env-snap))
-                            (expanded-prog-forms (splice-begins (map macro-expand renamed-prog)))
-                            (pruned-lib-forms (prune-unused-lib-defs expanded-lib-forms proc-deps-ht non-proc-syms expanded-prog-forms))
-                            (expanded-forms (append pruned-lib-forms expanded-prog-forms))
-                            (program-expr (bundle-forms->program expanded-forms #t))
-                            (parsed (desugar-ast (parse program-expr "<jit-eval>")))
-                            (alphatized (alpha-convert parsed '()))
-                            (optimized (optimize-ast alphatized))
-                            (anf-ast (ast->anf optimized))
-                            (analyzed (analyze-ast anf-ast))
-                            (ast (closure-convert analyzed)))
-                       (codegen ast (current-output-port) #f "<jit-eval>" 'jit-ir))))))
+                   (let* ((start-jiffy (current-jiffy))
+                          (raw-forms (if (and (pair? expr) (eq? (car expr) 'begin))
+                                         (cdr expr)
+                                         (list expr)))
+                          (forms (if (memq '__jit_compile_start_jiffy (collect-sexp-symbols raw-forms '()))
+                                     (cons `(define __jit_compile_start_jiffy ,start-jiffy) raw-forms)
+                                     raw-forms))
+                          (prog-forms (cons '(import (scheme base)) forms))
+                          (split (bundle-program-forms-split prog-forms "." '("src" "../src" "tests" "../tests" ".") '()))
+                          (compiled-bodies (car split))
+                          (renamed-prog (cadr split))
+                          (prog-imports (caddr split))
+                          (cached-entry (assoc prog-imports (car jit-expanded-lib-cache-box)))
+                          (lib-entry (if cached-entry
+                                         cached-entry
+                                         (let ((new-e (build-lib-cache-entry prog-imports compiled-bodies)))
+                                           (set-car! jit-expanded-lib-cache-box
+                                                     (cons new-e (car jit-expanded-lib-cache-box)))
+                                           new-e)))
+                          (expanded-lib-forms (list-ref lib-entry 1))
+                          (proc-deps-ht (list-ref lib-entry 2))
+                          (non-proc-syms (list-ref lib-entry 3))
+                          (macro-env-snap (list-ref lib-entry 4))
+                          (_ (set-macro-env! macro-env-snap))
+                          (expanded-prog-forms (splice-begins (map macro-expand renamed-prog)))
+                          (uses-output? (check-prog-uses-output proc-deps-ht expanded-prog-forms))
+                          (pruned-lib-forms (prune-unused-lib-defs expanded-lib-forms proc-deps-ht non-proc-syms expanded-prog-forms uses-output?))
+                          (expanded-forms (append pruned-lib-forms expanded-prog-forms))
+                          (program-expr (bundle-forms->program expanded-forms #t uses-output?))
+                          (parsed (desugar-ast (parse program-expr "<jit-eval>")))
+                          (alphatized (alpha-convert parsed '()))
+                          (optimized (optimize-ast alphatized))
+                          (anf-ast (ast->anf optimized))
+                          (analyzed (analyze-ast anf-ast))
+                          (ast (closure-convert analyzed)))
+                     (codegen ast (current-output-port) #f "<jit-eval>" 'jit-ir)))))
                (mod (jit-build-module-from-codegen
                      (list-ref jit-ir 0)
                      (list-ref jit-ir 1)

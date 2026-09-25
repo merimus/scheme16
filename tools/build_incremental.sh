@@ -128,11 +128,18 @@ wait
 
 build_lib src/pass-manager.scm pass_manager "${PASS_FLAGS[@]}" --use-lib "$OBJ_DIR/simplify.s16i" --deps "${PASS_MANAGER_DEPS[@]}"
 
-ALL_IFACE_FLAGS=(
+PRE_JIT_FLAGS=(
     "${PASS_FLAGS[@]}"
     --use-lib "$OBJ_DIR/simplify.s16i"
     --use-lib "$OBJ_DIR/pass_manager.s16i"
     --use-lib "$OBJ_DIR/codegen.s16i"
+)
+
+build_lib src/codegen/jit.scm codegen_jit "${PRE_JIT_FLAGS[@]}" --deps "${CODEGEN_DEPS[@]}" "$OBJ_DIR/pass_manager.o" "$OBJ_DIR/codegen.o"
+
+ALL_IFACE_FLAGS=(
+    "${PRE_JIT_FLAGS[@]}"
+    --use-lib "$OBJ_DIR/codegen_jit.s16i"
 )
 
 ALL_OBJS=(
@@ -151,6 +158,7 @@ ALL_OBJS=(
     "$OBJ_DIR/simplify.o"
     "$OBJ_DIR/pass_manager.o"
     "$OBJ_DIR/codegen.o"
+    "$OBJ_DIR/codegen_jit.o"
 )
 
 if [ "$MODE" = "--build-app" ]; then
@@ -159,17 +167,14 @@ if [ "$MODE" = "--build-app" ]; then
     APP_NAME="$(basename "$APP_SRC" .scm)"
     APP_OBJ="$OBJ_DIR/${APP_NAME}.o"
 
-    # Build (codegen jit)
-    build_lib src/codegen/jit.scm codegen_jit "${ALL_IFACE_FLAGS[@]}" --deps "${CODEGEN_DEPS[@]}"
-
-    if need_rebuild "$APP_OBJ" "$APP_SRC" "$OBJ_DIR/codegen_jit.o" "${ALL_OBJS[@]}"; then
+    if need_rebuild "$APP_OBJ" "$APP_SRC" "${ALL_OBJS[@]}"; then
         echo "[inc] Compiling application $APP_SRC..."
-        "$COMPILER" --use-stdlib "${ALL_IFACE_FLAGS[@]}" --use-lib "$OBJ_DIR/codegen_jit.s16i" "$APP_SRC" -o "$APP_OBJ"
+        "$COMPILER" --use-stdlib "${ALL_IFACE_FLAGS[@]}" "$APP_SRC" -o "$APP_OBJ"
     fi
 
-    if need_rebuild "$APP_OUT" "$APP_OBJ" build/runtime_standalone.o "$OBJ_DIR/codegen_jit.o" "${ALL_OBJS[@]}" "$STDLIB_DIR/libscheme16_stdlib.a"; then
+    if need_rebuild "$APP_OUT" "$APP_OBJ" build/runtime_standalone.o "${ALL_OBJS[@]}" "$STDLIB_DIR/libscheme16_stdlib.a"; then
         echo "[inc] Linking $APP_OUT..."
-        $CC $CFLAGS build/runtime_standalone.o "$APP_OBJ" "$OBJ_DIR/codegen_jit.o" "${ALL_OBJS[@]}" "$STDLIB_DIR/libscheme16_stdlib.a" -o "$APP_OUT" -ldl -lm
+        $CC $CFLAGS build/runtime_standalone.o "$APP_OBJ" "${ALL_OBJS[@]}" "$STDLIB_DIR/libscheme16_stdlib.a" -o "$APP_OUT" -ldl -lm
     fi
 elif [ "$MODE" = "--verify" ]; then
     echo "[inc] Verifying $COMPILER by compiling src/compile.scm -> $OBJ_DIR/compile_verify.o..."

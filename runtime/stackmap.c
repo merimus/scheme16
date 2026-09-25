@@ -214,7 +214,10 @@ void scheme_trigger_stackmap_dump_explicit(void* rbp_val, void* rsp_val) {
     printf("--- Stackmap Dump Start ---\n");
     
     thread_t* t = current_thread_descriptor;
-    void* stack_bottom = t ? t->stack_bottom : (void*)UINTPTR_MAX;
+    void* stack_bottom = t ? ((t->ffi_depth > 0 && t->ffi_depth <= 16 && t->ffi_entry_bottom_rbp[t->ffi_depth - 1])
+                              ? t->ffi_entry_bottom_rbp[t->ffi_depth - 1]
+                              : t->stack_bottom)
+                           : (void*)UINTPTR_MAX;
     
     void** callee_frame = (void**)rbp_val;
     if (callee_frame == NULL) {
