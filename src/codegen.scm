@@ -63,13 +63,17 @@
              (opt-imported-prefixes (if (and (pair? opt-args) (pair? (cdr opt-args)) (pair? (cddr opt-args)) (pair? (cdddr opt-args)) (pair? (cddddr opt-args)))
                                         (car (cddddr opt-args))
                                         '()))
+             (opt-freestanding? (if (and (pair? opt-args) (pair? (cdr opt-args)) (pair? (cddr opt-args)) (pair? (cdddr opt-args)) (pair? (cddddr opt-args)) (pair? (cdr (cddddr opt-args))))
+                                    (cadr (cddddr opt-args))
+                                    #f))
              (main-depth (quotient (- 0 (max-stack-depth ast 0 '())) 8))
              (main-word-count (let ((w (max 4 (+ 2 main-depth))))
                                 (if (= (remainder w 2) 0) w (+ w 1))))
              (ctx (make-new-codegen-context main-word-count opt-source-file))
              (_ (begin
                   (codegen-context-set-module-prefix! ctx opt-mod-prefix)
-                  (codegen-context-set-imported-prefixes! ctx opt-imported-prefixes)))
+                  (codegen-context-set-imported-prefixes! ctx opt-imported-prefixes)
+                  (codegen-context-set-freestanding! ctx opt-freestanding?)))
              (parent-lowered-mappings-box (codegen-context-parent-cell ctx))
              (global-lowered-mappings-box (list (make-hash-table eq?))))
 
@@ -248,7 +252,10 @@
                     (emit-runtime-tables-and-literals ctx (car debug-proc-labels-box) port)
 
                     ;; 5. Emit DWARF 5 debug sections (.debug_abbrev, .debug_info, .debug_line)
-                    (emit-dwarf5-sections ctx opt-source-file (car subprograms-box) port))))))
+                    (emit-dwarf5-sections ctx opt-source-file (car subprograms-box) port)
+
+                    ;; 6. Emit non-executable stack marker
+                    (display ".section .note.GNU-stack,\"\",@progbits\n" port))))))
 
               ;; 6. Write debug AST/Env S-expression metadata
               (when opt-write-metadata

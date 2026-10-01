@@ -18,7 +18,7 @@
     (define prims-arity-0
       '(void gensym collect-garbage %eof-object %current-second %current-jiffy
         command-line sys-thread-yield! sys-get-active-winds sys-mutex-make
-        sys-condvar-make trigger-stackmap-dump))
+        sys-condvar-make trigger-stackmap-dump halt))
 
     (define prims-arity-1
       '(add1 sub1 car cdr integer? char? boolean? symbol? pair? null? string? procedure?
@@ -31,14 +31,14 @@
         sys-thread-join! sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-set-active-winds!
         get-environment-variable call/cc call-with-current-continuation %primitive-call/cc
-        call/dc call-with-downward-continuation %primitive-call/dc list->vector))
+        call/dc call-with-downward-continuation %primitive-call/dc list->vector inb))
 
     (define prims-arity-2
       '(%bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>= cons eq? set-car! set-cdr!
         quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=
         allocate-raw-nursery-object string-ref-int vector-ref bytevector-u8-ref
         %string-append %bignum-make %bignum-ref %heap-ref %atan2 %and %or %xor
-        %ashift sys-condvar-wait! with-exception-handler))
+        %ashift sys-condvar-wait! with-exception-handler outb))
 
     (define prims-arity-3
       '(vector-set! bytevector-u8-set! %heap-set! string-set-int! %bytevector-slice->string
@@ -125,7 +125,7 @@
         sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make
         sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
-        sys-set-active-winds! define-foreign %foreign-call))
+        sys-set-active-winds! define-foreign %foreign-call outb inb halt))
 
     (define (library-primitive? sym)
       (if (memq sym library-primitives-list) #t #f))

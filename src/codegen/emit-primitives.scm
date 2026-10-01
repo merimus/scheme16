@@ -260,6 +260,27 @@
                    '(movq %rax %rdi)
                    (list 'c-call "exit"))))
 
+    (('Halt)
+     '((raw "    cli\n1:  hlt\n    jmp 1b\n")))
+
+    (('Inb port)
+     (append (expr->lir port env si ctx #f)
+             (list '(movq %rax %rdx)
+                   '(sarq (imm 3) %rdx)
+                   '(xorq %rax %rax)
+                   '(raw "    inb %dx, %al\n")
+                   '(salq (imm 3) %rax))))
+
+    (('Outb port val)
+     (append (expr->lir port env si ctx #f)
+             (list (list 'movq '%rax (list 'offset si '%rbp)))
+             (expr->lir val env (- si 8) ctx #f)
+             (list (list 'movq (list 'offset si '%rbp) '%rdx)
+                   '(sarq (imm 3) %rdx)
+                   '(sarq (imm 3) %rax)
+                   '(raw "    outb %al, %dx\n")
+                   '(movq (imm 79) %rax))))
+
     (('SysThreadMake expr)
      (let ((label-ret (gensym))
            (asid ((codegen-context-asid-generator ctx) 'thread))

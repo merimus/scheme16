@@ -54,6 +54,8 @@
           codegen-context-defined-globals-val
           codegen-context-set-defined-globals!
           codegen-context-separate-mode?
+          codegen-context-freestanding?
+          codegen-context-set-freestanding!
           get-allocation-site-id
           get-file-id)
   (import (scheme base)
@@ -99,7 +101,7 @@
           (list '())
           (list #f)
           (list initial-files)
-          (vector #f '() '()))))
+          (vector #f '() '() #f))))
 
     (define (derive-lambda-codegen-context ctx frame-size-box current-proc-val new-parent-cell)
       (make-codegen-context
@@ -140,6 +142,12 @@
     (define (codegen-context-set-imported-prefixes! ctx val) (vector-set! (codegen-context-module-info ctx) 1 val))
     (define (codegen-context-defined-globals-val ctx) (vector-ref (codegen-context-module-info ctx) 2))
     (define (codegen-context-set-defined-globals! ctx val) (vector-set! (codegen-context-module-info ctx) 2 val))
+    (define (codegen-context-freestanding? ctx)
+      (if (> (vector-length (codegen-context-module-info ctx)) 3)
+          (vector-ref (codegen-context-module-info ctx) 3)
+          #f))
+    (define (codegen-context-set-freestanding! ctx val)
+      (vector-set! (codegen-context-module-info ctx) 3 val))
     (define (codegen-context-separate-mode? ctx)
       (or (and (codegen-context-module-prefix-val ctx) #t)
           (not (null? (codegen-context-imported-prefixes-val ctx)))))

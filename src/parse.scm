@@ -124,6 +124,7 @@
         (sys-mutex-make 0 SysMutexMake)
         (sys-condvar-make 0 SysCondvarMake)
         (sys-get-active-winds 0 SysGetActiveWinds)
+        (halt 0 Halt)
         ;; 1-arity forms
         (add1 1 Add1)
         (sub1 1 Sub1)
@@ -194,6 +195,7 @@
         (sys-condvar-destroy! 1 SysCondvarDestroy)
         (sys-set-active-winds! 1 SysSetActiveWinds)
         (raise 1 Raise)
+        (inb 1 Inb)
         ;; 2-arity forms
         (%bin+ 2 Plus)
         (%bin- 2 Minus)
@@ -234,6 +236,7 @@
         (bytevector-u8-ref 2 BytevectorU8Ref)
         (sys-condvar-wait! 2 SysCondvarWait)
         (with-exception-handler 2 WithExceptionHandler)
+        (outb 2 Outb)
         ;; 3-arity forms
         (%bytevector-slice->string 3 BytevectorSliceToString)
         (%heap-set! 3 HeapSet)
