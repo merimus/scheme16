@@ -463,13 +463,13 @@
                ((eq? tag 'LambdaRest)
                 type-procedure)
                
-               ((memq tag '(FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref PtrDiff PtrReadU8 PtrReadU32 PtrToFixnum))
+               ((memq tag '(FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref PtrDiff PtrReadU8 PtrReadU32 PtrToFixnum Inb Inw Inl))
                 type-fixnum)
 
-               ((memq tag '(PtrEqP PtrLtP PtrLeP PtrGtP PtrGeP PtrNullP))
+               ((memq tag '(PtrEqP PtrLtP PtrLeP PtrGtP PtrGeP PtrNullP CpuInterruptsEnabled))
                 type-boolean)
 
-               ((memq tag '(PtrAdd PtrSub PtrReadU64 U64Add U64Sub U64Mul U64And U64Or U64Xor U64Not U64Shl U64Shr FixnumToPtr ObjectToRawPtr CPointerToRawPtr PtrNull))
+               ((memq tag '(PtrAdd PtrSub PtrReadU64 U64Add U64Sub U64Mul U64And U64Or U64Xor U64Not U64Shl U64Shr FixnumToPtr ObjectToRawPtr CPointerToRawPtr PtrNull CpuReadCr2 CpuReadCr3 CpuRdmsr))
                 type-raw-ptr)
 
                ((memq tag '(Plus Minus Times Quotient Remainder Modulo))

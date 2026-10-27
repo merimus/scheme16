@@ -21,6 +21,7 @@
         sys-condvar-make trigger-stackmap-dump halt
         cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
         cpu-cli! cpu-sti! cpu-read-flags cpu-flags cpu-interrupts-enabled?
+        cpu-read-cr2 cpu-read-cr3 cpu-swapgs!
         ptr-null))
 
     (define prims-arity-1
@@ -34,7 +35,8 @@
         sys-thread-join! sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-set-active-winds!
         get-environment-variable call/cc call-with-current-continuation %primitive-call/cc
-        call/dc call-with-downward-continuation %primitive-call/dc list->vector inb
+        call/dc call-with-downward-continuation %primitive-call/dc list->vector inb inw inl
+        cpu-write-cr3! cpu-invlpg! cpu-rdmsr inline-asm
         ptr-null? ptr->fixnum fixnum->ptr object->raw-ptr raw-ptr->object u64-not c-pointer->raw-ptr
         cpu-restore-flags!))
 
@@ -43,7 +45,7 @@
         quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=
         allocate-raw-nursery-object string-ref-int vector-ref bytevector-u8-ref
         %string-append %bignum-make %bignum-ref %heap-ref %atan2 %and %or %xor
-        %ashift sys-condvar-wait! with-exception-handler outb atomic-load
+        %ashift sys-condvar-wait! with-exception-handler outb outw outl atomic-load cpu-wrmsr!
         ptr+ ptr- ptr-diff u64+ u64- u64* u64-and u64-or u64-xor u64-shift-left u64-shift-right
         ptr=? ptr<? ptr<=? ptr>? ptr>=? u64=? u64<? u64<=? u64>? u64>=? ptr-read-u64 ptr-read-u8 ptr-read-u32
         %declare))
@@ -136,6 +138,7 @@
         sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
         sys-set-active-winds! define-foreign define-foreign-leaf define-kernel-struct %foreign-call %foreign-call-leaf outb inb halt
+        inw inl outw outl cpu-read-cr2 cpu-read-cr3 cpu-write-cr3! cpu-invlpg! cpu-swapgs! cpu-rdmsr cpu-wrmsr! inline-asm
         cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
         cpu-cli! cpu-sti! cpu-read-flags cpu-flags cpu-interrupts-enabled? cpu-restore-flags!
         %declare declare export-c-symbol define-c-export critical-section without-preemption with-interrupts-disabled with-spinlock with-spinlock-irqsave

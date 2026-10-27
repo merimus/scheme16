@@ -1232,6 +1232,55 @@
          (asm-buf-emit-u8! buf #x0f)
          (asm-buf-emit-u8! buf #x32))
 
+        ((or (string=? str "    wrmsr\n") (string=? str "wrmsr\n"))
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #x30))
+
+        ((or (string=? str "    swapgs\n") (string=? str "swapgs\n"))
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #x01)
+         (asm-buf-emit-u8! buf #xf8))
+
+        ((or (string=? str "    invlpg (%rax)\n") (string=? str "invlpg (%rax)\n"))
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #x01)
+         (asm-buf-emit-u8! buf #x38))
+
+        ((or (string=? str "    movq %cr2, %rax\n") (string=? str "movq %cr2, %rax\n"))
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #x20)
+         (asm-buf-emit-u8! buf #xd0))
+
+        ((or (string=? str "    movq %cr3, %rax\n") (string=? str "movq %cr3, %rax\n"))
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #x20)
+         (asm-buf-emit-u8! buf #xd8))
+
+        ((or (string=? str "    movq %rax, %cr3\n") (string=? str "movq %rax, %cr3\n"))
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #x22)
+         (asm-buf-emit-u8! buf #xd8))
+
+        ((or (string=? str "    inb %dx, %al\n") (string=? str "inb %dx, %al\n"))
+         (asm-buf-emit-u8! buf #xec))
+
+        ((or (string=? str "    outb %al, %dx\n") (string=? str "outb %al, %dx\n"))
+         (asm-buf-emit-u8! buf #xee))
+
+        ((or (string=? str "    inw %dx, %ax\n") (string=? str "inw %dx, %ax\n"))
+         (asm-buf-emit-u8! buf #x66)
+         (asm-buf-emit-u8! buf #xed))
+
+        ((or (string=? str "    outw %ax, %dx\n") (string=? str "outw %ax, %dx\n"))
+         (asm-buf-emit-u8! buf #x66)
+         (asm-buf-emit-u8! buf #xef))
+
+        ((or (string=? str "    inl %dx, %eax\n") (string=? str "inl %dx, %eax\n"))
+         (asm-buf-emit-u8! buf #xed))
+
+        ((or (string=? str "    outl %eax, %dx\n") (string=? str "outl %eax, %dx\n"))
+         (asm-buf-emit-u8! buf #xef))
+
         ((or (string=? str "    pause\n") (string=? str "pause\n"))
          (asm-buf-emit-u8! buf #xf3)
          (asm-buf-emit-u8! buf #x90))
