@@ -10,6 +10,45 @@
                VectorLength BytevectorLength StringLength
                BytevectorU8Ref StringRefInt CharToInteger IntegerToChar))))
 
+(define (emit-atomic-addr-calc-lir loc-reg off-reg target-reg)
+  (let ((label-raw (gensym "Latomic_raw"))
+        (label-vec (gensym "Latomic_vec"))
+        (label-done (gensym "Latomic_done")))
+    (list
+      ;; Check if loc-reg is a heap pointer ((loc & 7) != 0)
+      (list 'movq loc-reg '%r10)
+      '(testq (imm 7) %r10)
+      (list 'jz label-raw)
+      ;; It is a heap pointer: check header type at payload-offset-to-header (-9)
+      '(movzbq (offset -9 %r10) %r11)
+      '(andq (imm 15) %r11)
+      '(cmpq (imm 4) %r11)  ;; 4 = heap-type-vector
+      (list 'je label-vec)
+      ;; Bytevector (or other byte-indexed payload):
+      ;; off-reg is a fixnum (byte_offset * 8), so byte offset is off >> 3.
+      (list 'movq off-reg target-reg)
+      (list 'sarq '(imm 3) target-reg)
+      (list 'addq loc-reg target-reg)
+      (list 'decq target-reg)
+      (list 'jmp label-done)
+      ;; Vector:
+      ;; Each element is 8 bytes. Since off-reg is fixnum (idx * 8),
+      ;; the scaled offset idx * 8 is off-reg itself!
+      (list 'label label-vec)
+      (list 'movq loc-reg target-reg)
+      (list 'addq off-reg target-reg)
+      (list 'decq target-reg)
+      (list 'jmp label-done)
+      ;; Raw fixnum address:
+      ;; loc-reg is the exact pointer address (low 3 bits 0).
+      ;; off-reg is Scheme fixnum byte offset (byte_offset * 8), so byte offset is off >> 3.
+      (list 'label label-raw)
+      (list 'movq loc-reg target-reg)
+      (list 'movq off-reg '%r11)
+      '(sarq (imm 3) %r11)
+      (list 'addq '%r11 target-reg)
+      (list 'label label-done))))
+
 (define (emit-primitive-op expr env si ctx tail?)
   (match expr
     (('Plus left right)
@@ -280,6 +319,55 @@
                    '(sarq (imm 3) %rax)
                    '(raw "    outb %al, %dx\n")
                    '(movq (imm 79) %rax))))
+
+    (('CpuPause)
+     (list '(raw "    pause\n")
+           (list 'movq (list 'imm val-void) '%rax)))
+
+    (('CpuMfence)
+     (list '(raw "    mfence\n")
+           (list 'movq (list 'imm val-void) '%rax)))
+
+    (('CpuSfence)
+     (list '(raw "    sfence\n")
+           (list 'movq (list 'imm val-void) '%rax)))
+
+    (('CpuLfence)
+     (list '(raw "    lfence\n")
+           (list 'movq (list 'imm val-void) '%rax)))
+
+    (('AtomicLoad loc offset)
+     (append (emit-eval-binary-args-lir loc offset env si ctx)
+             (list (list 'movq (list 'offset si '%rbp) '%r8)
+                   '(movq %rax %r9))
+             (emit-atomic-addr-calc-lir '%r8 '%r9 '%rcx)
+             (list '(movq (offset 0 %rcx) %rax))))
+
+    (('AtomicStore loc offset val)
+     (append (emit-eval-ternary-args-lir loc offset val env si ctx)
+             (list (list 'movq (list 'offset si '%rbp) '%r8)
+                   (list 'movq (list 'offset (- si 8) '%rbp) '%r9))
+             (emit-atomic-addr-calc-lir '%r8 '%r9 '%rcx)
+             (list (list 'movq (list 'offset (- si 16) '%rbp) '%rax)
+                   '(raw "    xchgq %rax, (%rcx)\n")
+                   (list 'movq (list 'imm val-void) '%rax))))
+
+    (('AtomicFetchAdd loc offset delta)
+     (append (emit-eval-ternary-args-lir loc offset delta env si ctx)
+             (list (list 'movq (list 'offset si '%rbp) '%r8)
+                   (list 'movq (list 'offset (- si 8) '%rbp) '%r9))
+             (emit-atomic-addr-calc-lir '%r8 '%r9 '%rcx)
+             (list (list 'movq (list 'offset (- si 16) '%rbp) '%rax)
+                   '(raw "    lock xaddq %rax, (%rcx)\n"))))
+
+    (('AtomicCas loc offset expected desired)
+     (append (emit-eval-quaternary-args-lir loc offset expected desired env si ctx)
+             (list (list 'movq (list 'offset si '%rbp) '%r8)
+                   (list 'movq (list 'offset (- si 8) '%rbp) '%r9))
+             (emit-atomic-addr-calc-lir '%r8 '%r9 '%rcx)
+             (list (list 'movq (list 'offset (- si 16) '%rbp) '%rax)
+                   (list 'movq (list 'offset (- si 24) '%rbp) '%rdx)
+                   '(raw "    lock cmpxchgq %rdx, (%rcx)\n"))))
 
     (('SysThreadMake expr)
      (let ((label-ret (gensym))

@@ -718,6 +718,20 @@
               (expr->lir arg3 env (- si 16) ctx #f)
               (list (list 'movq '%rax (list 'offset (- si 16) '%rbp)))))
 
+    (define (emit-eval-quaternary-args-lir arg1 arg2 arg3 arg4 env si ctx)
+      (let ((needed-words (quotient (+ (abs (- si 24)) 7) 8))
+            (frame-size-box (codegen-context-frame-size ctx)))
+        (if (> needed-words (car frame-size-box))
+            (set-car! frame-size-box needed-words))
+        (append (expr->lir arg1 env si ctx #f)
+                (list (list 'movq '%rax (list 'offset si '%rbp)))
+                (expr->lir arg2 env (- si 8) ctx #f)
+                (list (list 'movq '%rax (list 'offset (- si 8) '%rbp)))
+                (expr->lir arg3 env (- si 16) ctx #f)
+                (list (list 'movq '%rax (list 'offset (- si 16) '%rbp)))
+                (expr->lir arg4 env (- si 24) ctx #f)
+                (list (list 'movq '%rax (list 'offset (- si 24) '%rbp))))))
+
     (define (emit-immediate-tag-check-lir arg env si ctx mask-imm val-imm)
       (append (expr->lir arg env si ctx #f)
               (if mask-imm

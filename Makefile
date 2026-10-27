@@ -93,6 +93,8 @@ dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o build/s
 	COMPILER=./build/stage-dev ./tests/test-freestanding-tls.sh
 	@echo "--- Running Fast / Leaf FFI Tests ---"
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-foreign-leaf.sh
+	@echo "--- Running Native Atomic & Hardware Concurrency Tests ---"
+	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-atomics.sh
 
 build/.dev_verification_ok: build/stage-dev
 	@echo "[Dev Verification] Verifying incremental self-compilation with build/stage-dev..."

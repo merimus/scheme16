@@ -3,7 +3,9 @@
           make-mutex mutex-lock! mutex-unlock! mutex-destroy!
           make-condition-variable condition-variable-wait!
           condition-variable-signal! condition-variable-broadcast!
-          condition-variable-destroy!)
+          condition-variable-destroy!
+          atomic-load atomic-store! atomic-fetch-add! atomic-cas!
+          cpu-pause! cpu-mfence! cpu-sfence! cpu-lfence!)
   (import (scheme base))
   (begin
     (define (make-thread thunk)

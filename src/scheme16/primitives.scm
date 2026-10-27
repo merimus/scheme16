@@ -18,7 +18,8 @@
     (define prims-arity-0
       '(void gensym collect-garbage %eof-object %current-second %current-jiffy
         command-line sys-thread-yield! sys-get-active-winds sys-mutex-make
-        sys-condvar-make trigger-stackmap-dump halt))
+        sys-condvar-make trigger-stackmap-dump halt
+        cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!))
 
     (define prims-arity-1
       '(add1 sub1 car cdr integer? char? boolean? symbol? pair? null? string? procedure?
@@ -38,14 +39,14 @@
         quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=
         allocate-raw-nursery-object string-ref-int vector-ref bytevector-u8-ref
         %string-append %bignum-make %bignum-ref %heap-ref %atan2 %and %or %xor
-        %ashift sys-condvar-wait! with-exception-handler outb))
+        %ashift sys-condvar-wait! with-exception-handler outb atomic-load))
 
     (define prims-arity-3
       '(vector-set! bytevector-u8-set! %heap-set! string-set-int! %bytevector-slice->string
-        %bignum-set! sys-open))
+        %bignum-set! sys-open atomic-store! atomic-fetch-add!))
 
     (define prims-arity-4
-      '(sys-read sys-write))
+      '(sys-read sys-write atomic-cas!))
 
     (define prims-arity-5
       '(%bytevector-copy!))
@@ -125,7 +126,9 @@
         sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make
         sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
-        sys-set-active-winds! define-foreign define-foreign-leaf %foreign-call %foreign-call-leaf outb inb halt))
+        sys-set-active-winds! define-foreign define-foreign-leaf %foreign-call %foreign-call-leaf outb inb halt
+        cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
+        atomic-load atomic-store! atomic-fetch-add! atomic-cas!))
 
     (define (library-primitive? sym)
       (if (memq sym library-primitives-list) #t #f))

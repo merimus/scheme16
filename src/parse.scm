@@ -125,6 +125,12 @@
         (sys-condvar-make 0 SysCondvarMake)
         (sys-get-active-winds 0 SysGetActiveWinds)
         (halt 0 Halt)
+        (cpu-pause! 0 CpuPause)
+        (cpu-pause 0 CpuPause)
+        (cpu-mfence! 0 CpuMfence)
+        (cpu-mfence 0 CpuMfence)
+        (cpu-sfence! 0 CpuSfence)
+        (cpu-lfence! 0 CpuLfence)
         ;; 1-arity forms
         (add1 1 Add1)
         (sub1 1 Sub1)
@@ -409,6 +415,46 @@
              (args (map (lambda (a) (parse a loc)) (cddddr datum))))
         (cons 'ForeignCallLeaf (cons (list 'LitStr c-sym) (cons (list 'LitSym sig-sym) args)))))
 
+    (define (parse-atomic-load-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 2)
+           (list 'AtomicLoad (parse (cadr datum) loc) (list 'Int 0)))
+          ((= len 3)
+           (list 'AtomicLoad (parse (cadr datum) loc) (parse (caddr datum) loc)))
+          (else
+           (error 'parse_atomic-load_expects_1_or_2_args datum)))))
+
+    (define (parse-atomic-store-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 3)
+           (list 'AtomicStore (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc)))
+          ((= len 4)
+           (list 'AtomicStore (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
+          (else
+           (error 'parse_atomic-store!_expects_2_or_3_args datum)))))
+
+    (define (parse-atomic-fetch-add-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 3)
+           (list 'AtomicFetchAdd (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc)))
+          ((= len 4)
+           (list 'AtomicFetchAdd (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
+          (else
+           (error 'parse_atomic-fetch-add!_expects_2_or_3_args datum)))))
+
+    (define (parse-atomic-cas-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 4)
+           (list 'AtomicCas (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
+          ((= len 5)
+           (list 'AtomicCas (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc) (parse (car (cddddr datum)) loc)))
+          (else
+           (error 'parse_atomic-cas!_expects_3_or_4_args datum)))))
+
     (define special-form-parse-table
       (let ((ht (make-hash-table 'eq?)))
         (for-each (lambda (p) (hash-table-set! ht (car p) (cdr p)))
@@ -428,7 +474,11 @@
                         (cons 'unquote parse-unquote-form)
                         (cons 'unquote-splicing parse-unquote-splicing-form)
                         (cons '%foreign-call parse-foreign-call-form)
-                        (cons '%foreign-call-leaf parse-foreign-call-leaf-form)))
+                        (cons '%foreign-call-leaf parse-foreign-call-leaf-form)
+                        (cons 'atomic-load parse-atomic-load-form)
+                        (cons 'atomic-store! parse-atomic-store-form)
+                        (cons 'atomic-fetch-add! parse-atomic-fetch-add-form)
+                        (cons 'atomic-cas! parse-atomic-cas-form)))
         ht))
 
     (define (parse datum . opt-args)
