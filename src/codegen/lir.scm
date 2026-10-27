@@ -165,10 +165,10 @@
              ;; Save callee-saved registers to thread descriptor!
              (lir-load-thread-desc ctx)
              (list
-               '(raw "    movq %rbx, 128(%r11)\n")
-               '(raw "    movq %r12, 136(%r11)\n")
-               '(raw "    movq %r13, 144(%r11)\n")
-               '(raw "    movq %r15, 176(%r11)\n")
+               (list 'movq '%rbx (list 'offset thread-offset-saved-rbx '%r11))
+               (list 'movq '%r12 (list 'offset thread-offset-saved-r12 '%r11))
+               (list 'movq '%r13 (list 'offset thread-offset-saved-r13 '%r11))
+               (list 'movq '%r15 (list 'offset thread-offset-nursery-free '%r11))
                
                '(movq %rsp %r11)
                '(subq (imm 8) %rsp)
@@ -181,11 +181,11 @@
              ;; Restore callee-saved registers from thread descriptor!
              (lir-load-thread-desc ctx)
              (list
-               '(raw "    movq 128(%r11), %rbx\n")
-               '(raw "    movq 136(%r11), %r12\n")
-               '(raw "    movq 144(%r11), %r13\n")
-               '(raw "    movq 176(%r11), %r15\n")
-               '(raw "    movq 184(%r11), %r14\n")
+               (list 'movq (list 'offset thread-offset-saved-rbx '%r11) '%rbx)
+               (list 'movq (list 'offset thread-offset-saved-r12 '%r11) '%r12)
+               (list 'movq (list 'offset thread-offset-saved-r13 '%r11) '%r13)
+               (list 'movq (list 'offset thread-offset-nursery-free '%r11) '%r15)
+               (list 'movq (list 'offset thread-offset-nursery-end-effective '%r11) '%r14)
                
                (list 'label label-no-gc)))))
 
@@ -193,7 +193,7 @@
         (('c-call func-name)
          (append
            (lir-load-thread-desc ctx)
-           (list '(raw "    movq %r15, 176(%r11)\n"))
+           (list (list 'movq '%r15 (list 'offset thread-offset-nursery-free '%r11)))
            (lir-set-c-runtime ctx 1)
            (list
              '(movq %rsp %r11)
@@ -205,8 +205,8 @@
            (lir-set-c-runtime ctx 0)
            (lir-load-thread-desc ctx)
            (list
-             '(raw "    movq 176(%r11), %r15\n")
-             '(raw "    movq 184(%r11), %r14\n"))))
+             (list 'movq (list 'offset thread-offset-nursery-free '%r11) '%r15)
+             (list 'movq (list 'offset thread-offset-nursery-end-effective '%r11) '%r14))))
 
         ;; 3b. LIR Macro: C Call Leaf (pure / fast System V AMD64 ABI, no GC safepoint, no descriptor access)
         (('c-call-leaf func-name)
@@ -224,15 +224,15 @@
          (append 
            (lir-load-thread-desc ctx)
            (list
-             '(raw "    movq %rbp, 96(%r11)\n")
+             (list 'movq '%rbp (list 'offset thread-offset-last-scheme-rbp '%r11))
              (list 'leaq (list 'offset label '%rip) '%r10)
-             '(raw "    movq %r10, 152(%r11)\n")
+             (list 'movq '%r10 (list 'offset thread-offset-blocking-c-call-return-address '%r11))
              
              ;; Save callee-saved registers to thread descriptor!
-             '(raw "    movq %rbx, 128(%r11)\n")
-             '(raw "    movq %r12, 136(%r11)\n")
-             '(raw "    movq %r13, 144(%r11)\n")
-             '(raw "    movq %r15, 176(%r11)\n")
+             (list 'movq '%rbx (list 'offset thread-offset-saved-rbx '%r11))
+             (list 'movq '%r12 (list 'offset thread-offset-saved-r12 '%r11))
+             (list 'movq '%r13 (list 'offset thread-offset-saved-r13 '%r11))
+             (list 'movq '%r15 (list 'offset thread-offset-nursery-free '%r11))
              
              '(pushq %rdi)
              '(pushq %rsi)
@@ -257,15 +257,15 @@
              '(popq %rdi))
            (lir-load-thread-desc ctx)
            (list
-             '(raw "    movq $0, 96(%r11)\n")
-             '(raw "    movq $0, 152(%r11)\n")
+             (list 'movq '(imm 0) (list 'offset thread-offset-last-scheme-rbp '%r11))
+             (list 'movq '(imm 0) (list 'offset thread-offset-blocking-c-call-return-address '%r11))
              
              ;; Restore callee-saved registers from thread descriptor!
-             '(raw "    movq 128(%r11), %rbx\n")
-             '(raw "    movq 136(%r11), %r12\n")
-             '(raw "    movq 144(%r11), %r13\n")
-             '(raw "    movq 176(%r11), %r15\n")
-             '(raw "    movq 184(%r11), %r14\n"))))
+             (list 'movq (list 'offset thread-offset-saved-rbx '%r11) '%rbx)
+             (list 'movq (list 'offset thread-offset-saved-r12 '%r11) '%r12)
+             (list 'movq (list 'offset thread-offset-saved-r13 '%r11) '%r13)
+             (list 'movq (list 'offset thread-offset-nursery-free '%r11) '%r15)
+             (list 'movq (list 'offset thread-offset-nursery-end-effective '%r11) '%r14))))
 
         ;; 5. LIR Macro: C Call Blocking
         (('c-call-blocking func-name label local-count frame-size arg-count)
@@ -273,15 +273,15 @@
          (append 
            (lir-load-thread-desc ctx)
            (list
-             '(raw "    movq %rbp, 96(%r11)\n")
+             (list 'movq '%rbp (list 'offset thread-offset-last-scheme-rbp '%r11))
              (list 'leaq (list 'offset label '%rip) '%rax)
-             '(raw "    movq %rax, 152(%r11)\n")
+             (list 'movq '%rax (list 'offset thread-offset-blocking-c-call-return-address '%r11))
              
              ;; Save callee-saved registers to thread descriptor!
-             '(raw "    movq %rbx, 128(%r11)\n")
-             '(raw "    movq %r12, 136(%r11)\n")
-             '(raw "    movq %r13, 144(%r11)\n")
-             '(raw "    movq %r15, 176(%r11)\n")
+             (list 'movq '%rbx (list 'offset thread-offset-saved-rbx '%r11))
+             (list 'movq '%r12 (list 'offset thread-offset-saved-r12 '%r11))
+             (list 'movq '%r13 (list 'offset thread-offset-saved-r13 '%r11))
+             (list 'movq '%r15 (list 'offset thread-offset-nursery-free '%r11))
              
              '(pushq %rdi)
              '(pushq %rsi)
@@ -322,15 +322,15 @@
              '(popq %rax))
            (lir-load-thread-desc ctx)
            (list
-             '(raw "    movq $0, 96(%r11)\n")
-             '(raw "    movq $0, 152(%r11)\n")
+             (list 'movq '(imm 0) (list 'offset thread-offset-last-scheme-rbp '%r11))
+             (list 'movq '(imm 0) (list 'offset thread-offset-blocking-c-call-return-address '%r11))
              
              ;; Restore callee-saved registers from thread descriptor!
-             '(raw "    movq 128(%r11), %rbx\n")
-             '(raw "    movq 136(%r11), %r12\n")
-             '(raw "    movq 144(%r11), %r13\n")
-             '(raw "    movq 176(%r11), %r15\n")
-             '(raw "    movq 184(%r11), %r14\n"))))
+             (list 'movq (list 'offset thread-offset-saved-rbx '%r11) '%rbx)
+             (list 'movq (list 'offset thread-offset-saved-r12 '%r11) '%r12)
+             (list 'movq (list 'offset thread-offset-saved-r13 '%r11) '%r13)
+             (list 'movq (list 'offset thread-offset-nursery-free '%r11) '%r15)
+             (list 'movq (list 'offset thread-offset-nursery-end-effective '%r11) '%r14))))
 
         ;; 6. LIR Macro: GC Write Barrier (Per-Thread Nursery Filter + Remembered Set + Biased Card Table)
         (('write-barrier val-reg slot-reg)
@@ -356,28 +356,28 @@
                '(popq %r11)
 
                ;; 3. Filter: only care when val-reg is inside self's nursery [8(%r8), 16(%r8))
-               (list 'cmpq '(offset 8 %r8) val-reg)
+               (list 'cmpq (list 'offset thread-offset-nursery-start '%r8) val-reg)
                (list 'jb label-done)
-               (list 'cmpq '(offset 16 %r8) val-reg)
+               (list 'cmpq (list 'offset thread-offset-nursery-end '%r8) val-reg)
                (list 'jae label-done)
 
                ;; 4. Filter out Young_i -> Young_i stores: skip if slot-reg is ALSO inside [8(%r8), 16(%r8))
-               (list 'cmpq '(offset 8 %r8) slot-reg)
+               (list 'cmpq (list 'offset thread-offset-nursery-start '%r8) slot-reg)
                (list 'jb label-record)
-               (list 'cmpq '(offset 16 %r8) slot-reg)
+               (list 'cmpq (list 'offset thread-offset-nursery-end '%r8) slot-reg)
                (list 'jb label-done)
 
                ;; 5. Record External/Old -> Young_i slot in self->remembered_set
                (list 'label label-record)
-               '(movq (offset 80 %r8) %r10)
+               (list 'movq (list 'offset thread-offset-remembered-set-count-ptr '%r8) '%r10)
                '(movq (offset 0 %r10) %r10)
                '(cmpq (imm 1048576) %r10)
                (list 'jae label-mark-card)
                '(pushq %rcx)
-               '(movq (offset 112 %r8) %rcx)
+               (list 'movq (list 'offset thread-offset-remembered-set-base '%r8) '%rcx)
                (list 'movq slot-reg '(offset 0 %rcx %r10 8))
                '(incq %r10)
-               '(movq (offset 80 %r8) %rcx)
+               (list 'movq (list 'offset thread-offset-remembered-set-count-ptr '%r8) '%rcx)
                '(movq %r10 (offset 0 %rcx))
                '(popq %rcx)
 

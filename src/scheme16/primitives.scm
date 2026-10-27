@@ -61,7 +61,7 @@
 
     (define macro-syntax-keywords
       '(cond and or let* guard define-record-type let-values let*-values parameterize
-        case when unless else => define-foreign define-foreign-leaf))
+        case when unless else => define-foreign define-foreign-leaf define-kernel-struct))
 
     ;; Extra operators that can be called directly as App in closure conversion
     (define direct-call-extra-operators
@@ -131,7 +131,7 @@
         sys-thread-make sys-thread-start! sys-thread-yield! sys-thread-join! sys-mutex-make
         sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
-        sys-set-active-winds! define-foreign define-foreign-leaf %foreign-call %foreign-call-leaf outb inb halt
+        sys-set-active-winds! define-foreign define-foreign-leaf define-kernel-struct %foreign-call %foreign-call-leaf outb inb halt
         cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
         atomic-load atomic-store! atomic-fetch-add! atomic-cas!
         ptr-null ptr-null? ptr->fixnum fixnum->ptr u64-not c-pointer->raw-ptr

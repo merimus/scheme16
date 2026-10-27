@@ -71,8 +71,25 @@
     sys-open-nr
     sys-close-nr
     sys-exit-nr
+
+    ;; Thread descriptor offsets (shared with runtime/runtime.h via tools/gen_offsets.c)
+    thread-offset-nursery-start
+    thread-offset-nursery-end
+    thread-offset-remembered-set-count-ptr
+    thread-offset-last-scheme-rbp
+    thread-offset-remembered-set-base
+    thread-offset-saved-rbx
+    thread-offset-saved-r12
+    thread-offset-saved-r13
+    thread-offset-blocking-c-call-return-address
+    thread-offset-nursery-free
+    thread-offset-nursery-end-effective
+    thread-offset-c-saved-rbx
+    thread-offset-c-saved-r12
+    thread-offset-c-saved-r13
   )
-  (import (scheme base))
+  (import (scheme base)
+          (scheme16 thread-offsets))
   (begin
     ;; Fixnum representations (61-bit signed integers on x86-64)
     (define fixnum-width 61)

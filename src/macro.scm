@@ -1,6 +1,6 @@
 (define-library (macro)
   (export macro-expand init-macro-env reset-macro-env! get-macro-env set-macro-env!)
-  (import (scheme base) (scheme write) (scheme cxr) (scheme process-context) (scheme16 compat) (scheme16 ast-utils) (scheme16 context) (srfi 1) (srfi 69))
+  (import (scheme base) (scheme write) (scheme cxr) (scheme process-context) (scheme16 compat) (scheme16 ast-utils) (scheme16 context) (scheme16 kernel-struct) (srfi 1) (srfi 69))
   (begin
     (define (reset-hygiene!)
       (let ((ctx (current-compiler-context)))
@@ -164,7 +164,8 @@
                      (cons 'begin 'core-keyword)
                      (cons 'cond-expand 'core-keyword)
                      (cons 'define-foreign 'core-keyword)
-                     (cons 'define-foreign-leaf 'core-keyword))))
+                     (cons 'define-foreign-leaf 'core-keyword)
+                     (cons 'define-kernel-struct 'core-keyword))))
         (let ((cond-macro (compile-syntax-rules '(else =>)
                              '(((cond (else))
                                 (void))
@@ -589,6 +590,12 @@
                                            (append (list '%foreign-call-leaf c-sym (list 'quote arg-types) (list 'quote ret-type))
                                                    param-names)))
                                env)))
+
+                          ((eq? un-head 'define-kernel-struct)
+                           (let* ((struct-name (cadr expr))
+                                  (fields (cddr expr))
+                                  (expanded-forms (expand-kernel-struct-forms struct-name fields)))
+                             (expand expanded-forms env)))
 
                           ((eq? un-head 'cond-expand)
                             (letrec ((eval-feature (lambda (f)

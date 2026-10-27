@@ -64,12 +64,17 @@ build_lib() {
 }
 
 # Tier 1: Leaf compiler utility libraries
-build_lib src/scheme16/constants.scm scheme16_constants &
+build_lib src/scheme16/thread-offsets.scm scheme16_thread_offsets &
+build_lib src/scheme16/kernel-struct.scm scheme16_kernel_struct &
 build_lib src/scheme16/stats.scm scheme16_stats &
 build_lib src/scheme16/primitives.scm scheme16_primitives &
 wait
 
+build_lib src/scheme16/constants.scm scheme16_constants --use-lib "$OBJ_DIR/scheme16_thread_offsets.s16i" --deps "$OBJ_DIR/scheme16_thread_offsets.o"
+
 BASE_FLAGS=(
+    --use-lib "$OBJ_DIR/scheme16_thread_offsets.s16i"
+    --use-lib "$OBJ_DIR/scheme16_kernel_struct.s16i"
     --use-lib "$OBJ_DIR/scheme16_constants.s16i"
     --use-lib "$OBJ_DIR/scheme16_stats.s16i"
     --use-lib "$OBJ_DIR/scheme16_primitives.s16i"
@@ -103,6 +108,8 @@ PASS_FLAGS=(
 )
 
 PASS_OBJS=(
+    "$OBJ_DIR/scheme16_thread_offsets.o"
+    "$OBJ_DIR/scheme16_kernel_struct.o"
     "$OBJ_DIR/scheme16_constants.o"
     "$OBJ_DIR/scheme16_stats.o"
     "$OBJ_DIR/scheme16_primitives.o"
@@ -143,6 +150,8 @@ ALL_IFACE_FLAGS=(
 )
 
 ALL_OBJS=(
+    "$OBJ_DIR/scheme16_thread_offsets.o"
+    "$OBJ_DIR/scheme16_kernel_struct.o"
     "$OBJ_DIR/scheme16_constants.o"
     "$OBJ_DIR/scheme16_stats.o"
     "$OBJ_DIR/scheme16_primitives.o"

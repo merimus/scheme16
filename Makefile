@@ -67,7 +67,21 @@ build/stage-dev.s: $(COMPILER_SOURCES) | .bin/scheme16 build-dir
 build/stage-dev2.s: build/stage-dev $(COMPILER_SOURCES)
 	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) ./build/stage-dev src/compile.scm > $@.tmp && mv $@.tmp $@
 
-dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o build/stdlib/libscheme16_stdlib.a
+# Offsets generation & verification
+build/gen_offsets: tools/gen_offsets.c runtime/runtime.h | build-dir
+	$(CC) $(CFLAGS) -O2 -Iruntime -I. $< -o $@
+
+generate-offsets: build/gen_offsets
+	./build/gen_offsets runtime/scheme16_offsets.h src/scheme16/thread-offsets.scm
+
+check-offsets: build/gen_offsets
+	@./build/gen_offsets runtime/scheme16_offsets.h.tmp src/scheme16/thread-offsets.scm.tmp
+	@diff -u runtime/scheme16_offsets.h runtime/scheme16_offsets.h.tmp || (echo "ERROR: runtime/scheme16_offsets.h is out of date. Run 'make generate-offsets'." && rm -f runtime/scheme16_offsets.h.tmp src/scheme16/thread-offsets.scm.tmp && exit 1)
+	@diff -u src/scheme16/thread-offsets.scm src/scheme16/thread-offsets.scm.tmp || (echo "ERROR: src/scheme16/thread-offsets.scm is out of date. Run 'make generate-offsets'." && rm -f runtime/scheme16_offsets.h.tmp src/scheme16/thread-offsets.scm.tmp && exit 1)
+	@rm -f runtime/scheme16_offsets.h.tmp src/scheme16/thread-offsets.scm.tmp
+	@echo "PASS: C and Scheme thread descriptor offsets are in 100% synchronization!"
+
+dev-test: check-thread-safety check-offsets build/stage-dev build/runtime_standalone.o build/stdlib/libscheme16_stdlib.a
 	@echo "--- Running Fast Dev E2E Test Suite ---"
 	SCHEME16_OLD_GEN_SIZE=$(COMPILER_OLD_GEN_SIZE) SCHEME16_MAX_OLD_GEN_SIZE=$(COMPILER_MAX_OLD_GEN_SIZE) SCHEME16_NURSERY_SIZE=$(COMPILER_NURSERY_SIZE) COMPILER=./build/stage-dev ./tests/run-e2e.sh
 	@echo "--- Running Flonum Unboxing Unit & Stress Tests ---"
@@ -97,6 +111,8 @@ dev-test: check-thread-safety build/stage-dev build/runtime_standalone.o build/s
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-atomics.sh
 	@echo "--- Running Native 64-Bit Unboxed Word / Pointer Tests ---"
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-raw-ptr.sh
+	@echo "--- Running Kernel Struct DSL & C Layout Verification Tests ---"
+	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-kernel-struct.sh
 
 build/.dev_verification_ok: build/stage-dev
 	@echo "[Dev Verification] Verifying incremental self-compilation with build/stage-dev..."

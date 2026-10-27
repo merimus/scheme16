@@ -258,6 +258,9 @@ typedef struct {
     int extra_root_stack_depth;
 } thread_t;
 
+#include "scheme16_offsets.h"
+
+
 #define REMEMBERED_SET_CAPACITY 1048576
 
 _Static_assert(offsetof(thread_t, nursery_start) == 8, "thread_t.nursery_start offset must be 8");
