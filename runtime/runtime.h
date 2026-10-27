@@ -339,6 +339,13 @@ extern scheme_rt_mutex_t resume_mutex;
 extern scheme_rt_mutex_t symbol_table_mutex;
 
 // Forward declarations
+void* k_get_scheme_stackmaps(void);
+void* k_get_current_thread(void);
+int64_t k_get_active_threads(void** threads_out, int64_t max_count);
+int64_t k_get_scheme_entry_frame_size(void);
+void* k_get_scheme_global_roots(void);
+void* k_get_caller_frame(void);
+
 int is_in_nursery(void* ptr) REQUIRES(thread_table_mutex);
 intptr_t forward(intptr_t val) REQUIRES(thread_table_mutex);
 void scheme_enter_blocking_call(void);

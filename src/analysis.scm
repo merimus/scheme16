@@ -385,10 +385,11 @@
                        (let ((var (car b))
                              (val (cadr b)))
                          (if (memq var vars)
-                             (let ((escapes? (let ((box-entry (assoc var escaping-boxes)))
-                                               (if box-entry
-                                                   (or (memq var final-escapes) (car (cadr box-entry)))
-                                                   (memq var final-escapes)))))
+                             (let ((escapes? (or (and (get-proc-c-export var) #t)
+                                                 (let ((box-entry (assoc var escaping-boxes)))
+                                                   (if box-entry
+                                                       (or (memq var final-escapes) (car (cadr box-entry)))
+                                                       (memq var final-escapes))))))
                                (if (ast-lambda? val)
                                    (let ((dbg (ast-lambda-debug-name val)))
                                      (list var (if dbg

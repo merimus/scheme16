@@ -422,7 +422,13 @@ void scheme_collect_garbage_local(void) {
     scheme_collect_garbage_local_with_roots(current_thread_descriptor, NULL, 0);
 }
 
-void scheme_collect_garbage() {
+__attribute__((weak)) int scheme_gc_init(int64_t old_gen_bytes, int64_t nursery_bytes) {
+    (void)old_gen_bytes;
+    (void)nursery_bytes;
+    return 0;
+}
+
+__attribute__((weak)) void scheme_collect_garbage() {
     scheme_collect_garbage_local_with_roots(current_thread_descriptor, NULL, 0);
 }
 
@@ -490,7 +496,7 @@ void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex) {
     gc_in_major_cycle = 0;
 }
 
-intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
+__attribute__((weak)) intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val) {
     static intptr_t sym_minor_cached = 0;
     intptr_t sym_minor = __atomic_load_n(&sym_minor_cached, __ATOMIC_RELAXED);
     if (__builtin_expect(sym_minor == 0, 0)) {

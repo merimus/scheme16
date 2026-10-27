@@ -35,7 +35,7 @@
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-set-active-winds!
         get-environment-variable call/cc call-with-current-continuation %primitive-call/cc
         call/dc call-with-downward-continuation %primitive-call/dc list->vector inb
-        ptr-null? ptr->fixnum fixnum->ptr u64-not c-pointer->raw-ptr
+        ptr-null? ptr->fixnum fixnum->ptr object->raw-ptr raw-ptr->object u64-not c-pointer->raw-ptr
         cpu-restore-flags!))
 
     (define prims-arity-2
@@ -64,8 +64,8 @@
 
     (define macro-syntax-keywords
       '(cond and or let* guard define-record-type let-values let*-values parameterize
-        case when unless else => define-foreign define-foreign-leaf define-kernel-struct
-        declare critical-section without-preemption with-interrupts-disabled with-spinlock with-spinlock-irqsave))
+        case when unless else => define-foreign define-foreign-leaf define-kernel-struct define-c-export
+        declare export-c-symbol critical-section without-preemption with-interrupts-disabled with-spinlock with-spinlock-irqsave))
 
     ;; Extra operators that can be called directly as App in closure conversion
     (define direct-call-extra-operators
@@ -138,9 +138,9 @@
         sys-set-active-winds! define-foreign define-foreign-leaf define-kernel-struct %foreign-call %foreign-call-leaf outb inb halt
         cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
         cpu-cli! cpu-sti! cpu-read-flags cpu-flags cpu-interrupts-enabled? cpu-restore-flags!
-        %declare declare critical-section without-preemption with-interrupts-disabled with-spinlock with-spinlock-irqsave
+        %declare declare export-c-symbol define-c-export critical-section without-preemption with-interrupts-disabled with-spinlock with-spinlock-irqsave
         atomic-load atomic-store! atomic-fetch-add! atomic-cas!
-        ptr-null ptr-null? ptr->fixnum fixnum->ptr u64-not c-pointer->raw-ptr
+        ptr-null ptr-null? ptr->fixnum fixnum->ptr object->raw-ptr raw-ptr->object u64-not c-pointer->raw-ptr
         ptr+ ptr- ptr-diff u64+ u64- u64* u64-and u64-or u64-xor u64-shift-left u64-shift-right
         ptr=? ptr<? ptr<=? ptr>? ptr>=? u64=? u64<? u64<=? u64>? u64>=?
         ptr-read-u64 ptr-read-u8 ptr-read-u32 ptr-write-u64! ptr-write-u8! ptr-write-u32!))

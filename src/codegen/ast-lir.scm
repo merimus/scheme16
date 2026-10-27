@@ -15,6 +15,7 @@
           (codegen context)
           (type-inference)
           (codegen dsl)
+          (scheme16 context)
           (scheme16 ast-utils)
           (scheme16 constants))
   (include "ast-lir-global.scm")

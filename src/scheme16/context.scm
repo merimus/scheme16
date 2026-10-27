@@ -6,6 +6,7 @@
   (export make-compiler-context
           compiler-context?
           current-compiler-context
+          default-compiler-context-box
           with-compiler-context
           reset-compiler-context!
           compiler-context-macro-env
@@ -39,6 +40,8 @@
           declare-proc!
           proc-has-declaration?
           get-proc-declarations
+          export-proc-c-symbol!
+          get-proc-c-export
           record-compiler-warning!)
   (import (scheme base)
           (srfi 69))
@@ -126,6 +129,24 @@
       (let* ((ctx (current-compiler-context))
              (tbl (compiler-context-declarations ctx)))
         (hash-table-ref/default tbl name '())))
+
+    (define (export-proc-c-symbol! name c-sym)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx))
+             (curr (hash-table-ref/default tbl name '()))
+             (str (if (symbol? c-sym) (symbol->string c-sym) c-sym)))
+        (hash-table-set! tbl name (cons (list 'export-c-symbol str) curr))))
+
+    (define (get-proc-c-export name)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx))
+             (tags (hash-table-ref/default tbl name '())))
+        (let loop ((ts tags))
+          (cond
+            ((null? ts) #f)
+            ((and (pair? (car ts)) (pair? (cdar ts)) (eq? (caar ts) 'export-c-symbol))
+             (cadr (car ts)))
+            (else (loop (cdr ts)))))))
 
     (define (record-compiler-warning! msg)
       (let ((ctx (current-compiler-context)))

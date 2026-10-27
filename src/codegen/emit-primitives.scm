@@ -454,6 +454,12 @@
      (append (expr->lir arg env si ctx #f)
              (list '(sarq (imm 3) %rax))))
 
+    (('ObjectToRawPtr arg)
+     (expr->lir arg env si ctx #f))
+
+    (('RawPtrToObject arg)
+     (expr->lir arg env si ctx #f))
+
     (('CPointerToRawPtr arg)
      (let ((lbl-zero (gensym "Lcp_zero"))
            (lbl-heap (gensym "Lcp_heap"))
@@ -592,13 +598,13 @@
                 (list (list 'xorq (list 'offset si '%rbp) '%rax))))))
 
     (('U64Not arg)
-     (append (expr->lir arg env si ctx #f)
+     (append (u64-expr->lir arg env si ctx)
              (list '(notq %rax))))
 
     (('U64Shl left right)
      (match right
        (('Int n)
-        (append (expr->lir left env si ctx #f)
+        (append (u64-expr->lir left env si ctx)
                 (list (list 'shlq (list 'imm n) '%rax))))
        (_
         (append (emit-eval-binary-args-lir left right env si ctx)
@@ -609,7 +615,7 @@
     (('U64Shr left right)
      (match right
        (('Int n)
-        (append (expr->lir left env si ctx #f)
+        (append (u64-expr->lir left env si ctx)
                 (list (list 'shrq (list 'imm n) '%rax))))
        (_
         (append (emit-eval-binary-args-lir left right env si ctx)

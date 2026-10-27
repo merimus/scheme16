@@ -14,7 +14,20 @@
     thread-offset-nursery-end-effective
     thread-offset-c-saved-rbx
     thread-offset-c-saved-r12
-    thread-offset-c-saved-r13)
+    thread-offset-c-saved-r13
+    thread-offset-stack-bottom
+    thread-offset-thunk
+    thread-offset-result
+    thread-offset-exception-handler
+    thread-offset-active-wind-handlers
+    thread-offset-ffi-saved-rbp
+    thread-offset-ffi-saved-ret-addr
+    thread-offset-ffi-depth
+    thread-offset-ffi-entry-bottom-rbp
+    thread-offset-entry-frame-size
+    thread-offset-extra-root-stack-ptrs
+    thread-offset-extra-root-stack-counts
+    thread-offset-extra-root-stack-depth)
   (import (scheme base))
   (begin
     (define thread-offset-nursery-start 8)
@@ -31,4 +44,17 @@
     (define thread-offset-c-saved-rbx 192)
     (define thread-offset-c-saved-r12 200)
     (define thread-offset-c-saved-r13 208)
+    (define thread-offset-stack-bottom 24)
+    (define thread-offset-thunk 56)
+    (define thread-offset-result 64)
+    (define thread-offset-exception-handler 160)
+    (define thread-offset-active-wind-handlers 168)
+    (define thread-offset-ffi-saved-rbp 248)
+    (define thread-offset-ffi-saved-ret-addr 376)
+    (define thread-offset-ffi-depth 888)
+    (define thread-offset-ffi-entry-bottom-rbp 896)
+    (define thread-offset-entry-frame-size 1024)
+    (define thread-offset-extra-root-stack-ptrs 1248)
+    (define thread-offset-extra-root-stack-counts 1312)
+    (define thread-offset-extra-root-stack-depth 1344)
   ))

@@ -122,6 +122,7 @@ static inline void gc_pop_extra_roots(intptr_t* prev_roots, int prev_count) {
     }
 }
 
+int scheme_gc_init(int64_t old_gen_bytes, int64_t nursery_bytes);
 void scheme_collect_garbage(void);
 void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex);
 intptr_t scheme_collect_garbage_custom(intptr_t type, intptr_t debug_val);

@@ -7,9 +7,19 @@
           (scheme write)
           (analysis)
           (scheme16 compat)
+          (scheme16 context)
           (scheme16 ast-utils)
           (scheme16 primitives))
   (begin
+
+    (define (extract-base-name str)
+      (let ((len (string-length str)))
+        (let loop ((i 0))
+          (if (>= i len)
+              str
+              (if (char=? (string-ref str i) #\space)
+                  (substring str 0 i)
+                  (loop (+ i 1)))))))
 
     (define (collect-optimized-vars bindings)
       (let loop ((bs bindings) (acc '()))
@@ -109,8 +119,14 @@
                               (dbg (ast-lambda-debug-name expr)))
                           (if escaping?
                               ;; Escaping lambda: convert to MakeClosure and lift closed LambdaLabel
-                              (let ((label (if dbg (gensym dbg) (gensym)))
-                                    (env-var (gensym)))
+                              (let* ((c-sym (and dbg
+                                                 (let* ((base (extract-base-name dbg))
+                                                        (sym (string->symbol base)))
+                                                   (get-proc-c-export sym))))
+                                     (label (if c-sym (string->symbol c-sym) (if dbg (gensym dbg) (gensym))))
+                                     (env-var (gensym)))
+                                (when c-sym
+                                  (export-proc-c-symbol! label c-sym))
                                 (let* ((dedup-fvs (remove-duplicates fvs))
                                        ;; Build environment mappings: (let ((fv_0 (ClosureRef (Var env) 0)) ...) body)
                                        (env-bindings (let loop ((lst dedup-fvs) (idx 0))
@@ -141,8 +157,14 @@
                               (escaping? (ast-lambda-rest-escaping? expr))
                               (dbg (ast-lambda-rest-debug-name expr)))
                           (if escaping?
-                              (let ((label (if dbg (gensym dbg) (gensym)))
-                                    (env-var (gensym)))
+                              (let* ((c-sym (and dbg
+                                                 (let* ((base (extract-base-name dbg))
+                                                        (sym (string->symbol base)))
+                                                   (get-proc-c-export sym))))
+                                     (label (if c-sym (string->symbol c-sym) (if dbg (gensym dbg) (gensym))))
+                                     (env-var (gensym)))
+                                (when c-sym
+                                  (export-proc-c-symbol! label c-sym))
                                 (let* ((dedup-fvs (remove-duplicates fvs))
                                        (env-bindings (let loop ((lst dedup-fvs) (idx 0))
                                                        (if (null? lst)

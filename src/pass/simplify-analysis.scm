@@ -362,6 +362,7 @@
               (lambda (name val allow-complex?)
                 (if (and (memq name globals)
                          (not (memq name mutated-vars))
+                         (not (get-proc-c-export name))
                          (pair? val)
                          (eq? (car val) 'Lambda))
                     (let ((body (caddr val)))
@@ -1609,6 +1610,13 @@
                     '()
                     bindings)
               '()))
+         (c-export-roots
+          (fold (lambda (b acc)
+                  (if (get-proc-c-export (car b))
+                      (cons (car b) acc)
+                      acc))
+                '()
+                bindings))
          (init-active
           (fold (lambda (item acc)
                   (let ((expr (cdr item)))
@@ -1624,7 +1632,7 @@
                        (append (collect-var-refs (cadar (cadr expr))) acc))
                       (else
                        (append (collect-var-refs expr) acc)))))
-                mod-roots
+                (append c-export-roots mod-roots)
                 all-items))
          (deps-ht (make-hash-table eq?))
          (visited-ht (make-hash-table eq?))
@@ -1683,7 +1691,8 @@
                            lib_scheme_base_current-output-port
                            lib_scheme_base_current-error-port)))
       (let* ((pruned-bindings
-              (filter (lambda (b) (hash-table-ref/default visited-ht (car b) #f)) bindings))
+              (filter (lambda (b) (or (and (get-proc-c-export (car b)) #t)
+                                      (hash-table-ref/default visited-ht (car b) #f))) bindings))
              (pruned-items
               (fold-right
                (lambda (item acc)
@@ -1712,7 +1721,8 @@
   (if (null? bindings)
       '()
       (let ((deps-ht (make-hash-table eq?))
-            (visited-ht (make-hash-table eq?)))
+            (visited-ht (make-hash-table eq?))
+            (c-exports (filter (lambda (b) (get-proc-c-export (car b))) bindings)))
         (for-each (lambda (b)
                     (let ((var (car b))
                           (val (cadr b)))
@@ -1720,7 +1730,7 @@
                                        (append (collect-var-refs val)
                                                (hash-table-ref/default deps-ht var '())))))
                   bindings)
-        (let loop ((worklist (collect-var-refs body)))
+        (let loop ((worklist (append (map (lambda (b) (car b)) c-exports) (collect-var-refs body))))
           (when (pair? worklist)
             (let ((sym (car worklist))
                   (rest (cdr worklist)))
@@ -1729,7 +1739,9 @@
                   (begin
                     (hash-table-set! visited-ht sym #t)
                     (loop (append (hash-table-ref/default deps-ht sym '()) rest)))))))
-        (filter (lambda (b) (hash-table-ref/default visited-ht (car b) #f)) bindings))))
+        (filter (lambda (b) (or (and (get-proc-c-export (car b)) #t)
+                                (hash-table-ref/default visited-ht (car b) #f)))
+                bindings))))
 
 (define (simplify-ast ast . opt-type-env)
  (set-global-solved-parameter-types! '())

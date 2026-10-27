@@ -220,6 +220,8 @@
         (ptr-null? 1 PtrNullP)
         (ptr->fixnum 1 PtrToFixnum)
         (fixnum->ptr 1 FixnumToPtr)
+        (object->raw-ptr 1 ObjectToRawPtr)
+        (raw-ptr->object 1 RawPtrToObject)
         (u64-not 1 U64Not)
         (c-pointer->raw-ptr 1 CPointerToRawPtr)
         (cpu-restore-flags! 1 CpuRestoreFlags)

@@ -47,6 +47,19 @@ int main(int argc, char** argv) {
     DEF_FIELD(THREAD_OFFSET_C_SAVED_RBX, c_saved_rbx)
     DEF_FIELD(THREAD_OFFSET_C_SAVED_R12, c_saved_r12)
     DEF_FIELD(THREAD_OFFSET_C_SAVED_R13, c_saved_r13)
+    DEF_FIELD(THREAD_OFFSET_STACK_BOTTOM, stack_bottom)
+    DEF_FIELD(THREAD_OFFSET_THUNK, thunk)
+    DEF_FIELD(THREAD_OFFSET_RESULT, result)
+    DEF_FIELD(THREAD_OFFSET_EXCEPTION_HANDLER, exception_handler)
+    DEF_FIELD(THREAD_OFFSET_ACTIVE_WIND_HANDLERS, active_wind_handlers)
+    DEF_FIELD(THREAD_OFFSET_FFI_SAVED_RBP, ffi_saved_rbp)
+    DEF_FIELD(THREAD_OFFSET_FFI_SAVED_RET_ADDR, ffi_saved_ret_addr)
+    DEF_FIELD(THREAD_OFFSET_FFI_DEPTH, ffi_depth)
+    DEF_FIELD(THREAD_OFFSET_FFI_ENTRY_BOTTOM_RBP, ffi_entry_bottom_rbp)
+    DEF_FIELD(THREAD_OFFSET_ENTRY_FRAME_SIZE, entry_frame_size)
+    DEF_FIELD(THREAD_OFFSET_EXTRA_ROOT_STACK_PTRS, extra_root_stack_ptrs)
+    DEF_FIELD(THREAD_OFFSET_EXTRA_ROOT_STACK_COUNTS, extra_root_stack_counts)
+    DEF_FIELD(THREAD_OFFSET_EXTRA_ROOT_STACK_DEPTH, extra_root_stack_depth)
     #undef DEF_FIELD
 
     fprintf(f_c, "\n/* Built-in compile-time offset assertions for thread_t */\n");
@@ -66,6 +79,19 @@ int main(int argc, char** argv) {
     ASSERT_FIELD(THREAD_OFFSET_C_SAVED_RBX, c_saved_rbx)
     ASSERT_FIELD(THREAD_OFFSET_C_SAVED_R12, c_saved_r12)
     ASSERT_FIELD(THREAD_OFFSET_C_SAVED_R13, c_saved_r13)
+    ASSERT_FIELD(THREAD_OFFSET_STACK_BOTTOM, stack_bottom)
+    ASSERT_FIELD(THREAD_OFFSET_THUNK, thunk)
+    ASSERT_FIELD(THREAD_OFFSET_RESULT, result)
+    ASSERT_FIELD(THREAD_OFFSET_EXCEPTION_HANDLER, exception_handler)
+    ASSERT_FIELD(THREAD_OFFSET_ACTIVE_WIND_HANDLERS, active_wind_handlers)
+    ASSERT_FIELD(THREAD_OFFSET_FFI_SAVED_RBP, ffi_saved_rbp)
+    ASSERT_FIELD(THREAD_OFFSET_FFI_SAVED_RET_ADDR, ffi_saved_ret_addr)
+    ASSERT_FIELD(THREAD_OFFSET_FFI_DEPTH, ffi_depth)
+    ASSERT_FIELD(THREAD_OFFSET_FFI_ENTRY_BOTTOM_RBP, ffi_entry_bottom_rbp)
+    ASSERT_FIELD(THREAD_OFFSET_ENTRY_FRAME_SIZE, entry_frame_size)
+    ASSERT_FIELD(THREAD_OFFSET_EXTRA_ROOT_STACK_PTRS, extra_root_stack_ptrs)
+    ASSERT_FIELD(THREAD_OFFSET_EXTRA_ROOT_STACK_COUNTS, extra_root_stack_counts)
+    ASSERT_FIELD(THREAD_OFFSET_EXTRA_ROOT_STACK_DEPTH, extra_root_stack_depth)
     #undef ASSERT_FIELD
 
     fprintf(f_c, "\n#endif /* SCHEME16_OFFSETS_H */\n");
@@ -88,7 +114,20 @@ int main(int argc, char** argv) {
     fprintf(f_scm, "    thread-offset-nursery-end-effective\n");
     fprintf(f_scm, "    thread-offset-c-saved-rbx\n");
     fprintf(f_scm, "    thread-offset-c-saved-r12\n");
-    fprintf(f_scm, "    thread-offset-c-saved-r13)\n");
+    fprintf(f_scm, "    thread-offset-c-saved-r13\n");
+    fprintf(f_scm, "    thread-offset-stack-bottom\n");
+    fprintf(f_scm, "    thread-offset-thunk\n");
+    fprintf(f_scm, "    thread-offset-result\n");
+    fprintf(f_scm, "    thread-offset-exception-handler\n");
+    fprintf(f_scm, "    thread-offset-active-wind-handlers\n");
+    fprintf(f_scm, "    thread-offset-ffi-saved-rbp\n");
+    fprintf(f_scm, "    thread-offset-ffi-saved-ret-addr\n");
+    fprintf(f_scm, "    thread-offset-ffi-depth\n");
+    fprintf(f_scm, "    thread-offset-ffi-entry-bottom-rbp\n");
+    fprintf(f_scm, "    thread-offset-entry-frame-size\n");
+    fprintf(f_scm, "    thread-offset-extra-root-stack-ptrs\n");
+    fprintf(f_scm, "    thread-offset-extra-root-stack-counts\n");
+    fprintf(f_scm, "    thread-offset-extra-root-stack-depth)\n");
     fprintf(f_scm, "  (import (scheme base))\n");
     fprintf(f_scm, "  (begin\n");
     #define DEF_SCM(name, field) \
@@ -107,6 +146,19 @@ int main(int argc, char** argv) {
     DEF_SCM(thread-offset-c-saved-rbx, c_saved_rbx)
     DEF_SCM(thread-offset-c-saved-r12, c_saved_r12)
     DEF_SCM(thread-offset-c-saved-r13, c_saved_r13)
+    DEF_SCM(thread-offset-stack-bottom, stack_bottom)
+    DEF_SCM(thread-offset-thunk, thunk)
+    DEF_SCM(thread-offset-result, result)
+    DEF_SCM(thread-offset-exception-handler, exception_handler)
+    DEF_SCM(thread-offset-active-wind-handlers, active_wind_handlers)
+    DEF_SCM(thread-offset-ffi-saved-rbp, ffi_saved_rbp)
+    DEF_SCM(thread-offset-ffi-saved-ret-addr, ffi_saved_ret_addr)
+    DEF_SCM(thread-offset-ffi-depth, ffi_depth)
+    DEF_SCM(thread-offset-ffi-entry-bottom-rbp, ffi_entry_bottom_rbp)
+    DEF_SCM(thread-offset-entry-frame-size, entry_frame_size)
+    DEF_SCM(thread-offset-extra-root-stack-ptrs, extra_root_stack_ptrs)
+    DEF_SCM(thread-offset-extra-root-stack-counts, extra_root_stack_counts)
+    DEF_SCM(thread-offset-extra-root-stack-depth, extra_root_stack_depth)
     #undef DEF_SCM
     fprintf(f_scm, "  ))\n");
     fclose(f_scm);

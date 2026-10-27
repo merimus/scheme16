@@ -469,7 +469,7 @@
                ((memq tag '(PtrEqP PtrLtP PtrLeP PtrGtP PtrGeP PtrNullP))
                 type-boolean)
 
-               ((memq tag '(PtrAdd PtrSub PtrReadU64 U64Add U64Sub U64Mul U64And U64Or U64Xor U64Not U64Shl U64Shr FixnumToPtr CPointerToRawPtr PtrNull))
+               ((memq tag '(PtrAdd PtrSub PtrReadU64 U64Add U64Sub U64Mul U64And U64Or U64Xor U64Not U64Shl U64Shr FixnumToPtr ObjectToRawPtr CPointerToRawPtr PtrNull))
                 type-raw-ptr)
 
                ((memq tag '(Plus Minus Times Quotient Remainder Modulo))
@@ -497,6 +497,9 @@
                       (or elem type-top)))))
 
                ((eq? tag 'VectorSet)
+                type-top)
+
+               ((eq? tag 'RawPtrToObject)
                 type-top)
 
                ((memq tag '(Equal Less Greater LessEqual GreaterEqual FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq NullP PairP IntegerP FlonumP BooleanP SymbolP CharP VectorP BytevectorP ProcedureP PortP))

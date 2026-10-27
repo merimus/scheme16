@@ -18,6 +18,19 @@
 #define THREAD_OFFSET_C_SAVED_RBX 192
 #define THREAD_OFFSET_C_SAVED_R12 200
 #define THREAD_OFFSET_C_SAVED_R13 208
+#define THREAD_OFFSET_STACK_BOTTOM 24
+#define THREAD_OFFSET_THUNK 56
+#define THREAD_OFFSET_RESULT 64
+#define THREAD_OFFSET_EXCEPTION_HANDLER 160
+#define THREAD_OFFSET_ACTIVE_WIND_HANDLERS 168
+#define THREAD_OFFSET_FFI_SAVED_RBP 248
+#define THREAD_OFFSET_FFI_SAVED_RET_ADDR 376
+#define THREAD_OFFSET_FFI_DEPTH 888
+#define THREAD_OFFSET_FFI_ENTRY_BOTTOM_RBP 896
+#define THREAD_OFFSET_ENTRY_FRAME_SIZE 1024
+#define THREAD_OFFSET_EXTRA_ROOT_STACK_PTRS 1248
+#define THREAD_OFFSET_EXTRA_ROOT_STACK_COUNTS 1312
+#define THREAD_OFFSET_EXTRA_ROOT_STACK_DEPTH 1344
 
 /* Built-in compile-time offset assertions for thread_t */
 _Static_assert(offsetof(thread_t, nursery_start) == THREAD_OFFSET_NURSERY_START, "Offset mismatch for nursery_start");
@@ -34,5 +47,18 @@ _Static_assert(offsetof(thread_t, nursery_end_effective) == THREAD_OFFSET_NURSER
 _Static_assert(offsetof(thread_t, c_saved_rbx) == THREAD_OFFSET_C_SAVED_RBX, "Offset mismatch for c_saved_rbx");
 _Static_assert(offsetof(thread_t, c_saved_r12) == THREAD_OFFSET_C_SAVED_R12, "Offset mismatch for c_saved_r12");
 _Static_assert(offsetof(thread_t, c_saved_r13) == THREAD_OFFSET_C_SAVED_R13, "Offset mismatch for c_saved_r13");
+_Static_assert(offsetof(thread_t, stack_bottom) == THREAD_OFFSET_STACK_BOTTOM, "Offset mismatch for stack_bottom");
+_Static_assert(offsetof(thread_t, thunk) == THREAD_OFFSET_THUNK, "Offset mismatch for thunk");
+_Static_assert(offsetof(thread_t, result) == THREAD_OFFSET_RESULT, "Offset mismatch for result");
+_Static_assert(offsetof(thread_t, exception_handler) == THREAD_OFFSET_EXCEPTION_HANDLER, "Offset mismatch for exception_handler");
+_Static_assert(offsetof(thread_t, active_wind_handlers) == THREAD_OFFSET_ACTIVE_WIND_HANDLERS, "Offset mismatch for active_wind_handlers");
+_Static_assert(offsetof(thread_t, ffi_saved_rbp) == THREAD_OFFSET_FFI_SAVED_RBP, "Offset mismatch for ffi_saved_rbp");
+_Static_assert(offsetof(thread_t, ffi_saved_ret_addr) == THREAD_OFFSET_FFI_SAVED_RET_ADDR, "Offset mismatch for ffi_saved_ret_addr");
+_Static_assert(offsetof(thread_t, ffi_depth) == THREAD_OFFSET_FFI_DEPTH, "Offset mismatch for ffi_depth");
+_Static_assert(offsetof(thread_t, ffi_entry_bottom_rbp) == THREAD_OFFSET_FFI_ENTRY_BOTTOM_RBP, "Offset mismatch for ffi_entry_bottom_rbp");
+_Static_assert(offsetof(thread_t, entry_frame_size) == THREAD_OFFSET_ENTRY_FRAME_SIZE, "Offset mismatch for entry_frame_size");
+_Static_assert(offsetof(thread_t, extra_root_stack_ptrs) == THREAD_OFFSET_EXTRA_ROOT_STACK_PTRS, "Offset mismatch for extra_root_stack_ptrs");
+_Static_assert(offsetof(thread_t, extra_root_stack_counts) == THREAD_OFFSET_EXTRA_ROOT_STACK_COUNTS, "Offset mismatch for extra_root_stack_counts");
+_Static_assert(offsetof(thread_t, extra_root_stack_depth) == THREAD_OFFSET_EXTRA_ROOT_STACK_DEPTH, "Offset mismatch for extra_root_stack_depth");
 
 #endif /* SCHEME16_OFFSETS_H */

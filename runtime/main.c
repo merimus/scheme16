@@ -19,6 +19,50 @@ __thread int in_c_runtime = 0;
 __thread int gc_pending = 0;
 __thread intptr_t* volatile active_syscall_buffer = NULL;
 
+void* k_get_scheme_stackmaps(void) {
+    return (void*)scheme_stackmaps;
+}
+
+void* k_get_current_thread(void) {
+    return (void*)current_thread_descriptor;
+}
+
+int64_t k_get_active_threads(void** threads_out, int64_t max_count) {
+    scheme_rt_mutex_lock(&thread_table_mutex);
+    if (active_thread_count == 0 && current_thread_descriptor != NULL) {
+        if (max_count > 0) {
+            threads_out[0] = current_thread_descriptor;
+            scheme_rt_mutex_unlock(&thread_table_mutex);
+            return 1;
+        }
+        scheme_rt_mutex_unlock(&thread_table_mutex);
+        return 0;
+    }
+    int64_t count = 0;
+    for (int i = 0; i < active_thread_count && count < max_count; i++) {
+        if (active_threads[i] != NULL) {
+            threads_out[count++] = active_threads[i];
+        }
+    }
+    scheme_rt_mutex_unlock(&thread_table_mutex);
+    return count;
+}
+
+int64_t k_get_scheme_entry_frame_size(void) {
+    return scheme_entry_frame_size;
+}
+
+void* k_get_scheme_global_roots(void) {
+    return (void*)scheme_global_roots;
+}
+
+SCHEME_OPTNONE
+void* k_get_caller_frame(void) {
+    void** rbp;
+    __asm__ volatile("movq (%%rbp), %0" : "=r"(rbp));
+    return rbp;
+}
+
 int global_argc = 0;
 char** global_argv = NULL;
 
@@ -129,6 +173,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     gc_init_immix_heap(old_gen_active_start, old_gen_size);
+    scheme_gc_init(old_gen_size, nursery_size);
     atexit(scheme_runtime_cleanup);
 
     // Initialize multi-threading infrastructure

@@ -77,7 +77,7 @@
                (label-no-gc (gensym)))
           (append
             (dbg-name->dwarf-directives dbg ctx)
-            (if global?
+            (if (or global? (get-proc-c-export label))
                 (list (list 'raw (string-append "    .globl " (symbol->string label) "\n")))
                 '())
             (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
@@ -150,7 +150,7 @@
                (final-frame-size (* final-word-count 8)))
           (append
             (dbg-name->dwarf-directives dbg ctx)
-            (if global?
+            (if (or global? (get-proc-c-export label))
                 (list (list 'raw (string-append "    .globl " (symbol->string label) "\n")))
                 '())
             (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
@@ -334,7 +334,7 @@
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
-                                (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell #f))
+                                (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell (and (get-proc-c-export label) #t)))
                               #f
                               new-parent-cell
                               (append global-captured-vars global-join-point-fvs)
