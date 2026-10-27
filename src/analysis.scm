@@ -202,7 +202,7 @@
                                      (loop (cdr as) (- current-si 8) (if (< current-min arg-depth) current-min arg-depth)))))))
                 (loop args (- si 8) depth-proc)))))
 
-        ((eq? (car expr) 'ForeignCall)
+        ((memq (car expr) '(ForeignCall ForeignCallLeaf))
          (let ((args (cdddr expr)))
            (let ((d (max-stack-depth-list args si env))
                  (req (- si (* (+ (length args) 2) 8))))

@@ -163,7 +163,8 @@
                      (cons 'unquote-splicing 'core-keyword)
                      (cons 'begin 'core-keyword)
                      (cons 'cond-expand 'core-keyword)
-                     (cons 'define-foreign 'core-keyword))))
+                     (cons 'define-foreign 'core-keyword)
+                     (cons 'define-foreign-leaf 'core-keyword))))
         (let ((cond-macro (compile-syntax-rules '(else =>)
                              '(((cond (else))
                                 (void))
@@ -569,6 +570,23 @@
                                (list 'define scheme-name
                                      (list 'lambda param-names
                                            (append (list '%foreign-call c-sym (list 'quote arg-types) (list 'quote ret-type))
+                                                   param-names)))
+                               env)))
+
+                          ((eq? un-head 'define-foreign-leaf)
+                           (let* ((scheme-name (cadr expr))
+                                  (arg-types (caddr expr))
+                                  (ret-type (cadddr expr))
+                                  (c-sym (car (cddddr expr)))
+                                  (param-names (let loop ((ts arg-types) (i 0))
+                                                 (if (null? ts)
+                                                     '()
+                                                     (cons (string->symbol (string-append "ffi_arg_" (number->string i)))
+                                                           (loop (cdr ts) (+ i 1)))))))
+                             (expand
+                               (list 'define scheme-name
+                                     (list 'lambda param-names
+                                           (append (list '%foreign-call-leaf c-sym (list 'quote arg-types) (list 'quote ret-type))
                                                    param-names)))
                                env)))
 

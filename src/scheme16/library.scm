@@ -255,7 +255,8 @@
                         (if (eq? (car expr) 'define-record-type)
                             (append (extract-record-type-defined-names expr)
                                     (find-defined-variables (cdr body)))
-                            (if (eq? (car expr) 'define-foreign)
+                            (if (or (eq? (car expr) 'define-foreign)
+                                    (eq? (car expr) 'define-foreign-leaf))
                                 (let ((target (cadr expr)))
                                   (if (library-primitive? target)
                                       (find-defined-variables (cdr body))
@@ -357,10 +358,11 @@
                                                              (cons (car clause)
                                                                    (rename-expr-list (cdr clause) renaming-map env))))
                                                        clauses))))
-                                (if (eq? head 'define-foreign)
+                                (if (or (eq? head 'define-foreign)
+                                        (eq? head 'define-foreign-leaf))
                                     (let ((target (cadr expr))
                                           (rest (cddr expr)))
-                                      (cons 'define-foreign
+                                      (cons head
                                             (cons (rename-expr target renaming-map env) rest)))
                                     (if (eq? head 'define-syntax)
                                     (let ((target (cadr expr))

@@ -1,5 +1,6 @@
 (define-library (scheme16 foreign)
   (export define-foreign
+          define-foreign-leaf
           c-pointer?
           c-null?
           c-null-pointer

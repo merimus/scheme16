@@ -208,6 +208,16 @@
              '(raw "    movq 176(%r11), %r15\n")
              '(raw "    movq 184(%r11), %r14\n"))))
 
+        ;; 3b. LIR Macro: C Call Leaf (pure / fast System V AMD64 ABI, no GC safepoint, no descriptor access)
+        (('c-call-leaf func-name)
+         (list
+           '(movq %rsp %r11)
+           '(subq (imm 8) %rsp)
+           '(andq (imm -16) %rsp)
+           '(movq %r11 (offset 0 %rsp))
+           (list 'call func-name)
+           '(movq (offset 0 %rsp) %rsp)))
+
         ;; 4. LIR Macro: C Call With Label (compiled as blocking for absolute GC safety!)
         (('c-call-with-label func-name label local-count frame-size arg-count)
          (register-stackmap! (codegen-context-stackmaps ctx) label local-count frame-size arg-count)
