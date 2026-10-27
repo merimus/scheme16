@@ -102,7 +102,8 @@
                   (or (type-equal? t type-fixnum)
                       (type-equal? t type-boolean)
                       (type-equal? t type-char)
-                      (type-equal? t type-null))))))
+                      (type-equal? t type-null)
+                      (type-equal? t type-raw-ptr))))))
 
     (define (has-flonum-safe-point? ast)
       (cond

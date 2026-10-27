@@ -606,8 +606,12 @@
                     (calculate-frame-size-from-lir instructions init-si)))
               (naive-frame-size-bytes (* naive-frame-size-words 8))
               (spill-init-si (- 0 naive-frame-size-bytes))
-              (boxed-spills spills)
-              (unboxed-spills '())
+              (boxed-spills (if has-stackmap-dump?
+                                spills
+                                (filter (lambda (s) (let ((var (if (pair? s) (car s) s))) (not (unboxed? var)))) spills)))
+              (unboxed-spills (if has-stackmap-dump?
+                                  '()
+                                  (filter (lambda (s) (let ((var (if (pair? s) (car s) s))) (unboxed? var))) spills)))
               (boxed-slots (allocate-spill-slots boxed-spills))
               (unboxed-slots (allocate-spill-slots unboxed-spills))
               (boxed-diff (if (null? boxed-slots) 0 (max-list (map cdr boxed-slots))))

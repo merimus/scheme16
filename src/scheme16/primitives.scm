@@ -19,7 +19,8 @@
       '(void gensym collect-garbage %eof-object %current-second %current-jiffy
         command-line sys-thread-yield! sys-get-active-winds sys-mutex-make
         sys-condvar-make trigger-stackmap-dump halt
-        cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!))
+        cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
+        ptr-null))
 
     (define prims-arity-1
       '(add1 sub1 car cdr integer? char? boolean? symbol? pair? null? string? procedure?
@@ -32,18 +33,22 @@
         sys-thread-join! sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-set-active-winds!
         get-environment-variable call/cc call-with-current-continuation %primitive-call/cc
-        call/dc call-with-downward-continuation %primitive-call/dc list->vector inb))
+        call/dc call-with-downward-continuation %primitive-call/dc list->vector inb
+        ptr-null? ptr->fixnum fixnum->ptr u64-not c-pointer->raw-ptr))
 
     (define prims-arity-2
       '(%bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>= cons eq? set-car! set-cdr!
         quotient remainder modulo fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>=
         allocate-raw-nursery-object string-ref-int vector-ref bytevector-u8-ref
         %string-append %bignum-make %bignum-ref %heap-ref %atan2 %and %or %xor
-        %ashift sys-condvar-wait! with-exception-handler outb atomic-load))
+        %ashift sys-condvar-wait! with-exception-handler outb atomic-load
+        ptr+ ptr- ptr-diff u64+ u64- u64* u64-and u64-or u64-xor u64-shift-left u64-shift-right
+        ptr=? ptr<? ptr<=? ptr>? ptr>=? u64=? u64<? u64<=? u64>? u64>=? ptr-read-u64 ptr-read-u8 ptr-read-u32))
 
     (define prims-arity-3
       '(vector-set! bytevector-u8-set! %heap-set! string-set-int! %bytevector-slice->string
-        %bignum-set! sys-open atomic-store! atomic-fetch-add!))
+        %bignum-set! sys-open atomic-store! atomic-fetch-add!
+        ptr-write-u64! ptr-write-u8! ptr-write-u32!))
 
     (define prims-arity-4
       '(sys-read sys-write atomic-cas!))
@@ -128,7 +133,11 @@
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
         sys-set-active-winds! define-foreign define-foreign-leaf %foreign-call %foreign-call-leaf outb inb halt
         cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
-        atomic-load atomic-store! atomic-fetch-add! atomic-cas!))
+        atomic-load atomic-store! atomic-fetch-add! atomic-cas!
+        ptr-null ptr-null? ptr->fixnum fixnum->ptr u64-not c-pointer->raw-ptr
+        ptr+ ptr- ptr-diff u64+ u64- u64* u64-and u64-or u64-xor u64-shift-left u64-shift-right
+        ptr=? ptr<? ptr<=? ptr>? ptr>=? u64=? u64<? u64<=? u64>? u64>=?
+        ptr-read-u64 ptr-read-u8 ptr-read-u32 ptr-write-u64! ptr-write-u8! ptr-write-u32!))
 
     (define (library-primitive? sym)
       (if (memq sym library-primitives-list) #t #f))

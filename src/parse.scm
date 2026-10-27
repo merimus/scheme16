@@ -131,6 +131,7 @@
         (cpu-mfence 0 CpuMfence)
         (cpu-sfence! 0 CpuSfence)
         (cpu-lfence! 0 CpuLfence)
+        (ptr-null 0 PtrNull)
         ;; 1-arity forms
         (add1 1 Add1)
         (sub1 1 Sub1)
@@ -202,6 +203,11 @@
         (sys-set-active-winds! 1 SysSetActiveWinds)
         (raise 1 Raise)
         (inb 1 Inb)
+        (ptr-null? 1 PtrNullP)
+        (ptr->fixnum 1 PtrToFixnum)
+        (fixnum->ptr 1 FixnumToPtr)
+        (u64-not 1 U64Not)
+        (c-pointer->raw-ptr 1 CPointerToRawPtr)
         ;; 2-arity forms
         (%bin+ 2 Plus)
         (%bin- 2 Minus)
@@ -243,6 +249,27 @@
         (sys-condvar-wait! 2 SysCondvarWait)
         (with-exception-handler 2 WithExceptionHandler)
         (outb 2 Outb)
+        (ptr+ 2 PtrAdd)
+        (ptr- 2 PtrSub)
+        (ptr-diff 2 PtrDiff)
+        (u64+ 2 U64Add)
+        (u64- 2 U64Sub)
+        (u64* 2 U64Mul)
+        (u64-and 2 U64And)
+        (u64-or 2 U64Or)
+        (u64-xor 2 U64Xor)
+        (u64-shift-left 2 U64Shl)
+        (u64-shift-right 2 U64Shr)
+        (ptr=? 2 PtrEqP)
+        (ptr<? 2 PtrLtP)
+        (ptr<=? 2 PtrLeP)
+        (ptr>? 2 PtrGtP)
+        (ptr>=? 2 PtrGeP)
+        (u64=? 2 PtrEqP)
+        (u64<? 2 PtrLtP)
+        (u64<=? 2 PtrLeP)
+        (u64>? 2 PtrGtP)
+        (u64>=? 2 PtrGeP)
         ;; 3-arity forms
         (%bytevector-slice->string 3 BytevectorSliceToString)
         (%heap-set! 3 HeapSet)
@@ -455,6 +482,66 @@
           (else
            (error 'parse_atomic-cas!_expects_3_or_4_args datum)))))
 
+    (define (parse-ptr-read-u64-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 2)
+           (list 'PtrReadU64 (parse (cadr datum) loc) (list 'Int 0)))
+          ((= len 3)
+           (list 'PtrReadU64 (parse (cadr datum) loc) (parse (caddr datum) loc)))
+          (else
+           (error 'parse_ptr-read-u64_expects_1_or_2_args datum)))))
+
+    (define (parse-ptr-write-u64-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 3)
+           (list 'PtrWriteU64 (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc)))
+          ((= len 4)
+           (list 'PtrWriteU64 (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
+          (else
+           (error 'parse_ptr-write-u64!_expects_2_or_3_args datum)))))
+
+    (define (parse-ptr-read-u8-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 2)
+           (list 'PtrReadU8 (parse (cadr datum) loc) (list 'Int 0)))
+          ((= len 3)
+           (list 'PtrReadU8 (parse (cadr datum) loc) (parse (caddr datum) loc)))
+          (else
+           (error 'parse_ptr-read-u8_expects_1_or_2_args datum)))))
+
+    (define (parse-ptr-write-u8-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 3)
+           (list 'PtrWriteU8 (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc)))
+          ((= len 4)
+           (list 'PtrWriteU8 (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
+          (else
+           (error 'parse_ptr-write-u8!_expects_2_or_3_args datum)))))
+
+    (define (parse-ptr-read-u32-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 2)
+           (list 'PtrReadU32 (parse (cadr datum) loc) (list 'Int 0)))
+          ((= len 3)
+           (list 'PtrReadU32 (parse (cadr datum) loc) (parse (caddr datum) loc)))
+          (else
+           (error 'parse_ptr-read-u32_expects_1_or_2_args datum)))))
+
+    (define (parse-ptr-write-u32-form datum loc override-dbg)
+      (let ((len (length datum)))
+        (cond
+          ((= len 3)
+           (list 'PtrWriteU32 (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc)))
+          ((= len 4)
+           (list 'PtrWriteU32 (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
+          (else
+           (error 'parse_ptr-write-u32!_expects_2_or_3_args datum)))))
+
     (define special-form-parse-table
       (let ((ht (make-hash-table 'eq?)))
         (for-each (lambda (p) (hash-table-set! ht (car p) (cdr p)))
@@ -478,7 +565,13 @@
                         (cons 'atomic-load parse-atomic-load-form)
                         (cons 'atomic-store! parse-atomic-store-form)
                         (cons 'atomic-fetch-add! parse-atomic-fetch-add-form)
-                        (cons 'atomic-cas! parse-atomic-cas-form)))
+                        (cons 'atomic-cas! parse-atomic-cas-form)
+                        (cons 'ptr-read-u64 parse-ptr-read-u64-form)
+                        (cons 'ptr-write-u64! parse-ptr-write-u64-form)
+                        (cons 'ptr-read-u8 parse-ptr-read-u8-form)
+                        (cons 'ptr-write-u8! parse-ptr-write-u8-form)
+                        (cons 'ptr-read-u32 parse-ptr-read-u32-form)
+                        (cons 'ptr-write-u32! parse-ptr-write-u32-form)))
         ht))
 
     (define (parse datum . opt-args)

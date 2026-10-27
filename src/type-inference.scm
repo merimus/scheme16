@@ -2,7 +2,7 @@
   (export type-top type-bot
           type-fixnum type-flonum type-boolean type-char type-null
           type-pair type-vector type-bytevector type-symbol type-string
-          type-procedure type-port type-eof type-bignum type-integer
+          type-procedure type-port type-eof type-bignum type-integer type-raw-ptr
           make-vector-type
           type-union type-intersection type-difference
           type-subtype? type-equal? type-single? type-name
@@ -48,6 +48,7 @@
     (define type-port       2048)
     (define type-eof        4096)
     (define type-bignum     8192)
+    (define type-raw-ptr    16384)
     (define type-integer    8193)  ;; (%or type-fixnum type-bignum)
     (define type-top        16383) ;; all 14 bits set
     (define type-non-vector 16319) ;; (- type-top type-vector)
@@ -68,6 +69,7 @@
         ((eq? sym 'port)       type-port)
         ((eq? sym 'eof)        type-eof)
         ((eq? sym 'bignum)     type-bignum)
+        ((memq sym '(raw-ptr u64 word uint64)) type-raw-ptr)
         (else 0)))
 
     ;; Normalize legacy S-expression type specs (e.g., '((vector . (flonum)))) in O(1) for canonical bitmasks
@@ -194,6 +196,7 @@
           ((= m type-port)       'port)
           ((= m type-eof)        'eof)
           ((= m type-bignum)     'bignum)
+          ((= m type-raw-ptr)    'raw-ptr)
           (else 'unknown))))
     
     ;; 3. Literal Type Matching
@@ -460,8 +463,14 @@
                ((eq? tag 'LambdaRest)
                 type-procedure)
                
-               ((memq tag '(FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref))
+               ((memq tag '(FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref PtrDiff PtrReadU8 PtrReadU32 PtrToFixnum))
                 type-fixnum)
+
+               ((memq tag '(PtrEqP PtrLtP PtrLeP PtrGtP PtrGeP PtrNullP))
+                type-boolean)
+
+               ((memq tag '(PtrAdd PtrSub PtrReadU64 U64Add U64Sub U64Mul U64And U64Or U64Xor U64Not U64Shl U64Shr FixnumToPtr CPointerToRawPtr PtrNull))
+                type-raw-ptr)
 
                ((memq tag '(Plus Minus Times Quotient Remainder Modulo))
                 type-integer)
