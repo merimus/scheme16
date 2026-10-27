@@ -66,6 +66,9 @@
              (opt-freestanding? (if (and (pair? opt-args) (pair? (cdr opt-args)) (pair? (cddr opt-args)) (pair? (cdddr opt-args)) (pair? (cddddr opt-args)) (pair? (cdr (cddddr opt-args))))
                                     (cadr (cddddr opt-args))
                                     #f))
+             (opt-thread-getter (if (and (pair? opt-args) (pair? (cdr opt-args)) (pair? (cddr opt-args)) (pair? (cdddr opt-args)) (pair? (cddddr opt-args)) (pair? (cdr (cddddr opt-args))) (pair? (cddr (cddddr opt-args))))
+                                    (caddr (cddddr opt-args))
+                                    #f))
              (main-depth (quotient (- 0 (max-stack-depth ast 0 '())) 8))
              (main-word-count (let ((w (max 4 (+ 2 main-depth))))
                                 (if (= (remainder w 2) 0) w (+ w 1))))
@@ -73,7 +76,17 @@
              (_ (begin
                   (codegen-context-set-module-prefix! ctx opt-mod-prefix)
                   (codegen-context-set-imported-prefixes! ctx opt-imported-prefixes)
-                  (codegen-context-set-freestanding! ctx opt-freestanding?)))
+                  (codegen-context-set-freestanding! ctx opt-freestanding?)
+                  (when opt-thread-getter
+                    (codegen-context-set-freestanding-thread-getter! ctx opt-thread-getter))))
+             (reserved-callee-regs
+              (let ((strategy (codegen-context-freestanding-thread-getter ctx)))
+                (if (and strategy
+                         (pair? strategy)
+                         (eq? (car strategy) 'reg)
+                         (eq? (cadr strategy) '%r12))
+                    '(%rbx)
+                    '(%rbx %r12))))
              (parent-lowered-mappings-box (codegen-context-parent-cell ctx))
              (global-lowered-mappings-box (list (make-hash-table eq?))))
 
@@ -176,7 +189,7 @@
                                                            (set-car! subprograms-box
                                                                      (cons (list proc-name file-id line lbl (string->symbol (string-append ".Lend_" (symbol->string lbl))) params is-rest?)
                                                                            (car subprograms-box))))))
-                                                    (lambda-lir (lower-symbolic-lir raw-lir init-si parent-lowered-mappings-box global-lowered-mappings-box captured-vars parameter-vars variable-unboxed?))
+                                                    (lambda-lir (lower-symbolic-lir raw-lir init-si parent-lowered-mappings-box global-lowered-mappings-box captured-vars parameter-vars variable-unboxed? reserved-callee-regs))
                                                     (lambda-assembly (lir->assembly lambda-lir ctx)))
                                                (loop (cdr l)
                                                      (let push-loop ((insns lambda-assembly) (in-acc acc))

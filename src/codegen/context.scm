@@ -56,6 +56,9 @@
           codegen-context-separate-mode?
           codegen-context-freestanding?
           codegen-context-set-freestanding!
+          codegen-context-freestanding-thread-getter
+          codegen-context-set-freestanding-thread-getter!
+          parse-freestanding-thread-getter
           get-allocation-site-id
           get-file-id)
   (import (scheme base)
@@ -81,6 +84,57 @@
       (files-list codegen-context-files-list codegen-context-files-list-set!)
       (module-info codegen-context-module-info codegen-context-module-info-set!))
 
+    (define (string-starts-with? str prefix)
+      (and (>= (string-length str) (string-length prefix))
+           (string=? (substring str 0 (string-length prefix)) prefix)))
+
+    (define (string-find-char str ch)
+      (let ((len (string-length str)))
+        (let loop ((i 0))
+          (cond
+            ((= i len) #f)
+            ((char=? (string-ref str i) ch) i)
+            (else (loop (+ i 1)))))))
+
+    (define (parse-freestanding-thread-getter spec)
+      (cond
+        ((pair? spec) spec)
+        ((not (string? spec)) '(sym "current_thread_descriptor"))
+        ((or (string-starts-with? spec "func:") (string-starts-with? spec "call:"))
+         (let ((colon (string-find-char spec #\:)))
+           (list 'func (substring spec (+ colon 1) (string-length spec)))))
+        ((string-starts-with? spec "msr:")
+         (let* ((colon (string-find-char spec #\:))
+                (val-str (substring spec (+ colon 1) (string-length spec)))
+                (num (if (string-starts-with? val-str "0x")
+                         (string->number (substring val-str 2 (string-length val-str)) 16)
+                         (string->number val-str 10))))
+           (list 'msr (or num val-str))))
+        ((string-starts-with? spec "reg:")
+         (let* ((colon (string-find-char spec #\:))
+                (r (substring spec (+ colon 1) (string-length spec))))
+           (list 'reg (string->symbol (if (string-starts-with? r "%") r (string-append "%" r))))))
+        ((and (string-starts-with? spec "%r") (not (string-find-char spec #\:)))
+         (list 'reg (string->symbol spec)))
+        ((or (string=? spec "r12") (string=? spec "r13") (string=? spec "r14") (string=? spec "r15") (string=? spec "rbx"))
+         (list 'reg (string->symbol (string-append "%" spec))))
+        ((string-starts-with? spec "seg:")
+         (parse-freestanding-thread-getter (substring spec 4 (string-length spec))))
+        ((or (string-starts-with? spec "%gs:") (string-starts-with? spec "%fs:")
+             (string-starts-with? spec "gs:") (string-starts-with? spec "fs:"))
+         (let* ((colon (string-find-char spec #\:))
+                (seg-raw (substring spec 0 colon))
+                (seg (if (string-starts-with? seg-raw "%") seg-raw (string-append "%" seg-raw)))
+                (off-str (substring spec (+ colon 1) (string-length spec)))
+                (off (if (string-starts-with? off-str "0x")
+                         (string->number (substring off-str 2 (string-length off-str)) 16)
+                         (string->number off-str 10))))
+           (list 'seg seg (or off 0))))
+        ((string-starts-with? spec "sym:")
+         (list 'sym (substring spec 4 (string-length spec))))
+        (else
+         (list 'sym spec))))
+
     (define (make-new-codegen-context initial-word-count opt-source-file)
       (let* ((asid-gen (let ((cnt 0)) (lambda (x) (set! cnt (+ cnt 1)) cnt)))
              (initial-files (if (and (string? opt-source-file) (not (string=? opt-source-file "")))
@@ -101,7 +155,7 @@
           (list '())
           (list #f)
           (list initial-files)
-          (vector #f '() '() #f))))
+          (vector #f '() '() #f #f))))
 
     (define (derive-lambda-codegen-context ctx frame-size-box current-proc-val new-parent-cell)
       (make-codegen-context
@@ -144,10 +198,27 @@
     (define (codegen-context-set-defined-globals! ctx val) (vector-set! (codegen-context-module-info ctx) 2 val))
     (define (codegen-context-freestanding? ctx)
       (if (> (vector-length (codegen-context-module-info ctx)) 3)
-          (vector-ref (codegen-context-module-info ctx) 3)
+          (and (vector-ref (codegen-context-module-info ctx) 3) #t)
           #f))
     (define (codegen-context-set-freestanding! ctx val)
-      (vector-set! (codegen-context-module-info ctx) 3 val))
+      (if (string? val)
+          (begin
+            (vector-set! (codegen-context-module-info ctx) 3 #t)
+            (when (> (vector-length (codegen-context-module-info ctx)) 4)
+              (vector-set! (codegen-context-module-info ctx) 4 (parse-freestanding-thread-getter val))))
+          (begin
+            (vector-set! (codegen-context-module-info ctx) 3 (and val #t))
+            (when (and val (> (vector-length (codegen-context-module-info ctx)) 4)
+                       (not (vector-ref (codegen-context-module-info ctx) 4)))
+              (vector-set! (codegen-context-module-info ctx) 4 (parse-freestanding-thread-getter "current_thread_descriptor"))))))
+    (define (codegen-context-freestanding-thread-getter ctx)
+      (if (> (vector-length (codegen-context-module-info ctx)) 4)
+          (vector-ref (codegen-context-module-info ctx) 4)
+          #f))
+    (define (codegen-context-set-freestanding-thread-getter! ctx val)
+      (if (> (vector-length (codegen-context-module-info ctx)) 4)
+          (vector-set! (codegen-context-module-info ctx) 4 (if (string? val) (parse-freestanding-thread-getter val) val))
+          #f))
     (define (codegen-context-separate-mode? ctx)
       (or (and (codegen-context-module-prefix-val ctx) #t)
           (not (null? (codegen-context-imported-prefixes-val ctx)))))

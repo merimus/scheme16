@@ -958,6 +958,75 @@
       (and (>= (string-length str) (string-length prefix))
            (string=? (substring str 0 (string-length prefix)) prefix)))
 
+    (define (string-find-char str ch)
+      (let ((len (string-length str)))
+        (let loop ((i 0))
+          (cond
+            ((= i len) #f)
+            ((char=? (string-ref str i) ch) i)
+            (else (loop (+ i 1)))))))
+
+    (define (string-trim str)
+      (let ((len (string-length str)))
+        (let loop ((start 0))
+          (if (= start len)
+              ""
+              (let ((c (string-ref str start)))
+                (if (or (char=? c #\space) (char=? c #\newline) (char=? c #\return) (char=? c #\tab))
+                    (loop (+ start 1))
+                    (let rloop ((end len))
+                      (let ((c2 (string-ref str (- end 1))))
+                        (if (or (char=? c2 #\space) (char=? c2 #\newline) (char=? c2 #\return) (char=? c2 #\tab))
+                            (rloop (- end 1))
+                            (substring str start end))))))))))
+
+    (define (parse-raw-seg-movq str)
+      (and (or (string-starts-with? str "    movq %gs:")
+               (string-starts-with? str "    movq %fs:"))
+           (let* ((prefix (substring str 9 12))
+                  (rest (substring str 13 (string-length str)))
+                  (comma (string-find-char rest #\,)))
+             (and comma
+                  (let* ((offset-str (string-trim (substring rest 0 comma)))
+                         (reg-str (string-trim (substring rest (+ comma 1) (string-length rest))))
+                         (offset (string->number offset-str)))
+                    (and offset
+                         (list prefix offset (string->symbol reg-str))))))))
+
+    (define (parse-raw-rip-movq str)
+      (and (string-starts-with? str "    movq ")
+           (let* ((rest (substring str 9 (string-length str)))
+                  (rip-idx (let loop ((i 0))
+                             (if (> (+ i 7) (string-length rest))
+                                 #f
+                                 (if (string=? (substring rest i (+ i 7)) "(%rip),")
+                                     i
+                                     (loop (+ i 1)))))))
+             (and rip-idx
+                  (let* ((sym-str (string-trim (substring rest 0 rip-idx)))
+                         (reg-str (string-trim (substring rest (+ rip-idx 7) (string-length rest)))))
+                    (and (not (string=? sym-str ""))
+                         (not (string-find-char sym-str #\@))
+                         (not (string=? reg-str ""))
+                         (list sym-str (string->symbol reg-str))))))))
+
+    (define (parse-raw-rip-leaq str)
+      (and (string-starts-with? str "    leaq ")
+           (let* ((rest (substring str 9 (string-length str)))
+                  (rip-idx (let loop ((i 0))
+                             (if (> (+ i 7) (string-length rest))
+                                 #f
+                                 (if (string=? (substring rest i (+ i 7)) "(%rip),")
+                                     i
+                                     (loop (+ i 1)))))))
+             (and rip-idx
+                  (let* ((sym-str (string-trim (substring rest 0 rip-idx)))
+                         (reg-str (string-trim (substring rest (+ rip-idx 7) (string-length rest)))))
+                    (and (not (string=? sym-str ""))
+                         (not (string-find-char sym-str #\@))
+                         (not (string=? reg-str ""))
+                         (list sym-str (string->symbol reg-str))))))))
+
     ;; Encodes raw assembly snippets used for TLS / GOTPCREL / thread descriptor accesses
     (define (encode-raw-snippet! buf ctx str)
       (cond
@@ -1114,6 +1183,68 @@
          (encode-x86-64-insn! buf ctx '(movq (offset 176 %r11) %r15)))
         ((string=? str "    movq 184(%r11), %r14\n")
          (encode-x86-64-insn! buf ctx '(movq (offset 184 %r11) %r14)))
+
+        ((or (string=? str "    rdmsr\n") (string=? str "rdmsr\n"))
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #x32))
+
+        ((string=? str "    cmpl $0, gc_pending(%rip)\n")
+         (asm-buf-emit-u8! buf #x83)
+         (asm-buf-emit-u8! buf #x3d)
+         (let ((off (asm-buf-pos buf)))
+           (asm-buf-emit-u32! buf 0)
+           (asm-buf-emit-u8! buf 0)
+           (asm-context-add-reloc! ctx off "gc_pending" 'R_X86_64_PC32 -5)))
+
+        ((string=? str "    movl $1, in_c_runtime(%rip)\n")
+         (asm-buf-emit-u8! buf #xc7)
+         (asm-buf-emit-u8! buf #x05)
+         (let ((off (asm-buf-pos buf)))
+           (asm-buf-emit-u32! buf 0)
+           (asm-buf-emit-u32! buf 1)
+           (asm-context-add-reloc! ctx off "in_c_runtime" 'R_X86_64_PC32 -8)))
+
+        ((string=? str "    movl $0, in_c_runtime(%rip)\n")
+         (asm-buf-emit-u8! buf #xc7)
+         (asm-buf-emit-u8! buf #x05)
+         (let ((off (asm-buf-pos buf)))
+           (asm-buf-emit-u32! buf 0)
+           (asm-buf-emit-u32! buf 0)
+           (asm-context-add-reloc! ctx off "in_c_runtime" 'R_X86_64_PC32 -8)))
+
+        ((parse-raw-seg-movq str) =>
+         (lambda (m)
+           (let ((prefix (car m))
+                 (offset (cadr m))
+                 (dst (caddr m)))
+             (asm-buf-emit-u8! buf (if (string=? prefix "%gs") #x65 #x64))
+             (emit-rex! buf #t (reg-is-ext? dst) #f #f)
+             (asm-buf-emit-u8! buf #x8b)
+             (asm-buf-emit-u8! buf (modrm-byte 0 (reg-low3 dst) 4))
+             (asm-buf-emit-u8! buf #x25)
+             (asm-buf-emit-u32! buf offset))))
+
+        ((parse-raw-rip-movq str) =>
+         (lambda (m)
+           (let* ((sym (car m))
+                  (dst (cadr m)))
+             (emit-rex! buf #t (reg-is-ext? dst) #f #f)
+             (asm-buf-emit-u8! buf #x8b)
+             (asm-buf-emit-u8! buf (modrm-byte 0 (reg-low3 dst) 5))
+             (let ((off (asm-buf-pos buf)))
+               (asm-buf-emit-u32! buf 0)
+               (asm-context-add-reloc! ctx off sym 'R_X86_64_PC32 -4)))))
+
+        ((parse-raw-rip-leaq str) =>
+         (lambda (m)
+           (let* ((sym (car m))
+                  (dst (cadr m)))
+             (emit-rex! buf #t (reg-is-ext? dst) #f #f)
+             (asm-buf-emit-u8! buf #x8d)
+             (asm-buf-emit-u8! buf (modrm-byte 0 (reg-low3 dst) 5))
+             (let ((off (asm-buf-pos buf)))
+               (asm-buf-emit-u32! buf 0)
+               (asm-context-add-reloc! ctx off sym 'R_X86_64_PC32 -4)))))
 
         ;; Ignore assembler directives and comments (.globl, .type, .size, #)
         ((or (string-starts-with? str "    .globl")
