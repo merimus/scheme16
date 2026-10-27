@@ -113,6 +113,8 @@ dev-test: check-thread-safety check-offsets build/stage-dev build/runtime_standa
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-raw-ptr.sh
 	@echo "--- Running Kernel Struct DSL & C Layout Verification Tests ---"
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-kernel-struct.sh
+	@echo "--- Running Interrupt & Preemption-Safe Reentrancy Tests ---"
+	COMPILER=./build/stage-dev ./tests/test-preemption-safety.sh
 
 build/.dev_verification_ok: build/stage-dev
 	@echo "[Dev Verification] Verifying incremental self-compilation with build/stage-dev..."

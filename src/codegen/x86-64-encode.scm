@@ -414,6 +414,14 @@
            (asm-buf-emit-u8! buf #x0f)
            (asm-buf-emit-u8! buf #xae)
            (asm-buf-emit-u8! buf #xe8))
+          ((eq? op 'cli)
+           (asm-buf-emit-u8! buf #xfa))
+          ((eq? op 'sti)
+           (asm-buf-emit-u8! buf #xfb))
+          ((eq? op 'pushfq)
+           (asm-buf-emit-u8! buf #x9c))
+          ((eq? op 'popfq)
+           (asm-buf-emit-u8! buf #x9d))
           ((and (eq? op 'rep) (eq? (cadr insn) 'stosq))
            (asm-buf-emit-u8! buf #xf3)
            (asm-buf-emit-u8! buf #x48)
@@ -1242,6 +1250,26 @@
          (asm-buf-emit-u8! buf #x0f)
          (asm-buf-emit-u8! buf #xae)
          (asm-buf-emit-u8! buf #xe8))
+
+        ((or (string=? str "    cli\n") (string=? str "cli\n"))
+         (asm-buf-emit-u8! buf #xfa))
+
+        ((or (string=? str "    sti\n") (string=? str "sti\n"))
+         (asm-buf-emit-u8! buf #xfb))
+
+        ((or (string=? str "    pushfq\n    popq %rax\n") (string=? str "pushfq\npopq %rax\n"))
+         (asm-buf-emit-u8! buf #x9c)
+         (asm-buf-emit-u8! buf #x58))
+
+        ((or (string=? str "    pushq %rax\n    popfq\n") (string=? str "pushq %rax\npopfq\n"))
+         (asm-buf-emit-u8! buf #x50)
+         (asm-buf-emit-u8! buf #x9d))
+
+        ((or (string=? str "    pushfq\n") (string=? str "pushfq\n"))
+         (asm-buf-emit-u8! buf #x9c))
+
+        ((or (string=? str "    popfq\n") (string=? str "popfq\n"))
+         (asm-buf-emit-u8! buf #x9d))
 
         ((or (string=? str "    xchgq %rax, (%rcx)\n") (string=? str "xchgq %rax, (%rcx)\n"))
          (asm-buf-emit-u8! buf #x48)

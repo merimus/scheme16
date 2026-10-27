@@ -5,6 +5,7 @@
           (srfi 69)
           (scheme16 compat)
           (scheme16 constants)
+          (scheme16 context)
           (scheme16 primitives)
           (scheme16 ast-utils))
   (begin
@@ -80,6 +81,14 @@
                                     (cond
                                       ((null? lst)
                                        (cons (reverse defs) '()))
+                                      ((and (pair? (car lst)) (eq? (caar lst) '%declare))
+                                       (let* ((d (car lst))
+                                              (tag-expr (cadr d))
+                                              (name-expr (caddr d))
+                                              (tag (if (and (pair? tag-expr) (eq? (car tag-expr) 'quote)) (cadr tag-expr) tag-expr))
+                                              (name (if (and (pair? name-expr) (eq? (car name-expr) 'quote)) (cadr name-expr) name-expr)))
+                                         (declare-proc! name tag)
+                                         (collect-defs (cdr lst) defs)))
                                       ((and (pair? (car lst)) (eq? (caar lst) 'define))
                                        (collect-defs (cdr lst) (cons (car lst) defs)))
                                       (else
@@ -131,6 +140,11 @@
         (cpu-mfence 0 CpuMfence)
         (cpu-sfence! 0 CpuSfence)
         (cpu-lfence! 0 CpuLfence)
+        (cpu-cli! 0 CpuCli)
+        (cpu-sti! 0 CpuSti)
+        (cpu-read-flags 0 CpuReadFlags)
+        (cpu-flags 0 CpuReadFlags)
+        (cpu-interrupts-enabled? 0 CpuInterruptsEnabled)
         (ptr-null 0 PtrNull)
         ;; 1-arity forms
         (add1 1 Add1)
@@ -208,6 +222,7 @@
         (fixnum->ptr 1 FixnumToPtr)
         (u64-not 1 U64Not)
         (c-pointer->raw-ptr 1 CPointerToRawPtr)
+        (cpu-restore-flags! 1 CpuRestoreFlags)
         ;; 2-arity forms
         (%bin+ 2 Plus)
         (%bin- 2 Minus)
@@ -542,6 +557,20 @@
           (else
            (error 'parse_ptr-write-u32!_expects_2_or_3_args datum)))))
 
+    (define (parse-declare-form datum loc override-dbg)
+      (if (>= (length datum) 3)
+          (let* ((tag-expr (cadr datum))
+                 (name-expr (caddr datum))
+                 (tag (if (and (pair? tag-expr) (eq? (car tag-expr) 'quote))
+                          (cadr tag-expr)
+                          tag-expr))
+                 (name (if (and (pair? name-expr) (eq? (car name-expr) 'quote))
+                           (cadr name-expr)
+                           name-expr)))
+            (declare-proc! name tag)
+            (list 'Void))
+          (error 'parse_declare_expects_at_least_2_args datum)))
+
     (define special-form-parse-table
       (let ((ht (make-hash-table 'eq?)))
         (for-each (lambda (p) (hash-table-set! ht (car p) (cdr p)))
@@ -562,6 +591,7 @@
                         (cons 'unquote-splicing parse-unquote-splicing-form)
                         (cons '%foreign-call parse-foreign-call-form)
                         (cons '%foreign-call-leaf parse-foreign-call-leaf-form)
+                        (cons '%declare parse-declare-form)
                         (cons 'atomic-load parse-atomic-load-form)
                         (cons 'atomic-store! parse-atomic-store-form)
                         (cons 'atomic-fetch-add! parse-atomic-fetch-add-form)

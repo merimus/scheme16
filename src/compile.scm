@@ -6,6 +6,7 @@
         (scheme16 library)
         (scheme16 context)
         (scheme16 ast-utils)
+        (scheme16 preemption-check)
         (macro)
         (parse)
         (desugar)
@@ -612,6 +613,7 @@
                                                           (lambda () (expand-and-prune-bundled-program (list compiled-bodies renamed-body '()) #t))))
                          (program-expr (bundle-forms->program expanded-forms #f #t))
                          (parsed (stats-time-pass "Pass 3: parse & desugar" (lambda () (desugar-ast (parse program-expr compile-lib)))))
+                         (_ (check-preemption-safety! parsed))
                          (alphatized (stats-time-pass "Pass 4: alpha-convert" (lambda () (alpha-convert parsed '()))))
                          (optimized (optimize-ast alphatized))
                          (_ (set-external-inline-env! '()))
@@ -668,6 +670,7 @@
                     (when dump-ast?
                       (write-debug-file "build/expanded.scm" program-expr))
                     (let ((parsed (stats-time-pass "Pass 3: parse & desugar" (lambda () (desugar-ast (parse program-expr entry-file))))))
+                      (check-preemption-safety! parsed)
                       (when dump-ast?
                         (write-debug-file "build/parsed-ast.scm" parsed))
                       (let* ((alphatized (stats-time-pass "Pass 4: alpha-convert" (lambda () (alpha-convert parsed '()))))

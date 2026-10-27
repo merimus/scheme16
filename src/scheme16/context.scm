@@ -31,7 +31,15 @@
           compiler-context-ref-counts
           set-compiler-context-ref-counts!
           compiler-context-call-sites
-          set-compiler-context-call-sites!)
+          set-compiler-context-call-sites!
+          compiler-context-declarations
+          set-compiler-context-declarations!
+          compiler-context-warnings
+          set-compiler-context-warnings!
+          declare-proc!
+          proc-has-declaration?
+          get-proc-declarations
+          record-compiler-warning!)
   (import (scheme base)
           (srfi 69))
   (begin
@@ -48,7 +56,9 @@
         local-procs
         solved-parameter-types
         ref-counts
-        call-sites)
+        call-sites
+        declarations
+        warnings)
       compiler-context?
       (macro-env compiler-context-macro-env set-compiler-context-macro-env!)
       (hygiene-counter compiler-context-hygiene-counter set-compiler-context-hygiene-counter!)
@@ -61,7 +71,9 @@
       (local-procs compiler-context-local-procs set-compiler-context-local-procs!)
       (solved-parameter-types compiler-context-solved-parameter-types set-compiler-context-solved-parameter-types!)
       (ref-counts compiler-context-ref-counts set-compiler-context-ref-counts!)
-      (call-sites compiler-context-call-sites set-compiler-context-call-sites!))
+      (call-sites compiler-context-call-sites set-compiler-context-call-sites!)
+      (declarations compiler-context-declarations set-compiler-context-declarations!)
+      (warnings compiler-context-warnings set-compiler-context-warnings!))
 
     (define (make-compiler-context)
       (%make-compiler-context
@@ -76,6 +88,8 @@
         '()
         '()
         '()
+        '()
+        (make-hash-table eq?)
         '()))
 
     (define (reset-compiler-context! ctx)
@@ -91,7 +105,31 @@
       (set-compiler-context-solved-parameter-types! ctx '())
       (set-compiler-context-ref-counts! ctx '())
       (set-compiler-context-call-sites! ctx '())
+      (set-compiler-context-declarations! ctx (make-hash-table eq?))
+      (set-compiler-context-warnings! ctx '())
       ctx)
+
+    (define (declare-proc! name tag)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx))
+             (curr (hash-table-ref/default tbl name '())))
+        (if (not (memq tag curr))
+            (hash-table-set! tbl name (cons tag curr)))))
+
+    (define (proc-has-declaration? name tag)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx))
+             (tags (hash-table-ref/default tbl name '())))
+        (if (memq tag tags) #t #f)))
+
+    (define (get-proc-declarations name)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx)))
+        (hash-table-ref/default tbl name '())))
+
+    (define (record-compiler-warning! msg)
+      (let ((ctx (current-compiler-context)))
+        (set-compiler-context-warnings! ctx (cons msg (compiler-context-warnings ctx)))))
 
     (define default-compiler-context-box (cons (make-compiler-context) '()))
 

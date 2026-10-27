@@ -382,6 +382,29 @@
      (list '(raw "    lfence\n")
            (list 'movq (list 'imm val-void) '%rax)))
 
+    (('CpuCli)
+     (list '(raw "    cli\n")
+           (list 'movq (list 'imm val-void) '%rax)))
+
+    (('CpuSti)
+     (list '(raw "    sti\n")
+           (list 'movq (list 'imm val-void) '%rax)))
+
+    (('CpuReadFlags)
+     (list '(raw "    pushfq\n    popq %rax\n")))
+
+    (('CpuRestoreFlags arg)
+     (append (expr->lir arg env si ctx #f)
+             (list '(raw "    pushq %rax\n    popfq\n")
+                   (list 'movq (list 'imm val-void) '%rax))))
+
+    (('CpuInterruptsEnabled)
+     (list '(raw "    pushfq\n    popq %rax\n")
+           '(testq (imm 512) %rax)
+           (list 'movq (list 'imm val-false) '%rax)
+           (list 'movq (list 'imm val-true) '%r10)
+           '(cmovne %r10 %rax)))
+
     (('AtomicLoad loc offset)
      (append (emit-eval-binary-args-lir loc offset env si ctx)
              (list (list 'movq (list 'offset si '%rbp) '%r8)
