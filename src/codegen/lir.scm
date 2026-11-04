@@ -346,29 +346,54 @@
                (list 'movq val-reg '%r10)
                '(andq (imm 7) %r10)
                '(cmpq (imm 1) %r10)
-               (list 'jne label-done)
+               (list 'jne label-done))
 
-               ;; 2. Load current_thread_descriptor into %r8 while preserving %r11 (which may be slot-reg)
-               '(pushq %r11))
-             (lir-load-thread-desc ctx)
+             (if (and ctx (codegen-context-freestanding? ctx))
+                 ;; Freestanding SMP/Immix mode:
+                 ;; 2. Filter val-reg against unified nursery arena [g_nursery_arena_start, g_nursery_arena_end)
+                 ;;    (covers boot CPU 0, AP CPUs 1..15, green threads 0..15, and M3 64KB #PF headroom;
+                 ;;     rejects static .rodata/.data literals and mature Immix pointers in 2 instructions)
+                 (append
+                   (list
+                     '(raw "    movq g_nursery_arena_start(%rip), %r10\n")
+                     (list 'cmpq '%r10 val-reg)
+                     (list 'jb label-done)
+                     '(raw "    movq g_nursery_arena_end(%rip), %r8\n")
+                     (list 'cmpq '%r8 val-reg)
+                     (list 'jae label-done)
+
+                     ;; 3. Filter out Young_any -> Young_any stores (gc-minor! evacuates all nurseries together)
+                     (list 'cmpq '%r10 slot-reg)
+                     (list 'jb label-record)
+                     (list 'cmpq '%r8 slot-reg)
+                     (list 'jb label-done)
+
+                     ;; 4. Load executing thread descriptor into %r8 only when recording Mature/Global -> Young
+                     (list 'label label-record)
+                     '(pushq %r11))
+                   (lir-load-thread-desc ctx)
+                   (list
+                     '(movq %r11 %r8)
+                     '(popq %r11)))
+                 ;; Hosted / non-freestanding mode (unchanged per-thread nursery filter):
+                 (append
+                   (list '(pushq %r11))
+                   (lir-load-thread-desc ctx)
+                   (list
+                     '(movq %r11 %r8)
+                     '(popq %r11)
+                     (list 'cmpq (list 'offset thread-offset-nursery-start '%r8) val-reg)
+                     (list 'jb label-done)
+                     (list 'cmpq (list 'offset thread-offset-nursery-end '%r8) val-reg)
+                     (list 'jae label-done)
+                     (list 'cmpq (list 'offset thread-offset-nursery-start '%r8) slot-reg)
+                     (list 'jb label-record)
+                     (list 'cmpq (list 'offset thread-offset-nursery-end '%r8) slot-reg)
+                     (list 'jb label-done)
+                     (list 'label label-record))))
+
              (list
-               '(movq %r11 %r8)
-               '(popq %r11)
-
-               ;; 3. Filter: only care when val-reg is inside self's nursery [8(%r8), 16(%r8))
-               (list 'cmpq (list 'offset thread-offset-nursery-start '%r8) val-reg)
-               (list 'jb label-done)
-               (list 'cmpq (list 'offset thread-offset-nursery-end '%r8) val-reg)
-               (list 'jae label-done)
-
-               ;; 4. Filter out Young_i -> Young_i stores: skip if slot-reg is ALSO inside [8(%r8), 16(%r8))
-               (list 'cmpq (list 'offset thread-offset-nursery-start '%r8) slot-reg)
-               (list 'jb label-record)
-               (list 'cmpq (list 'offset thread-offset-nursery-end '%r8) slot-reg)
-               (list 'jb label-done)
-
-               ;; 5. Record External/Old -> Young_i slot in self->remembered_set
-               (list 'label label-record)
+               ;; 5. Record External/Old -> Young slot in executing thread's remembered_set
                (list 'movq (list 'offset thread-offset-remembered-set-count-ptr '%r8) '%r10)
                '(movq (offset 0 %r10) %r10)
                '(cmpq (imm 1048576) %r10)
