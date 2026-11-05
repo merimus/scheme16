@@ -450,6 +450,9 @@
       ((or (= (char->integer c) 40) (= (char->integer c) 91)) ; '(' or '['
        (peekable-port-read p-port)
        (read-list-literal p-port (char->integer c)))
+      ((or (= (char->integer c) 41) (= (char->integer c) 93)) ; ')' or ']'
+       (peekable-port-read p-port)
+       (error "unexpected closing delimiter" c))
       ((= (char->integer c) 39) ; '\'' (quote)
        (peekable-port-read p-port)
        (list 'quote (parse-datum-port p-port)))
@@ -509,7 +512,10 @@
               (parse-token (string-append "#" tok-str)))))))
       (else
        (let ((tok-str (read-token-string p-port)))
-         (parse-token tok-str))))))
+         (if (string=? tok-str "")
+             (let ((bad-c (peekable-port-read p-port)))
+               (error "unexpected character" bad-c))
+             (parse-token tok-str)))))))
 
 ;; Unified R7RS read wrapper
 (define (read . opt-port)
