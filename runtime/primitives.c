@@ -53,6 +53,11 @@ void scheme_arity_error(intptr_t expected, intptr_t got) {
     exit(1);
 }
 
+__attribute__((weak)) void scheme_nursery_oom(void) {
+    fprintf(stderr, "Runtime Error: Nursery Out of Memory after Garbage Collection.\n");
+    exit(1);
+}
+
 intptr_t get_symbol(const char* name) {
     uint32_t raw_hash = djb2_hash(name);
     uint32_t h = raw_hash & (HASH_TABLE_SIZE - 1);

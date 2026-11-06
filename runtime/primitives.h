@@ -11,6 +11,7 @@ intptr_t allocate_string(const char* str);
 intptr_t allocate_flonum(double val, uint64_t asid);
 
 void scheme_arity_error(intptr_t expected, intptr_t got);
+void scheme_nursery_oom(void);
 
 // String & Memory Primitives
 intptr_t scheme_string_append_safepoint(intptr_t* str1_slot, intptr_t* str2_slot);

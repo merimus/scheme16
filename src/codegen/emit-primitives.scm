@@ -244,6 +244,11 @@
                              (list 'c-call-with-label "scheme_collect_garbage" label-ret local-count (car current-frame-size-in-words-box) arg-count)
                              '(popq %rsi)
                              '(popq %rdi)
+                             '(movq %r15 %rax)
+                             '(addq %rcx %rax)
+                             '(cmpq %r14 %rax)
+                             (list 'jbe label-ok)
+                             (list 'c-call-leaf "scheme_nursery_oom")
                              (list 'label label-ok)
                              '(movq %rsi %rax)
                              (if is-bytevector

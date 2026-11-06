@@ -352,6 +352,7 @@ void scheme_enter_blocking_call(void);
 void scheme_exit_blocking_call(void);
 void scheme_collect_garbage(void);
 void scheme_collect_garbage_major(void) REQUIRES(thread_table_mutex);
+void scheme_nursery_oom(void);
 int is_heap_ptr(intptr_t val);
 int is_char(intptr_t val);
 void register_thread(thread_t* t);
