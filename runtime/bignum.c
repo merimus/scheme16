@@ -95,14 +95,14 @@ intptr_t scheme_register_bignum_handler(intptr_t closure_val) {
 
 #define BIGNUM_STACK_LIMBS 1024
 
-void bignum_print(intptr_t bn) {
+void fbignum_print(FILE* out, intptr_t bn) {
     if (!is_bignum(bn)) return;
     if (bignum_sign(bn) < 0) {
-        printf("-");
+        fputs("-", out);
     }
     uint32_t n = bignum_limb_count(bn);
     if (n == 0) {
-        printf("0");
+        fputs("0", out);
         return;
     }
     uint32_t* temp = (uint32_t*)malloc(n * sizeof(uint32_t));
@@ -150,17 +150,21 @@ void bignum_print(intptr_t bn) {
     free(temp);
 
     if (rem_count == 0) {
-        printf("0");
+        fputs("0", out);
         if (rems != rems_stack) free(rems);
         return;
     }
-    printf("%u", rems[rem_count - 1]);
+    fprintf(out, "%u", rems[rem_count - 1]);
     for (int i = rem_count - 2; i >= 0; i--) {
-        printf("%09u", rems[i]);
+        fprintf(out, "%09u", rems[i]);
     }
     if (rems != rems_stack) {
         free(rems);
     }
+}
+
+void bignum_print(intptr_t bn) {
+    fbignum_print(stdout, bn);
 }
 
 static intptr_t call_bignum_handler(int op, intptr_t x, intptr_t y) {

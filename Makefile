@@ -119,6 +119,7 @@ dev-test: check-thread-safety check-offsets build/stage-dev build/runtime_standa
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-scheme-gc.sh
 	@echo "--- Running Unexpected Closing Delimiter Tests ---"
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-unexpected-delimiters.sh
+	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-diagnostics.sh
 
 build/.dev_verification_ok: build/stage-dev
 	@echo "[Dev Verification] Verifying incremental self-compilation with build/stage-dev..."

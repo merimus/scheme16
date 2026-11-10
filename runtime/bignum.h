@@ -2,6 +2,7 @@
 #define BIGNUM_H
 
 #include <stdint.h>
+#include <stdio.h>
 #include "runtime.h"
 
 // Core bignum allocation & inspection
@@ -13,6 +14,7 @@ int64_t bignum_sign(intptr_t bn);
 
 // Conversion & printing
 double scheme_number_to_double(intptr_t val);
+void fbignum_print(FILE* out, intptr_t bn);
 void bignum_print(intptr_t bn);
 
 // Primitives for Scheme binding

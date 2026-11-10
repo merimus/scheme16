@@ -380,6 +380,12 @@
     (loop '())))
 
 ;; Recursive List Literal Parser
+(define (read-error-loc p-port opt-line opt-col)
+  (let ((file (or (get-current-read-filename) "<input>"))
+        (line (or opt-line (peekable-port-line p-port)))
+        (col (or opt-col (peekable-port-col p-port))))
+    (string-append file ":" (number->string line) ":" (number->string col))))
+
 (define (read-list-literal p-port open-char)
   (let ((close-char (if (= open-char 40) 41 93))
         (start-line (peekable-port-line p-port))
@@ -390,7 +396,7 @@
                      (let ((c (peekable-port-peek p-port)))
                        (cond
                          ((eof-object? c)
-                          (error "EOF inside a list"))
+                          (error (string-append (or file "<input>") ":" (number->string start-line) ":" (number->string start-col) ": EOF inside a list")))
                          ((= (char->integer c) close-char)
                           (peekable-port-read p-port) ; consume close parenthesis
                           '())
@@ -452,7 +458,7 @@
        (read-list-literal p-port (char->integer c)))
       ((or (= (char->integer c) 41) (= (char->integer c) 93)) ; ')' or ']'
        (peekable-port-read p-port)
-       (error "unexpected closing delimiter" c))
+       (error (string-append (read-error-loc p-port #f #f) ": unexpected closing delimiter") c))
       ((= (char->integer c) 39) ; '\'' (quote)
        (peekable-port-read p-port)
        (list 'quote (parse-datum-port p-port)))

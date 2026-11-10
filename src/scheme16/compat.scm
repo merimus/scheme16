@@ -219,31 +219,36 @@
       (string (integer->char code)))
 
     (define (read-file filepath)
-      (set-current-read-filename! filepath)
-      (cond-expand
-        (gauche
-         (with-input-from-file filepath
-           (lambda ()
-             (letrec ((loop (lambda ()
-                              (let ((datum (read)))
-                                (if (eof-object? datum)
-                                    '()
-                                    (cons datum (loop)))))))
-               (loop)))))
-        (else
-         (let ((p (open-input-file filepath)))
-           (if (not p)
-               #f
-               (let ((p-port (make-peekable-port p)))
-                 (letrec ((loop (lambda ()
-                                  (let ((datum (read p-port)))
-                                    (if (eof-object? datum)
-                                        (begin
-                                          (close-input-port p)
-                                          (set-current-read-filename! #f)
-                                          '())
-                                        (cons datum (loop)))))))
-                   (loop))))))))
+      (let ((prev-filename (get-current-read-filename)))
+        (set-current-read-filename! filepath)
+        (cond-expand
+          (gauche
+           (let ((res (with-input-from-file filepath
+                        (lambda ()
+                          (letrec ((loop (lambda ()
+                                           (let ((datum (read)))
+                                             (if (eof-object? datum)
+                                                 '()
+                                                 (cons datum (loop)))))))
+                            (loop))))))
+             (set-current-read-filename! prev-filename)
+             res))
+          (else
+           (let ((p (open-input-file filepath)))
+             (if (not p)
+                 (begin
+                   (set-current-read-filename! prev-filename)
+                   #f)
+                 (let ((p-port (make-peekable-port p)))
+                   (letrec ((loop (lambda ()
+                                    (let ((datum (read p-port)))
+                                      (if (eof-object? datum)
+                                          (begin
+                                            (close-input-port p)
+                                            (set-current-read-filename! prev-filename)
+                                            '())
+                                          (cons datum (loop)))))))
+                     (loop)))))))))
 
     (define gensym-counter (cons 0 '()))
     (define gensym-namespace-sym (cons #f '()))

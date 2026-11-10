@@ -523,102 +523,121 @@ intptr_t scheme_sys_write(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val,
     return TAG_FIXNUM(bytes_written);
 }
 
-void print_value(intptr_t val) {
+void fprint_value(FILE* out, intptr_t val) {
     if (val == SCHEME_FALSE_VAL) {
-        printf("#f");
+        fputs("#f", out);
     } else if (val == SCHEME_TRUE_VAL) {
-        printf("#t");
+        fputs("#t", out);
     } else if (val == SCHEME_NIL_VAL) {
-        printf("()");
+        fputs("()", out);
     } else if (val == SCHEME_EOF_VAL) {
-        printf("#<eof>");
+        fputs("#<eof>", out);
     } else if (val == SCHEME_VOID_VAL) {
-        printf("#<void>");
+        fputs("#<void>", out);
     } else if (is_char(val)) {
         intptr_t c = val >> 3;
         if (c == '\n') {
-            printf("#\\newline");
+            fputs("#\\newline", out);
         } else if (c == ' ') {
-            printf("#\\space");
+            fputs("#\\space", out);
         } else if (c == '\t') {
-            printf("#\\tab");
+            fputs("#\\tab", out);
         } else if (c == '\r') {
-            printf("#\\return");
+            fputs("#\\return", out);
         } else {
-            printf("#\\%c", (char)c);
+            fprintf(out, "#\\%c", (char)c);
         }
     } else if ((val & HEAP_PTR_MASK) == 0) {
-        printf("%ld", val >> 3);
+        fprintf(out, "%ld", val >> 3);
     } else if ((val & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
         uint64_t header = *(uint64_t*)((uint8_t*)(val - HEAP_PTR_TAG) - 8);
         uint64_t type = header & HEAP_TYPE_MASK;
         if (type == TYPE_PAIR) {
             intptr_t* pair = (intptr_t*)(val - HEAP_PTR_TAG);
-            printf("(");
-            print_value(pair[0]);
-            printf(" . ");
-            print_value(pair[1]);
-            printf(")");
+            fputs("(", out);
+            fprint_value(out, pair[0]);
+            fputs(" . ", out);
+            fprint_value(out, pair[1]);
+            fputs(")", out);
         } else if (type == TYPE_STRING) {
-            printf("%s", (char*)(val - HEAP_PTR_TAG));
+            fprintf(out, "%s", (char*)(val - HEAP_PTR_TAG));
         } else if (type == TYPE_VECTOR) {
             intptr_t* payload = (intptr_t*)(val - HEAP_PTR_TAG);
             uint64_t payload_size = GET_PAYLOAD_SIZE(header);
             uint64_t element_count = payload_size / 8;
-            printf("#(");
+            fputs("#(", out);
             for (uint64_t i = 0; i < element_count; i++) {
-                print_value(payload[i]);
-                if (i < element_count - 1) printf(" ");
+                fprint_value(out, payload[i]);
+                if (i < element_count - 1) fputs(" ", out);
             }
-            printf(")");
+            fputs(")", out);
         } else if (type == TYPE_BYTEVECTOR) {
             uint8_t* payload = (uint8_t*)(val - HEAP_PTR_TAG);
             uint64_t payload_size = GET_PAYLOAD_SIZE(header);
-            printf("#u8(");
+            fputs("#u8(", out);
             for (uint64_t i = 0; i < payload_size; i++) {
-                printf("%d", payload[i]);
-                if (i < payload_size - 1) printf(" ");
+                fprintf(out, "%d", payload[i]);
+                if (i < payload_size - 1) fputs(" ", out);
             }
-            printf(")");
+            fputs(")", out);
         } else if (type == TYPE_FLONUM) {
             double* ptr = (double*)(val - HEAP_PTR_TAG);
-            printf("%g", *ptr);
+            fprintf(out, "%g", *ptr);
         } else if (type == TYPE_BIGNUM) {
-            bignum_print(val);
+            fbignum_print(out, val);
         } else if (type == TYPE_RATIONAL) {
             intptr_t* payload = (intptr_t*)(val - HEAP_PTR_TAG);
-            print_value(payload[0]);
-            printf("/");
-            print_value(payload[1]);
+            fprint_value(out, payload[0]);
+            fputs("/", out);
+            fprint_value(out, payload[1]);
         } else if (type == TYPE_COMPLEX) {
             intptr_t* payload = (intptr_t*)(val - HEAP_PTR_TAG);
-            print_value(payload[0]);
+            fprint_value(out, payload[0]);
             intptr_t imag = payload[1];
             if ((imag & HEAP_PTR_MASK) == 0) {
                 long imag_val = imag >> 3;
                 if (imag_val >= 0) {
-                    printf("+");
+                    fputs("+", out);
                 }
             } else if ((imag & HEAP_PTR_MASK) == HEAP_PTR_TAG) {
                 uint64_t imag_header = *(uint64_t*)((uint8_t*)(imag - HEAP_PTR_TAG) - 8);
                 if ((imag_header & HEAP_TYPE_MASK) == TYPE_FLONUM) {
                     double imag_fl_val = *(double*)(imag - HEAP_PTR_TAG);
                     if (imag_fl_val >= 0.0) {
-                        printf("+");
+                        fputs("+", out);
                     }
                 }
             }
-            print_value(imag);
-            printf("i");
+            fprint_value(out, imag);
+            fputs("i", out);
         } else if (type == TYPE_C_POINTER) {
             void* ptr = *(void**)(val - HEAP_PTR_TAG);
-            printf("#<c-pointer %p>", ptr);
+            fprintf(out, "#<c-pointer %p>", ptr);
         } else {
-            printf("#<procedure>");
+            fputs("#<procedure>", out);
         }
     } else if ((val & 0xFF) == 0x1F) {
-        printf("%s", get_symbol_name(val));
+        fprintf(out, "%s", get_symbol_name(val));
     } else {
-        printf("Unknown tagged value: %p", (void*)val);
+        fprintf(out, "Unknown tagged value: %p", (void*)val);
     }
+}
+
+void print_value(intptr_t val) {
+    fprint_value(stdout, val);
+}
+
+void scheme_error_begin(intptr_t msg) {
+    fputs("ERROR: ", stderr);
+    fprint_value(stderr, msg);
+}
+
+void scheme_error_end(intptr_t vals) {
+    if (vals != SCHEME_NIL_VAL) {
+        fputs(" ", stderr);
+        fprint_value(stderr, vals);
+    }
+    fputc('\n', stderr);
+    fflush(stderr);
+    exit(1);
 }

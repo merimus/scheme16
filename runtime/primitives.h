@@ -40,6 +40,9 @@ intptr_t scheme_string_to_symbol(intptr_t str);
 intptr_t scheme_sys_open(intptr_t path_str, intptr_t flags, intptr_t mode);
 intptr_t scheme_sys_read(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, intptr_t count_val);
 intptr_t scheme_sys_write(intptr_t fd_val, intptr_t bv_val, intptr_t offset_val, intptr_t count_val);
+void fprint_value(FILE* out, intptr_t val);
 void print_value(intptr_t val);
+void scheme_error_begin(intptr_t msg);
+void scheme_error_end(intptr_t vals);
 
 #endif // PRIMITIVES_H

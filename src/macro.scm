@@ -10,6 +10,19 @@
       (if (not (symbol? sym))
           sym
           (hash-table-ref/default (compiler-context-hygiene-table (current-compiler-context)) sym sym)))
+    (define (un-rename-sexpr x)
+      (cond
+        ((symbol? x) (un-rename x))
+        ((pair? x) (cons (un-rename-sexpr (car x)) (un-rename-sexpr (cdr x))))
+        ((vector? x) (list->vector (map un-rename-sexpr (vector->list x))))
+        (else x)))
+    (define (propagate-source-loc! expr loc)
+      (if (and loc (pair? expr) (not (eq? (car expr) 'quote)))
+          (begin
+            (if (not (lookup-source-loc expr))
+                (record-source-loc! expr loc))
+            (propagate-source-loc! (car expr) loc)
+            (propagate-source-loc! (cdr expr) loc))))
     (define (pattern-vars pat literals) (cond
           ((eq? pat '_) '())
           ((symbol? pat)
@@ -139,7 +152,11 @@
           (let ((args (cdr form)))
             (letrec ((loop (lambda (rs)
                              (if (null? rs)
-                                 (error 'macro-expand_no_matching_pattern form)
+                                 (let ((loc (lookup-source-loc form))
+                                       (readable (un-rename-sexpr form)))
+                                   (if loc
+                                       (error 'macro-expand_no_matching_pattern (list loc readable))
+                                       (error 'macro-expand_no_matching_pattern readable)))
                                  (let* ((rule (car rs))
                                         (pat (cdar rule))
                                         (temp (cadr rule))
@@ -751,8 +768,8 @@
                              (compare-proc (lambda (id1 id2)
                                              (identifier-equal? id1 id2 env))))
                         (let ((expanded-expr (resolved expr rename-proc compare-proc)))
-                          (if (and loc (pair? expanded-expr) (not (lookup-source-loc expanded-expr)))
-                              (record-source-loc! expanded-expr loc))
+                          (if (and loc (pair? expanded-expr))
+                              (propagate-source-loc! expanded-expr loc))
                           (expand expanded-expr env))))
 
                      (else

@@ -358,7 +358,10 @@ int is_char(intptr_t val);
 void register_thread(thread_t* t);
 void deregister_thread(thread_t* t);
 void scheme_remembered_set_overflow(intptr_t* slot);
+void fprint_value(FILE* out, intptr_t val);
 void print_value(intptr_t val);
+void scheme_error_begin(intptr_t msg);
+void scheme_error_end(intptr_t vals);
 intptr_t call_scheme_procedure(intptr_t proc_val);
 
 // Global runtime flags & memory trackers

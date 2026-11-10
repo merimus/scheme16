@@ -404,6 +404,13 @@
                 acc))
           '()))
 
+    (define (register-unbound-global-or-error! sym ctx)
+      (if (and ctx
+               (codegen-context-freestanding? ctx)
+               (null? (codegen-context-imported-prefixes-val ctx)))
+          (error "Unbound global variable in freestanding mode" sym)
+          (register-global-variable! sym ctx)))
+
     (define (atom->lir-operand atom env ctx)
       (match atom
         (('Var sym)
@@ -417,7 +424,7 @@
            ((_ 'local _)
             (list 'var sym 'local))
            (#f
-            (let ((slot-lbl (register-global-variable! sym ctx)))
+            (let ((slot-lbl (register-unbound-global-or-error! sym ctx)))
               (list 'offset (string-append (symbol->string slot-lbl) "_slot") '%rip)))
            (_ #f)))
         (('Int val)
@@ -511,7 +518,7 @@
                       ((_ (or 'local-proc 'static-link-proc 'join-point) . _)
                        (list (list 'movq (list 'imm 79) reg)))
                       (#f
-                       (let ((slot-lbl (register-global-variable! sym ctx)))
+                       (let ((slot-lbl (register-unbound-global-or-error! sym ctx)))
                          (list (list 'movq (list 'offset (string-append (symbol->string slot-lbl) "_slot") '%rip) reg))))
                       (b
                        (error "atom->lir: unbound variable or wrong type" sym b))))
