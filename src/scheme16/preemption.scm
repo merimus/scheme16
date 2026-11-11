@@ -11,6 +11,8 @@
     with-spinlock
     critical-section
     without-preemption
+    allow-alloc
+    without-allocations
     declare)
   (import (scheme base)
           (scheme16 primitives))

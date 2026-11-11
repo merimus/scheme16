@@ -354,18 +354,26 @@
               (critical-section-macro
                (compile-syntax-rules '()
                  '(((critical-section body1 body2 ...)
-                    (with-interrupts-disabled body1 body2 ...)))))
+                    (with-interrupts-disabled (%no-preempt (begin body1 body2 ...)))))))
               (without-preemption-macro
                (compile-syntax-rules '()
                  '(((without-preemption body1 body2 ...)
-                    (with-interrupts-disabled body1 body2 ...)))))
+                    (with-interrupts-disabled (%no-preempt (begin body1 body2 ...)))))))
+              (allow-alloc-macro
+               (compile-syntax-rules '()
+                 '(((allow-alloc body1 body2 ...)
+                    (%allow-alloc (begin body1 body2 ...))))))
+              (without-allocations-macro
+               (compile-syntax-rules '()
+                 '(((without-allocations body1 body2 ...)
+                    (%no-alloc (begin body1 body2 ...))))))
               (with-spinlock-irqsave-macro
                (compile-syntax-rules '()
                  '(((with-spinlock-irqsave lock body1 body2 ...)
                     (let ((__flags (cpu-read-flags)))
                       (cpu-cli!)
                       (spinlock-acquire! lock)
-                      (let ((__res (begin body1 body2 ...)))
+                      (let ((__res (%no-preempt (begin body1 body2 ...))))
                         (spinlock-release! lock)
                         (cpu-restore-flags! __flags)
                         __res))))))
@@ -394,6 +402,8 @@
                     (cons 'with-interrupts-disabled with-interrupts-disabled-macro)
                     (cons 'critical-section critical-section-macro)
                     (cons 'without-preemption without-preemption-macro)
+                    (cons 'allow-alloc allow-alloc-macro)
+                    (cons 'without-allocations without-allocations-macro)
                     (cons 'with-spinlock-irqsave with-spinlock-irqsave-macro)
                     (cons 'with-spinlock with-spinlock-macro))
                   core))))

@@ -92,4 +92,122 @@ else
     exit 1
 fi
 
-echo "=== All Interrupt & Preemption-Safe Reentrancy Warning tests PASSED! ==="
+echo "Testing fatal default + --warn-invariants + no-alloc checks..."
+# 2b. Fatal by default on critical-section hazard (must exit non-zero and NOT emit .o)
+rm -f "$OUT_DIR/test_hazard_fatal.o"
+if "$COMPILER" --use-stdlib "$OUT_DIR/test_hazard_cs.scm" -o "$OUT_DIR/test_hazard_fatal.o" 2> "$OUT_DIR/test_hazard_fatal.err"; then
+    echo "  -> ERROR: Expected non-zero exit on invariant violation by default!"
+    exit 1
+fi
+if [ -f "$OUT_DIR/test_hazard_fatal.o" ]; then
+    echo "  -> ERROR: Output object file should NOT be emitted on invariant failure!"
+    exit 1
+fi
+
+# 2c. --warn-invariants downgrades invariant failures to warnings
+rm -f "$OUT_DIR/test_hazard_warn.o"
+if "$COMPILER" --use-stdlib --warn-invariants "$OUT_DIR/test_hazard_cs.scm" -o "$OUT_DIR/test_hazard_warn.o" 2> "$OUT_DIR/test_hazard_warn.err"; then
+    if [ ! -f "$OUT_DIR/test_hazard_warn.o" ]; then
+        echo "  -> ERROR: Expected --warn-invariants to emit output object!"
+        exit 1
+    fi
+else
+    echo "  -> ERROR: Expected --warn-invariants to exit 0!"
+    exit 1
+fi
+
+# 6. Test Case E: Transitive no-alloc failure
+echo "[6/8] Testing transitive (declare (no-alloc)) hazard failure..."
+cat << 'EOF' > "$OUT_DIR/test_hazard_noalloc.scm"
+(import (scheme base) (scheme16 preemption))
+(define (alloc-leaf x) (cons x '()))
+(define (alloc-mid x) (alloc-leaf x))
+(define (isr-path x)
+  (declare (no-alloc))
+  (alloc-mid x))
+(isr-path 1)
+EOF
+
+rm -f "$OUT_DIR/test_hazard_noalloc.o"
+if "$COMPILER" --use-stdlib "$OUT_DIR/test_hazard_noalloc.scm" -o "$OUT_DIR/test_hazard_noalloc.o" 2> "$OUT_DIR/test_hazard_noalloc.err"; then
+    echo "  -> ERROR: Expected no-alloc violation to fail compilation!"
+    exit 1
+fi
+cat "$OUT_DIR/test_hazard_noalloc.err"
+if grep -q "ALLOCATION HAZARD: procedure 'isr-path' declared no-alloc allocates via 'alloc-leaf'" "$OUT_DIR/test_hazard_noalloc.err" && \
+   grep -q "call path: isr-path -> alloc-mid -> alloc-leaf" "$OUT_DIR/test_hazard_noalloc.err" && \
+   [ ! -f "$OUT_DIR/test_hazard_noalloc.o" ]; then
+    echo "  -> Found expected transitive no-alloc failure + call path!"
+else
+    echo "  -> ERROR: Missing expected no-alloc diagnostic!"
+    exit 1
+fi
+
+# 7. Test Case F: Capturing escaping closure inside (without-allocations ...) fails
+echo "[7/8] Testing escaping closure hazard inside (without-allocations ...)..."
+cat << 'EOF' > "$OUT_DIR/test_hazard_closure.scm"
+(import (scheme base) (scheme16 preemption))
+(define (apply-cb fn) (fn))
+(define (bad-closure n)
+  (without-allocations
+    (apply-cb (lambda () (+ n 1)))))
+(bad-closure 10)
+EOF
+
+rm -f "$OUT_DIR/test_hazard_closure.o"
+if "$COMPILER" --use-stdlib "$OUT_DIR/test_hazard_closure.scm" -o "$OUT_DIR/test_hazard_closure.o" 2> "$OUT_DIR/test_hazard_closure.err"; then
+    echo "  -> ERROR: Expected closure allocation inside without-allocations to fail!"
+    exit 1
+fi
+cat "$OUT_DIR/test_hazard_closure.err"
+if grep -q "ALLOCATION HAZARD: without-allocations block in 'bad-closure' allocates directly (escaping closure allocation)" "$OUT_DIR/test_hazard_closure.err"; then
+    echo "  -> Found expected escaping closure no-alloc failure!"
+else
+    echo "  -> ERROR: Missing expected closure no-alloc diagnostic!"
+    exit 1
+fi
+
+# 8. Test Case G: Clean no-alloc with named-let loop and explicit (allow-alloc ...) succeeds
+echo "[8/9] Testing clean no-alloc with named-let loop and (allow-alloc ...) escape hatch..."
+cat << 'EOF' > "$OUT_DIR/test_clean_noalloc.scm"
+(import (scheme base) (scheme16 preemption))
+(define (make-pair-slow x) (cons x '()))
+(define (sum-loop n err?)
+  (declare (no-alloc))
+  (let loop ((i 0) (acc 0))
+    (if (< i n)
+        (loop (+ i 1) (+ acc i))
+        (if err?
+            (allow-alloc (make-pair-slow acc))
+            acc))))
+(sum-loop 5 #f)
+EOF
+
+rm -f "$OUT_DIR/test_clean_noalloc.o"
+"$COMPILER" --use-stdlib "$OUT_DIR/test_clean_noalloc.scm" -o "$OUT_DIR/test_clean_noalloc.o" 2> "$OUT_DIR/test_clean_noalloc.err"
+if [ -s "$OUT_DIR/test_clean_noalloc.err" ]; then
+    echo "  -> ERROR: Unexpected invariant diagnostic on clean no-alloc code:"
+    cat "$OUT_DIR/test_clean_noalloc.err"
+    exit 1
+fi
+
+# 9. Test Case H: Sequential without-preemption followed by yielding call must not leak CS state
+echo "[9/9] Testing sequential without-preemption followed by sched-yield..."
+cat << 'EOF' > "$OUT_DIR/test_seq_preempt.scm"
+(import (scheme base) (scheme16 preemption))
+(define (sched-yield) #t)
+(define (seq-test x)
+  (without-preemption (+ x 1))
+  (sched-yield))
+(seq-test 5)
+EOF
+
+rm -f "$OUT_DIR/test_seq_preempt.o"
+"$COMPILER" --use-stdlib "$OUT_DIR/test_seq_preempt.scm" -o "$OUT_DIR/test_seq_preempt.o" 2> "$OUT_DIR/test_seq_preempt.err"
+if [ -s "$OUT_DIR/test_seq_preempt.err" ]; then
+    echo "  -> ERROR: False-positive invariant diagnostic after closed without-preemption block:"
+    cat "$OUT_DIR/test_seq_preempt.err"
+    exit 1
+fi
+
+echo "=== All Interrupt, Preemption & No-Alloc Safety tests PASSED! ==="

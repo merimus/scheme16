@@ -585,6 +585,21 @@
             (list 'Void))
           (error 'parse_declare_expects_at_least_2_args datum)))
 
+    (define (parse-allow-alloc-form datum loc override-dbg)
+      (if (= (length datum) 2)
+          (list 'AllowAlloc (parse (cadr datum) loc override-dbg))
+          (error 'parse_allow-alloc_expects_1_arg datum)))
+
+    (define (parse-no-alloc-form datum loc override-dbg)
+      (if (= (length datum) 2)
+          (list 'NoAlloc (parse (cadr datum) loc override-dbg))
+          (error 'parse_no-alloc_expects_1_arg datum)))
+
+    (define (parse-no-preempt-form datum loc override-dbg)
+      (if (= (length datum) 2)
+          (list 'NoPreempt (parse (cadr datum) loc override-dbg))
+          (error 'parse_no-preempt_expects_1_arg datum)))
+
     (define special-form-parse-table
       (let ((ht (make-hash-table 'eq?)))
         (for-each (lambda (p) (hash-table-set! ht (car p) (cdr p)))
@@ -606,6 +621,9 @@
                         (cons '%foreign-call parse-foreign-call-form)
                         (cons '%foreign-call-leaf parse-foreign-call-leaf-form)
                         (cons '%declare parse-declare-form)
+                        (cons '%allow-alloc parse-allow-alloc-form)
+                        (cons '%no-alloc parse-no-alloc-form)
+                        (cons '%no-preempt parse-no-preempt-form)
                         (cons 'atomic-load parse-atomic-load-form)
                         (cons 'atomic-store! parse-atomic-store-form)
                         (cons 'atomic-fetch-add! parse-atomic-fetch-add-form)
