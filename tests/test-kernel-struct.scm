@@ -89,14 +89,50 @@
     (assert-equal (ptr-read-u8 name-ptr 4) 83 "name[4] == 'S'")
     (assert-equal (ptr-read-u8 name-ptr 5) 0 "name[5] == 0")))
 
+(display "=== 2b. Packed, Signed, and Typed Array Structs ===\n")
+(define-kernel-struct packed-pkt
+  (packed)
+  (tag u8)
+  (delta i32)
+  (sign-b i8)
+  (words (array u32 4)))
+
+(assert-equal packed-pkt-tag-offset 0 "packed tag offset == 0")
+(assert-equal packed-pkt-delta-offset 1 "packed delta offset == 1 (unaligned)")
+(assert-equal packed-pkt-sign-b-offset 5 "packed sign-b offset == 5")
+(assert-equal packed-pkt-words-offset 6 "packed words offset == 6")
+(assert-equal packed-pkt-size 22 "packed size == 22")
+(assert-equal packed-pkt-alignment 1 "packed alignment == 1")
+
+(let* ((pbuf (make-pinned-bytevector packed-pkt-size 0))
+       (pptr (object->raw-ptr pbuf)))
+  (packed-pkt-set-tag! pptr 200)
+  (packed-pkt-set-delta! pptr -123456)
+  (packed-pkt-set-sign-b! pptr -42)
+  (packed-pkt-words-set! pptr 0 #x11223344)
+  (packed-pkt-words-set! pptr 3 #xdeadbeef)
+  (assert-equal (packed-pkt-tag pptr) 200 "packed u8 reads 200")
+  (assert-equal (packed-pkt-delta pptr) -123456 "packed i32 reads -123456")
+  (assert-equal (packed-pkt-sign-b pptr) -42 "packed i8 reads -42")
+  (assert-equal (packed-pkt-words-ref pptr 0) #x11223344 "packed array ref[0]")
+  (assert-equal (packed-pkt-words-ref pptr 3) #xdeadbeef "packed array ref[3]"))
+
 (display "=== 3. C Header Generation & Layout Verification ===\n")
-(let ((hdr (kernel-struct->c-header 'pcb
-             '((pid u64)
-               (state u32)
-               (flags u32)
-               (cr3 u64)
-               (kstack raw-ptr)
-               (name (bytes 16))))))
+(let ((hdr (string-append
+             (kernel-struct->c-header 'pcb
+               '((pid u64)
+                 (state u32)
+                 (flags u32)
+                 (cr3 u64)
+                 (kstack raw-ptr)
+                 (name (bytes 16))))
+             "\n"
+             (kernel-struct->c-header 'packed_pkt
+               '((packed)
+                 (tag u8)
+                 (delta i32)
+                 (sign-b i8)
+                 (words (array u32 4)))))))
   (assert-true (> (string-length hdr) 100) "C header length > 100")
   ;; Print header for verification script
   (display "--- Generated C Header Start ---\n")
