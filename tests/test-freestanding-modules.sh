@@ -163,11 +163,16 @@ fi
 echo "  [4/5] Testing cross-module multi-arg define-foreign-leaf inline-def round-trip..."
 cat > "$TMPDIR/kern/core/ffi_leaf.sld" <<'EOF'
 (define-library (sagos core ffi_leaf)
-  (export leaf-add-2 leaf-read-u8)
+  (export leaf-add-2 leaf-read-u8 c_exported_fn c_exported_sym)
   (begin
     (define-foreign-leaf leaf-add-2 (int int) int "k_dummy_add2")
     (define (leaf-read-u8 p off)
-      (leaf-add-2 p off))))
+      (leaf-add-2 p off))
+    (define-c-export (c_exported_fn x) int
+      x)
+    (define (c_exported_sym x)
+      (declare (export-c-symbol custom_c_sym))
+      x)))
 EOF
 cat > "$TMPDIR/kern/core/ffi_caller.sld" <<'EOF'
 (define-library (sagos core ffi_caller)
@@ -179,6 +184,8 @@ cat > "$TMPDIR/kern/core/ffi_caller.sld" <<'EOF'
 EOF
 "$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
   --compile-lib "$TMPDIR/kern/core/ffi_leaf.sld" -i "$TMPDIR/ffi_leaf.s16i" -S "$TMPDIR/ffi_leaf.s"
+grep -q "\.globl c_exported_fn" "$TMPDIR/ffi_leaf.s" || { echo "FAIL: missing .globl c_exported_fn"; exit 1; }
+grep -q "\.globl custom_c_sym" "$TMPDIR/ffi_leaf.s" || { echo "FAIL: missing .globl custom_c_sym"; exit 1; }
 "$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
   --compile-lib "$TMPDIR/kern/core/ffi_caller.sld" --use-lib "$TMPDIR/ffi_leaf.s16i" -i "$TMPDIR/ffi_caller.s16i" -S "$TMPDIR/ffi_caller.s"
 
