@@ -189,4 +189,49 @@ grep -q "\.globl custom_c_sym" "$TMPDIR/ffi_leaf.s" || { echo "FAIL: missing .gl
 "$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
   --compile-lib "$TMPDIR/kern/core/ffi_caller.sld" --use-lib "$TMPDIR/ffi_leaf.s16i" -i "$TMPDIR/ffi_caller.s16i" -S "$TMPDIR/ffi_caller.s"
 
+# Library 6 & 7: Regression check for Program first-binding external mutable global reference (S16G_ must be loaded in fn, not captured at init)
+cat > "$TMPDIR/kern/core/mut_base.sld" <<'EOF'
+(define-library (sagos core mut_base)
+  (export *mut-base* mut-init! mut-add)
+  (begin
+    (define *mut-base* 0)
+    (define (mut-init! v) (set! *mut-base* v))
+    (define (mut-add x) (%bin+ *mut-base* x))))
+EOF
+
+cat > "$TMPDIR/kern/core/mut_user.sld" <<'EOF'
+(define-library (sagos core mut_user)
+  (export first-reader)
+  (import (sagos core mut_base))
+  (begin
+    (define (first-reader x) (%bin+ *mut-base* x))))
+EOF
+
+cat > "$TMPDIR/kern/core/mut_inline_user.sld" <<'EOF'
+(define-library (sagos core mut_inline_user)
+  (export first-inline)
+  (import (sagos core mut_base))
+  (begin
+    (define (first-inline x) (mut-add x))))
+EOF
+
+"$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --compile-lib "$TMPDIR/kern/core/mut_base.sld" -i "$TMPDIR/mut_base.s16i" -S "$TMPDIR/mut_base.s"
+"$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --compile-lib "$TMPDIR/kern/core/mut_user.sld" --use-lib "$TMPDIR/mut_base.s16i" -i "$TMPDIR/mut_user.s16i" -S "$TMPDIR/mut_user.s"
+"$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --compile-lib "$TMPDIR/kern/core/mut_inline_user.sld" --use-lib "$TMPDIR/mut_base.s16i" -i "$TMPDIR/mut_inline_user.s16i" -S "$TMPDIR/mut_inline_user.s"
+
+# Verify neither init routine captures *mut-base* in a closure; each function body must load S16G_...(%rip) directly.
+if awk '/^scheme_module_init__lib_sagos_core_mut_user:/,/^\.Lend_scheme_module_init__lib_sagos_core_mut_user/' "$TMPDIR/mut_user.s" | grep -q "S16G_lib__sagos__core__mut__base___2Amut_2Dbase_2A_slot"; then
+  echo "FAIL: mut_user init captured *mut-base* into first-reader closure instead of global ref!"
+  exit 1
+fi
+if awk '/^scheme_module_init__lib_sagos_core_mut_inline_user:/,/^\.Lend_scheme_module_init__lib_sagos_core_mut_inline_user/' "$TMPDIR/mut_inline_user.s" | grep -q "S16G_lib__sagos__core__mut__base___2Amut_2Dbase_2A_slot"; then
+  echo "FAIL: mut_inline_user init captured *mut-base* into first-inline closure instead of global ref!"
+  exit 1
+fi
+grep -q "S16G_lib__sagos__core__mut__base___2Amut_2Dbase_2A_slot(%rip)" "$TMPDIR/mut_user.s" || { echo "FAIL: mut_user missing direct S16G load"; exit 1; }
+grep -q "S16G_lib__sagos__core__mut__base___2Amut_2Dbase_2A_slot(%rip)" "$TMPDIR/mut_inline_user.s" || { echo "FAIL: mut_inline_user missing direct S16G load"; exit 1; }
+
 echo "  [5/5] All freestanding multi-module & cond-expand checks PASSED!"

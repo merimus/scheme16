@@ -36,11 +36,22 @@
           vars
           (filter (lambda (v) (not (memq v to-remove))) vars)))
 
+    (define (begin-exprs expr)
+      (if (null? (cdr expr))
+          '()
+          (let ((second (cadr expr)))
+            (if (or (null? second)
+                    (and (pair? second) (not (symbol? (car second)))))
+                second
+                (cdr expr)))))
+
     ;; 1. Free Variable Analysis (Memoized O(N) Bottom-Up Pass)
     (define (fv-unbounded expr)
       (cond
         ((not (pair? expr)) '())
         ((hash-table-ref/default (get-free-vars-cache) expr #f) => (lambda (cached) cached))
+        ((not (symbol? (car expr)))
+         (append (fv-unbounded (car expr)) (fv-unbounded (cdr expr))))
         (else
          (let ((tag (car expr)))
            (cond
@@ -48,6 +59,17 @@
               '())
              ((eq? tag 'Var)
               (list (cadr expr)))
+             ((eq? tag 'SetVar)
+              (remove-duplicates (cons (cadr expr) (fv-unbounded (caddr expr)))))
+             ((eq? tag 'Program)
+              (let* ((bindings (ast-program-bindings expr))
+                     (body (ast-program-body expr))
+                     (defined-names (map car bindings))
+                     (bindings-free (append-map (lambda (b) (fv-unbounded (cadr b))) bindings))
+                     (body-free (fv-unbounded body))
+                     (res (remove-duplicates (remove-vars (append bindings-free body-free) defined-names))))
+                (hash-table-set! (get-free-vars-cache) expr res)
+                res))
              ((eq? tag 'Let)
               (let* ((bindings (cadr expr))
                      (body (caddr expr))
@@ -94,7 +116,7 @@
                     (args (caddr expr)))
                 (append (fv-unbounded proc) (append-map fv-unbounded args))))
              ((eq? tag 'Begin)
-              (append-map fv-unbounded (cadr expr)))
+              (append-map fv-unbounded (begin-exprs expr)))
              (else
               (append-map fv-unbounded (cdr expr))))))))
 
@@ -126,7 +148,7 @@
          (max-stack-depth (cadr expr) (- si 8) env))
 
         ((eq? (car expr) 'Begin)
-         (let loop ((es (cadr expr)) (min-depth si))
+         (let loop ((es (begin-exprs expr)) (min-depth si))
            (if (null? es)
                min-depth
                (let ((d (max-stack-depth (car es) si env)))
@@ -324,6 +346,9 @@
                                      (traverse body #t)
                                      (set! current-vars saved-vars)))))
                               
+                              ((eq? tag 'Begin)
+                               (for-each (lambda (child) (traverse child in-lambda?)) (begin-exprs e)))
+
                               (else
                                (for-each (lambda (child) (traverse child in-lambda?)) (cdr e))))))))))
           (traverse expr inside-nested-lambda?)
