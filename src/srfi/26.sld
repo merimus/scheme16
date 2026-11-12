@@ -1,4 +1,6 @@
 (define-library (srfi 26)
   (export cut cute)
-  (import (scheme base))
+  (cond-expand
+    (freestanding)
+    (else (import (scheme base))))
   (include "26.scm"))

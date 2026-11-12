@@ -1,6 +1,8 @@
 (define-library (scheme case-lambda)
   (export case-lambda)
-  (import (scheme base))
+  (cond-expand
+    (freestanding)
+    (else (import (scheme base))))
   (begin
     (define-syntax case-lambda-clause-matches?
       (syntax-rules ()

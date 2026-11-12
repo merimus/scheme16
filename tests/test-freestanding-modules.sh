@@ -234,4 +234,48 @@ fi
 grep -q "S16G_lib__sagos__core__mut__base___2Amut_2Dbase_2A_slot(%rip)" "$TMPDIR/mut_user.s" || { echo "FAIL: mut_user missing direct S16G load"; exit 1; }
 grep -q "S16G_lib__sagos__core__mut__base___2Amut_2Dbase_2A_slot(%rip)" "$TMPDIR/mut_inline_user.s" || { echo "FAIL: mut_inline_user missing direct S16G load"; exit 1; }
 
-echo "  [5/5] All freestanding multi-module & cond-expand checks PASSED!"
+echo "  [6/6] Testing freestanding (scheme case-lambda), (scheme match), (srfi 8/26/143)..."
+S16_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+for sld in scheme/case-lambda.sld scheme/match.sld srfi/8.sld srfi/26.sld srfi/143.sld; do
+  b=$(basename "$sld" .sld)
+  "$COMPILER" --freestanding -L "$S16_ROOT/src" \
+    --compile-lib "$S16_ROOT/src/$sld" -i "$TMPDIR/$b.s16i" -S "$TMPDIR/$b.s"
+  if grep -qE "lib_scheme_base|lib_scheme_inexact|lib_srfi_69" "$TMPDIR/$b.s" "$TMPDIR/$b.s16i"; then
+    echo "FAIL: freestanding $sld leaked scheme_base/inexact/srfi_69!"
+    exit 1
+  fi
+done
+cat > "$TMPDIR/kern/core/use_std.sld" <<'EOF'
+(define-library (sagos core use_std)
+  (export run-std fx-noalloc-test)
+  (import (scheme case-lambda) (scheme match) (srfi 8) (srfi 26) (srfi 143))
+  (begin
+    (define (add a b) (%bin+ a b))
+    (define (mul a b) (%bin* a b))
+    (define (fx-noalloc-test x)
+      (declare (no-alloc))
+      (fx+ (fxand x #xff) (fxarithmetic-shift-right x 8)))
+    (define cl-fn
+      (case-lambda
+        ((a) (%bin+ a 10))
+        ((a b) (%bin+ a b))))
+    (define (match-test p)
+      (match p
+        ((a . b) (%bin+ a b))
+        (42 100)
+        (_ 0)))
+    (define (run-std x)
+      (let* ((f (cut add <> 5))
+             (g (cute mul <> (%bin+ x 1))))
+        (receive (p q) (values (f x) (g 2))
+          (%bin+ (cl-fn p q)
+                 (%bin+ (match-test (cons p q))
+                        (%bin+ (fx-noalloc-test x) (fxsqrt 81)))))))))
+EOF
+"$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" -L "$S16_ROOT/src" \
+  --compile-lib "$TMPDIR/kern/core/use_std.sld" \
+  --use-lib "$TMPDIR/case-lambda.s16i" --use-lib "$TMPDIR/match.s16i" \
+  --use-lib "$TMPDIR/8.s16i" --use-lib "$TMPDIR/26.s16i" --use-lib "$TMPDIR/143.s16i" \
+  -i "$TMPDIR/use_std.s16i" -S "$TMPDIR/use_std.s"
+
+echo "  [6/6] All freestanding multi-module, cond-expand & stdlib checks PASSED!"
