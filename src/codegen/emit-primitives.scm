@@ -1765,7 +1765,8 @@
                           (cond
                             ((= i (string-length args-str))
                              (reverse (cons (string->symbol (substring args-str start i)) acc)))
-                            ((char=? (string-ref args-str i) #\,)
+                            ((or (char=? (string-ref args-str i) #\,)
+                                 (char=? (string-ref args-str i) #\:))
                              (loop (+ i 1) (+ i 1)
                                    (cons (string->symbol (substring args-str start i)) acc)))
                             (else

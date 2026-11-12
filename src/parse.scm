@@ -438,7 +438,7 @@
       (let loop ((ts arg-types) (acc ""))
         (if (null? ts)
             (string->symbol (string-append acc "->" (symbol->string ret-type)))
-            (let ((sep (if (string=? acc "") "" ",")))
+            (let ((sep (if (string=? acc "") "" ":")))
               (loop (cdr ts) (string-append acc sep (symbol->string (car ts))))))))
 
     (define (parse-foreign-call-form datum loc override-dbg)

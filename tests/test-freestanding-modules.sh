@@ -160,4 +160,26 @@ if [ "$OUT_HOST" != "host:237" ]; then
   exit 1
 fi
 
-echo "  [4/4] All freestanding multi-module & cond-expand checks PASSED!"
+echo "  [4/5] Testing cross-module multi-arg define-foreign-leaf inline-def round-trip..."
+cat > "$TMPDIR/kern/core/ffi_leaf.sld" <<'EOF'
+(define-library (sagos core ffi_leaf)
+  (export leaf-add-2 leaf-read-u8)
+  (begin
+    (define-foreign-leaf leaf-add-2 (int int) int "k_dummy_add2")
+    (define (leaf-read-u8 p off)
+      (leaf-add-2 p off))))
+EOF
+cat > "$TMPDIR/kern/core/ffi_caller.sld" <<'EOF'
+(define-library (sagos core ffi_caller)
+  (export call-leaf)
+  (import (sagos core ffi_leaf))
+  (begin
+    (define (call-leaf a b)
+      (leaf-read-u8 a b))))
+EOF
+"$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --compile-lib "$TMPDIR/kern/core/ffi_leaf.sld" -i "$TMPDIR/ffi_leaf.s16i" -S "$TMPDIR/ffi_leaf.s"
+"$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --compile-lib "$TMPDIR/kern/core/ffi_caller.sld" --use-lib "$TMPDIR/ffi_leaf.s16i" -i "$TMPDIR/ffi_caller.s16i" -S "$TMPDIR/ffi_caller.s"
+
+echo "  [5/5] All freestanding multi-module & cond-expand checks PASSED!"
