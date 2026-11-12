@@ -88,6 +88,16 @@
       (ptr-write-u32! buf off #x87654321)
       (assert-true "ptr-read-u32 dynamic" (= (ptr-read-u32 buf off) #x87654321)))
 
+    ;; 5b. Unaligned raw-ptr (4 mod 8 and 2 mod 8) must NOT be treated as heap tag
+    (let ((p4 (ptr+ buf 4))
+          (p2 (ptr+ buf 2)))
+      (ptr-write-u32! p4 0 #x11223344)
+      (assert-true "ptr-read-u32 on 4-mod-8 raw-ptr" (= (ptr-read-u32 p4 0) #x11223344))
+      (ptr-write-u32! p4 4 #x55667788)
+      (assert-true "ptr-read-u32 on 4-mod-8 raw-ptr + 4" (= (ptr-read-u32 p4 4) #x55667788))
+      (ptr-write-u8! p2 0 #xa5)
+      (assert-true "ptr-read-u8 on 2-mod-8 raw-ptr" (= (ptr-read-u8 p2 0) #xa5)))
+
     ;; 6. bytevector compatibility
     (let ((bv (make-bytevector 32 0)))
       (ptr-write-u64! bv 0 #x0123456789abcdef)
