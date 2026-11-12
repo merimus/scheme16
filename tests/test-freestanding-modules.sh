@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+COMPILER="${1:-./build/stage-dev}"
+CC="${CC:-clang-19}"
+
+TMPDIR=$(mktemp -d)
+trap 'rm -rf "$TMPDIR"' EXIT
+
+mkdir -p "$TMPDIR/kern/core" "$TMPDIR/kern/fs"
+
+echo "=== Running Freestanding Multi-Module & cond-expand Tests ($COMPILER) ==="
+
+# Library 1: (sagos core macros) — exports syntax-rules macro generating defs + allocating helper
+cat > "$TMPDIR/kern/core/macros.sld" <<'EOF'
+(define-library (sagos core macros)
+  (export define-flag allocating-helper cross-alloc-wrapper hal-val)
+  (cond-expand
+    (freestanding
+      (begin
+        (define (hal-val) 111)))
+    (else
+      (import (scheme base))
+      (begin
+        (define (hal-val) 222))))
+  (begin
+    (define-syntax define-flag
+      (syntax-rules ()
+        ((define-flag name pred-name bit-idx)
+         (begin
+           (define name bit-idx)
+           (define (pred-name x) (= x name))))))
+    (define (allocating-helper x)
+      (cons x x))
+    (define (cross-alloc-wrapper x)
+      (allocating-helper x))))
+EOF
+
+# Library 2: (sagos fs file-ops) stored as snake_case file_ops.sld to test -L prefix=dir + snake_case fallback + let* + macro defs
+cat > "$TMPDIR/kern/fs/file_ops.sld" <<'EOF'
+(define-library (sagos fs file-ops)
+  (export FLAG_READ flag-read? test-node-size test-node-val compute-with-letstar ok-no-alloc)
+  (import (sagos core macros))
+  (begin
+    (define-flag FLAG_READ flag-read? 7)
+    (define-kernel-struct test-node
+      (val u64))
+    (define (compute-with-letstar FLAG_READ)
+      (let* ((val (+ FLAG_READ 10))
+             (next (+ val (hal-val))))
+        next))
+    (define (ok-no-alloc x)
+      (declare (no-alloc))
+      (+ x FLAG_READ))))
+EOF
+
+# Bad Library 3: declares (no-alloc) and transitively calls cross-alloc-wrapper from (sagos core macros)
+cat > "$TMPDIR/kern/fs/bad_noalloc.sld" <<'EOF'
+(define-library (sagos fs bad-noalloc)
+  (export bad-irq-fn)
+  (import (sagos core macros))
+  (begin
+    (define (bad-irq-fn x)
+      (declare (no-alloc))
+      (cross-alloc-wrapper x))))
+EOF
+
+cat > "$TMPDIR/main_free.scm" <<'EOF'
+(import (sagos core macros) (sagos fs file-ops))
+(define (kmain)
+  (+ (if (flag-read? 7) 1 0)
+     (+ test-node-size
+        (+ (compute-with-letstar 5)
+           (ok-no-alloc 3)))))
+EOF
+
+echo "  [1/4] Testing freestanding separate compilation (-L sagos=..., macro defs, define-kernel-struct, cond-expand freestanding)..."
+"$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --compile-lib "$TMPDIR/kern/core/macros.sld" -i "$TMPDIR/macros.s16i" -S "$TMPDIR/macros.s"
+"$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --compile-lib "$TMPDIR/kern/fs/file_ops.sld" --use-lib "$TMPDIR/macros.s16i" -i "$TMPDIR/file_ops.s16i" -S "$TMPDIR/file_ops.s"
+"$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --use-lib "$TMPDIR/macros.s16i" --use-lib "$TMPDIR/file_ops.s16i" "$TMPDIR/main_free.scm" -S "$TMPDIR/main_free.s"
+
+if grep -q "lib_scheme_base_flush-output-port" "$TMPDIR/macros.s" "$TMPDIR/file_ops.s" "$TMPDIR/main_free.s"; then
+  echo "FAIL: freestanding assembly unexpectedly references lib_scheme_base_flush-output-port!"
+  exit 1
+fi
+if ! grep -q "scheme_module_desc__lib_sagos_fs_file_ops" "$TMPDIR/file_ops.s"; then
+  echo "FAIL: missing module descriptor symbol in file_ops.s"
+  exit 1
+fi
+
+echo "  [2/4] Verifying .s16i invariants metadata and cross-module (no-alloc) hazard rejection..."
+if ! grep -q "(invariants " "$TMPDIR/macros.s16i" || ! grep -q "lib_sagos_core_macros_cross-alloc-wrapper" "$TMPDIR/macros.s16i"; then
+  echo "FAIL: macros.s16i missing transitive allocating invariant for cross-alloc-wrapper"
+  cat "$TMPDIR/macros.s16i"
+  exit 1
+fi
+
+if "$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --compile-lib "$TMPDIR/kern/fs/bad_noalloc.sld" --use-lib "$TMPDIR/macros.s16i" \
+  -i "$TMPDIR/bad.s16i" -S "$TMPDIR/bad.s" >"$TMPDIR/bad.log" 2>&1; then
+  echo "FAIL: expected bad_noalloc.sld to fail cross-module (no-alloc) invariant check!"
+  exit 1
+fi
+if ! grep -q "ALLOCATION HAZARD" "$TMPDIR/bad.log"; then
+  echo "FAIL: expected ALLOCATION HAZARD diagnostic in bad.log, got:"
+  cat "$TMPDIR/bad.log"
+  exit 1
+fi
+
+echo "  [3/4] Testing host-mode cond-expand + linked execution with runtime_standalone.o..."
+cat > "$TMPDIR/main_host.scm" <<'EOF'
+(import (scheme base) (scheme write) (sagos core macros) (sagos fs file-ops))
+(display "host:")
+(write (compute-with-letstar 5))
+(newline)
+EOF
+
+make -s build/runtime_standalone.o build/stdlib/scheme_base.s16i build/stdlib/scheme_write.s16i
+"$COMPILER" -L "sagos=$TMPDIR/kern" --use-stdlib \
+  --compile-lib "$TMPDIR/kern/core/macros.sld" -i "$TMPDIR/macros_h.s16i" -o "$TMPDIR/macros_h.o"
+"$COMPILER" -L "sagos=$TMPDIR/kern" --use-stdlib \
+  --compile-lib "$TMPDIR/kern/fs/file_ops.sld" --use-lib "$TMPDIR/macros_h.s16i" -i "$TMPDIR/file_ops_h.s16i" -o "$TMPDIR/file_ops_h.o"
+"$COMPILER" -L "sagos=$TMPDIR/kern" --use-stdlib \
+  --use-lib "$TMPDIR/macros_h.s16i" --use-lib "$TMPDIR/file_ops_h.s16i" "$TMPDIR/main_host.scm" -o "$TMPDIR/main_host.o"
+
+# Runtime link requires scheme_base.o + scheme_write.o from build/stdlib
+"$CC" -no-pie -rdynamic -pthread build/runtime_standalone.o \
+  build/stdlib/scheme_base.o build/stdlib/scheme_write.o \
+  "$TMPDIR/macros_h.o" "$TMPDIR/file_ops_h.o" "$TMPDIR/main_host.o" -o "$TMPDIR/app_host" -ldl -lm
+
+OUT_HOST=$("$TMPDIR/app_host")
+if [ "$OUT_HOST" != "host:237" ]; then
+  echo "FAIL: expected host:237 (compute-with-letstar 5 => 5+10+222), got '$OUT_HOST'"
+  exit 1
+fi
+
+echo "  [4/4] All freestanding multi-module & cond-expand checks PASSED!"

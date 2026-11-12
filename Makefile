@@ -103,6 +103,8 @@ dev-test: check-thread-safety check-offsets build/stage-dev build/runtime_standa
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-native-assembler.sh
 	@echo "--- Running Separate Compilation (.o + .s16i) Tests ---"
 	CC=$(CC) ./tests/test-separate-compilation.sh ./build/stage-dev
+	@echo "--- Running Freestanding Multi-Module & cond-expand Tests ---"
+	CC=$(CC) ./tests/test-freestanding-modules.sh ./build/stage-dev
 	@echo "--- Running Freestanding Thread Getter Tests ---"
 	COMPILER=./build/stage-dev ./tests/test-freestanding-tls.sh
 	@echo "--- Running Fast / Leaf FFI Tests ---"

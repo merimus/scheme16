@@ -721,7 +721,9 @@
                             (letrec ((eval-feature (lambda (f)
                                                      (cond
                                                        ((symbol? f)
-                                                        (memq f '(scheme16)))
+                                                        (if (compiler-context-freestanding? (current-compiler-context))
+                                                            (memq f '(scheme16 freestanding))
+                                                            (memq f '(scheme16 host))))
                                                        ((and (pair? f) (eq? (car f) 'and))
                                                         (letrec ((all? (lambda (fs)
                                                                          (if (null? fs)
