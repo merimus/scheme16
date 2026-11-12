@@ -14,7 +14,7 @@ echo "=== Running Freestanding Multi-Module & cond-expand Tests ($COMPILER) ==="
 # Library 1: (sagos core macros) — exports syntax-rules macro generating defs + allocating helper
 cat > "$TMPDIR/kern/core/macros.sld" <<'EOF'
 (define-library (sagos core macros)
-  (export define-flag allocating-helper cross-alloc-wrapper hal-val)
+  (export define-flag allocating-helper cross-alloc-wrapper hal-val k+ k=)
   (cond-expand
     (freestanding
       (begin
@@ -24,12 +24,14 @@ cat > "$TMPDIR/kern/core/macros.sld" <<'EOF'
       (begin
         (define (hal-val) 222))))
   (begin
+    (define (k+ a b) (%bin+ a b))
+    (define (k= a b) (%bin= a b))
     (define-syntax define-flag
       (syntax-rules ()
         ((define-flag name pred-name bit-idx)
          (begin
            (define name bit-idx)
-           (define (pred-name x) (= x name))))))
+           (define (pred-name x) (k= x name))))))
     (define (allocating-helper x)
       (cons x x))
     (define (cross-alloc-wrapper x)
@@ -46,12 +48,12 @@ cat > "$TMPDIR/kern/fs/file_ops.sld" <<'EOF'
     (define-kernel-struct test-node
       (val u64))
     (define (compute-with-letstar FLAG_READ)
-      (let* ((val (+ FLAG_READ 10))
-             (next (+ val (hal-val))))
+      (let* ((val (k+ FLAG_READ 10))
+             (next (k+ val (hal-val))))
         next))
     (define (ok-no-alloc x)
       (declare (no-alloc))
-      (+ x FLAG_READ))))
+      (k+ x FLAG_READ))))
 EOF
 
 # Bad Library 3: declares (no-alloc) and transitively calls cross-alloc-wrapper from (sagos core macros)
@@ -68,10 +70,10 @@ EOF
 cat > "$TMPDIR/main_free.scm" <<'EOF'
 (import (sagos core macros) (sagos fs file-ops))
 (define (kmain)
-  (+ (if (flag-read? 7) 1 0)
-     (+ test-node-size
-        (+ (compute-with-letstar 5)
-           (ok-no-alloc 3)))))
+  (k+ (if (flag-read? 7) 1 0)
+      (k+ test-node-size
+          (k+ (compute-with-letstar 5)
+              (ok-no-alloc 3)))))
 EOF
 
 echo "  [1/4] Testing freestanding separate compilation (-L sagos=..., macro defs, define-kernel-struct, cond-expand freestanding)..."
@@ -107,6 +109,27 @@ fi
 if ! grep -q "ALLOCATION HAZARD" "$TMPDIR/bad.log"; then
   echo "FAIL: expected ALLOCATION HAZARD diagnostic in bad.log, got:"
   cat "$TMPDIR/bad.log"
+  exit 1
+fi
+
+cat > "$TMPDIR/kern/fs/bad_unbound.sld" <<'EOF'
+(define-library (sagos fs bad-unbound)
+  (export call-unbound)
+  (import (sagos core macros))
+  (begin
+    (define (call-unbound x)
+      (k+ x (nonexistent-fn x)))))
+EOF
+
+if "$COMPILER" --freestanding -L "sagos=$TMPDIR/kern" \
+  --compile-lib "$TMPDIR/kern/fs/bad_unbound.sld" --use-lib "$TMPDIR/macros.s16i" \
+  -i "$TMPDIR/bad_unbound.s16i" -S "$TMPDIR/bad_unbound.s" >"$TMPDIR/bad_unbound.log" 2>&1; then
+  echo "FAIL: expected bad_unbound.sld with imports to fail on unbound global!"
+  exit 1
+fi
+if ! grep -q "Unbound global variable in freestanding mode" "$TMPDIR/bad_unbound.log"; then
+  echo "FAIL: expected Unbound global diagnostic in bad_unbound.log, got:"
+  cat "$TMPDIR/bad_unbound.log"
   exit 1
 fi
 

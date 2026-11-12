@@ -404,10 +404,27 @@
                 acc))
           '()))
 
+    (define (sym-has-imported-prefix? sym imported-prefixes)
+      (if (null? imported-prefixes)
+          #f
+          (let ((s (symbol->string sym)))
+            (or (let loop ((imps imported-prefixes))
+                  (if (null? imps)
+                      #f
+                      (let* ((imp-str (symbol->string (car imps)))
+                             (p (string-append imp-str "_"))
+                             (plen (string-length p)))
+                        (if (and (>= (string-length s) plen)
+                                 (string=? (substring s 0 plen) p))
+                            #t
+                            (loop (cdr imps))))))
+                (and (memq 'lib_scheme_base imported-prefixes)
+                     (memq sym '(+ - * = < > <= >= string-append append list->vector char->integer char? integer->char string-ref-int string-set-int! error collect-garbage file-exists? delete-file)))))))
+
     (define (register-unbound-global-or-error! sym ctx)
       (if (and ctx
                (codegen-context-freestanding? ctx)
-               (null? (codegen-context-imported-prefixes-val ctx)))
+               (not (sym-has-imported-prefix? sym (codegen-context-imported-prefixes-val ctx))))
           (error "Unbound global variable in freestanding mode" sym)
           (register-global-variable! sym ctx)))
 
@@ -1353,7 +1370,7 @@
                                 (else
                                  (error "expr->lir: SetVar: unsupported binding type" (list 'b b 'cadr (cadr b) 'cdar (cdar b)))))
                               (list '(movq (imm 79) %rax))))
-                    (let ((slot-lbl (register-global-variable! sym ctx)))
+                    (let ((slot-lbl (register-unbound-global-or-error! sym ctx)))
                       (append (expr->lir val env si ctx #f)
                               (list (list 'comment (string-append "write global var '" (symbol->string sym) "'"))
                                     (list 'movq '%rax (list 'offset (string-append (symbol->string slot-lbl) "_slot") '%rip))

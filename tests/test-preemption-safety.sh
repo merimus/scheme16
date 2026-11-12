@@ -175,8 +175,8 @@ cat << 'EOF' > "$OUT_DIR/test_clean_noalloc.scm"
 (define (sum-loop n err?)
   (declare (no-alloc))
   (let loop ((i 0) (acc 0))
-    (if (< i n)
-        (loop (+ i 1) (+ acc i))
+    (if (%bin< i n)
+        (loop (%bin+ i 1) (%bin+ acc i))
         (if err?
             (allow-alloc (make-pair-slow acc))
             acc))))
