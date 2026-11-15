@@ -443,10 +443,43 @@
         ;; Default: 1-to-1 mapping for low level instructions
         (else (list insn))))
 
+    (define sse-mnemonics
+      '(movsd addsd subsd mulsd divsd sqrtsd ucomisd cvtsi2sdq cvttsd2siq movapd movups movdqa movdqu xorpd pxor))
+
+    (define (str-contains-xmm? s)
+      (let ((n (string-length s)))
+        (let loop ((i 0))
+          (cond
+            ((> (+ i 4) n) #f)
+            ((and (char=? (string-ref s i) #\%)
+                  (char=? (string-ref s (+ i 1)) #\x)
+                  (char=? (string-ref s (+ i 2)) #\m)
+                  (char=? (string-ref s (+ i 3)) #\m))
+             #t)
+            (else (loop (+ i 1)))))))
+
+    (define (operand-uses-xmm? x)
+      (cond
+        ((symbol? x) (str-contains-xmm? (symbol->string x)))
+        ((string? x) (str-contains-xmm? x))
+        ((pair? x) (or (operand-uses-xmm? (car x)) (operand-uses-xmm? (cdr x))))
+        (else #f)))
+
+    (define (assert-no-simd-insn! insn)
+      (when (pair? insn)
+        (let ((op (car insn)))
+          (when (or (memq op sse-mnemonics)
+                    (and (not (eq? op 'comment))
+                         (operand-uses-xmm? (cdr insn))))
+            (error "--no-simd: SSE/XMM instruction forbidden in kernel build" insn)))))
+
     (define (expand-lir-pseudo-insns instructions ctx)
-      (lir-flat-map (lambda (insn)
-                      (lir->assembly-insn insn ctx))
-                    instructions))
+      (let ((expanded (lir-flat-map (lambda (insn)
+                                      (lir->assembly-insn insn ctx))
+                                    instructions)))
+        (when (and ctx (codegen-context-no-simd? ctx))
+          (for-each assert-no-simd-insn! expanded))
+        expanded))
 
     (define lir->assembly expand-lir-pseudo-insns)
 

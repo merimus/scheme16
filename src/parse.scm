@@ -225,6 +225,9 @@
         (cpu-write-cr3! 1 CpuWriteCr3)
         (cpu-invlpg! 1 CpuInvlpg)
         (cpu-rdmsr 1 CpuRdmsr)
+        (cpu-rdtsc 0 CpuRdtsc)
+        (ptr-read-rbp 0 PtrReadRbp)
+        (raw-zero-page! 1 RawZeroPage)
         (inline-asm 1 InlineAsm)
         (ptr-null? 1 PtrNullP)
         (ptr->fixnum 1 PtrToFixnum)
@@ -299,7 +302,11 @@
         (u64<=? 2 PtrLeP)
         (u64>? 2 PtrGtP)
         (u64>=? 2 PtrGeP)
+        (raw-copy-page! 2 RawCopyPage)
         ;; 3-arity forms
+        (raw-memcpy! 3 RawMemcpy)
+        (raw-memset! 3 RawMemset)
+        (raw-memmove! 3 RawMemmove)
         (%bytevector-slice->string 3 BytevectorSliceToString)
         (%heap-set! 3 HeapSet)
         (%bignum-set! 3 BignumSet)
@@ -511,65 +518,27 @@
           (else
            (error 'parse_atomic-cas!_expects_3_or_4_args datum)))))
 
-    (define (parse-ptr-read-u64-form datum loc override-dbg)
-      (let ((len (length datum)))
-        (cond
-          ((= len 2)
-           (list 'PtrReadU64 (parse (cadr datum) loc) (list 'Int 0)))
-          ((= len 3)
-           (list 'PtrReadU64 (parse (cadr datum) loc) (parse (caddr datum) loc)))
-          (else
-           (error 'parse_ptr-read-u64_expects_1_or_2_args datum)))))
+    (define (make-ptr-read-parser tag err-sym)
+      (lambda (datum loc override-dbg)
+        (let ((len (length datum)))
+          (cond
+            ((= len 2)
+             (list tag (parse (cadr datum) loc) (list 'Int 0)))
+            ((= len 3)
+             (list tag (parse (cadr datum) loc) (parse (caddr datum) loc)))
+            (else
+             (error err-sym datum))))))
 
-    (define (parse-ptr-write-u64-form datum loc override-dbg)
-      (let ((len (length datum)))
-        (cond
-          ((= len 3)
-           (list 'PtrWriteU64 (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc)))
-          ((= len 4)
-           (list 'PtrWriteU64 (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
-          (else
-           (error 'parse_ptr-write-u64!_expects_2_or_3_args datum)))))
-
-    (define (parse-ptr-read-u8-form datum loc override-dbg)
-      (let ((len (length datum)))
-        (cond
-          ((= len 2)
-           (list 'PtrReadU8 (parse (cadr datum) loc) (list 'Int 0)))
-          ((= len 3)
-           (list 'PtrReadU8 (parse (cadr datum) loc) (parse (caddr datum) loc)))
-          (else
-           (error 'parse_ptr-read-u8_expects_1_or_2_args datum)))))
-
-    (define (parse-ptr-write-u8-form datum loc override-dbg)
-      (let ((len (length datum)))
-        (cond
-          ((= len 3)
-           (list 'PtrWriteU8 (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc)))
-          ((= len 4)
-           (list 'PtrWriteU8 (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
-          (else
-           (error 'parse_ptr-write-u8!_expects_2_or_3_args datum)))))
-
-    (define (parse-ptr-read-u32-form datum loc override-dbg)
-      (let ((len (length datum)))
-        (cond
-          ((= len 2)
-           (list 'PtrReadU32 (parse (cadr datum) loc) (list 'Int 0)))
-          ((= len 3)
-           (list 'PtrReadU32 (parse (cadr datum) loc) (parse (caddr datum) loc)))
-          (else
-           (error 'parse_ptr-read-u32_expects_1_or_2_args datum)))))
-
-    (define (parse-ptr-write-u32-form datum loc override-dbg)
-      (let ((len (length datum)))
-        (cond
-          ((= len 3)
-           (list 'PtrWriteU32 (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc)))
-          ((= len 4)
-           (list 'PtrWriteU32 (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
-          (else
-           (error 'parse_ptr-write-u32!_expects_2_or_3_args datum)))))
+    (define (make-ptr-write-parser tag err-sym)
+      (lambda (datum loc override-dbg)
+        (let ((len (length datum)))
+          (cond
+            ((= len 3)
+             (list tag (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc)))
+            ((= len 4)
+             (list tag (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
+            (else
+             (error err-sym datum))))))
 
     (define (parse-declare-form datum loc override-dbg)
       (if (>= (length datum) 3)
@@ -628,12 +597,27 @@
                         (cons 'atomic-store! parse-atomic-store-form)
                         (cons 'atomic-fetch-add! parse-atomic-fetch-add-form)
                         (cons 'atomic-cas! parse-atomic-cas-form)
-                        (cons 'ptr-read-u64 parse-ptr-read-u64-form)
-                        (cons 'ptr-write-u64! parse-ptr-write-u64-form)
-                        (cons 'ptr-read-u8 parse-ptr-read-u8-form)
-                        (cons 'ptr-write-u8! parse-ptr-write-u8-form)
-                        (cons 'ptr-read-u32 parse-ptr-read-u32-form)
-                        (cons 'ptr-write-u32! parse-ptr-write-u32-form)))
+                        (cons 'ptr-read-u64 (make-ptr-read-parser 'PtrReadU64 'parse_ptr-read-u64_expects_1_or_2_args))
+                        (cons 'ptr-write-u64! (make-ptr-write-parser 'PtrWriteU64 'parse_ptr-write-u64!_expects_2_or_3_args))
+                        (cons 'ptr-read-u8 (make-ptr-read-parser 'PtrReadU8 'parse_ptr-read-u8_expects_1_or_2_args))
+                        (cons 'ptr-write-u8! (make-ptr-write-parser 'PtrWriteU8 'parse_ptr-write-u8!_expects_2_or_3_args))
+                        (cons 'ptr-read-u16 (make-ptr-read-parser 'PtrReadU16 'parse_ptr-read-u16_expects_1_or_2_args))
+                        (cons 'ptr-write-u16! (make-ptr-write-parser 'PtrWriteU16 'parse_ptr-write-u16!_expects_2_or_3_args))
+                        (cons 'ptr-read-u32 (make-ptr-read-parser 'PtrReadU32 'parse_ptr-read-u32_expects_1_or_2_args))
+                        (cons 'ptr-write-u32! (make-ptr-write-parser 'PtrWriteU32 'parse_ptr-write-u32!_expects_2_or_3_args))
+                        (cons 'ptr-read-s8 (make-ptr-read-parser 'PtrReadS8 'parse_ptr-read-s8_expects_1_or_2_args))
+                        (cons 'ptr-read-s16 (make-ptr-read-parser 'PtrReadS16 'parse_ptr-read-s16_expects_1_or_2_args))
+                        (cons 'ptr-read-s32 (make-ptr-read-parser 'PtrReadS32 'parse_ptr-read-s32_expects_1_or_2_args))
+                        (cons 'raw-ptr-read-u64 (make-ptr-read-parser 'RawPtrReadU64 'parse_raw-ptr-read-u64_expects_1_or_2_args))
+                        (cons 'raw-ptr-write-u64! (make-ptr-write-parser 'RawPtrWriteU64 'parse_raw-ptr-write-u64!_expects_2_or_3_args))
+                        (cons 'raw-ptr-read-u8 (make-ptr-read-parser 'RawPtrReadU8 'parse_raw-ptr-read-u8_expects_1_or_2_args))
+                        (cons 'raw-ptr-write-u8! (make-ptr-write-parser 'RawPtrWriteU8 'parse_raw-ptr-write-u8!_expects_2_or_3_args))
+                        (cons 'raw-ptr-read-u16 (make-ptr-read-parser 'RawPtrReadU16 'parse_raw-ptr-read-u16_expects_1_or_2_args))
+                        (cons 'raw-ptr-write-u16! (make-ptr-write-parser 'RawPtrWriteU16 'parse_raw-ptr-write-u16!_expects_2_or_3_args))
+                        (cons 'raw-ptr-read-u32 (make-ptr-read-parser 'RawPtrReadU32 'parse_raw-ptr-read-u32_expects_1_or_2_args))
+                        (cons 'raw-ptr-write-u32! (make-ptr-write-parser 'RawPtrWriteU32 'parse_raw-ptr-write-u32!_expects_2_or_3_args))
+                        (cons 'raw-ptr-read-s8 (make-ptr-read-parser 'RawPtrReadS8 'parse_raw-ptr-read-s8_expects_1_or_2_args))
+                        (cons 'raw-ptr-read-s16 (make-ptr-read-parser 'RawPtrReadS16 'parse_raw-ptr-read-s16_expects_1_or_2_args))))
         ht))
 
     (define (parse datum . opt-args)

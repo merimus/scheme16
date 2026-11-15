@@ -44,7 +44,9 @@
           get-proc-c-export
           record-compiler-warning!
           compiler-context-freestanding?
-          set-compiler-context-freestanding?!)
+          set-compiler-context-freestanding?!
+          compiler-context-no-simd?
+          set-compiler-context-no-simd?!)
   (import (scheme base)
           (srfi 69))
   (begin
@@ -64,7 +66,8 @@
         call-sites
         declarations
         warnings
-        freestanding?)
+        freestanding?
+        no-simd?)
       compiler-context?
       (macro-env compiler-context-macro-env set-compiler-context-macro-env!)
       (hygiene-counter compiler-context-hygiene-counter set-compiler-context-hygiene-counter!)
@@ -80,7 +83,8 @@
       (call-sites compiler-context-call-sites set-compiler-context-call-sites!)
       (declarations compiler-context-declarations set-compiler-context-declarations!)
       (warnings compiler-context-warnings set-compiler-context-warnings!)
-      (freestanding? compiler-context-freestanding? set-compiler-context-freestanding?!))
+      (freestanding? compiler-context-freestanding? set-compiler-context-freestanding?!)
+      (no-simd? compiler-context-no-simd? set-compiler-context-no-simd?!))
 
     (define (make-compiler-context)
       (%make-compiler-context
@@ -98,6 +102,7 @@
         '()
         (make-hash-table eq?)
         '()
+        #f
         #f))
 
     (define (reset-compiler-context! ctx)
@@ -116,6 +121,7 @@
       (set-compiler-context-declarations! ctx (make-hash-table eq?))
       (set-compiler-context-warnings! ctx '())
       (set-compiler-context-freestanding?! ctx #f)
+      (set-compiler-context-no-simd?! ctx #f)
       ctx)
 
     (define (declare-proc! name tag)

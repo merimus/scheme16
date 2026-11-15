@@ -41,4 +41,39 @@ if echo "$CALL_RET" | grep -q "salq \$3"; then
 fi
 
 echo "  PASS: raw-ptr returns and arguments are unboxed (zero shifts)"
+
+echo "[5/5] Testing --no-simd freestanding & rejection of XMM/SSE..."
+cat > /tmp/test_no_simd_ok.scm <<'EOF'
+(define (ktest p n)
+  (raw-memset! p 0 n)
+  (let ((t (cpu-rdtsc))
+        (v (raw-ptr-read-u64 p 0)))
+    (ptr->fixnum (u64+ t v))))
+(ktest (fixnum->ptr 4096) 64)
+EOF
+$COMPILER --freestanding --no-simd --freestanding-thread-getter=%gs:24 /tmp/test_no_simd_ok.scm > build/test-raw-ptr-nosimd.s
+if grep -q "%xmm" build/test-raw-ptr-nosimd.s; then
+    rm -f /tmp/test_no_simd_ok.scm
+    echo "FAIL: --no-simd generated %xmm instructions in .s output"
+    exit 1
+fi
+$COMPILER --freestanding --no-simd --freestanding-thread-getter=%gs:24 --emit-obj build/test-raw-ptr-nosimd.o /tmp/test_no_simd_ok.scm
+if objdump -d build/test-raw-ptr-nosimd.o | grep -q "xmm"; then
+    rm -f /tmp/test_no_simd_ok.scm
+    echo "FAIL: --no-simd generated xmm instructions in .o output"
+    exit 1
+fi
+rm -f /tmp/test_no_simd_ok.scm
+cat > /tmp/test_no_simd_fail.scm <<'EOF'
+(import (scheme base))
+(define (f x) (+ x 1.5))
+(f 2.0)
+EOF
+if $COMPILER --no-simd /tmp/test_no_simd_fail.scm > /dev/null 2>&1; then
+    rm -f /tmp/test_no_simd_fail.scm
+    echo "FAIL: --no-simd allowed flonum XMM emission"
+    exit 1
+fi
+rm -f /tmp/test_no_simd_fail.scm
+echo "  PASS: --no-simd prevents and rejects SSE/XMM code generation"
 echo "=== All Native 64-Bit Unboxed Word / Pointer Tests Passed! ==="

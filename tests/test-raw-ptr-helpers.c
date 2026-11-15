@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint8_t test_buffer[1024] __attribute__((aligned(64)));
+static uint8_t test_buffer[16384] __attribute__((aligned(4096)));
 
 uint64_t k_get_kernel_base(void) {
     // A 64-bit kernel address where upper bits are set (sign-extended / non-fixnum)

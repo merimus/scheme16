@@ -58,6 +58,8 @@
           codegen-context-set-freestanding!
           codegen-context-freestanding-thread-getter
           codegen-context-set-freestanding-thread-getter!
+          codegen-context-no-simd?
+          codegen-context-set-no-simd!
           parse-freestanding-thread-getter
           get-allocation-site-id
           get-file-id)
@@ -155,7 +157,7 @@
           (list '())
           (list #f)
           (list initial-files)
-          (vector #f '() '() #f #f))))
+          (vector #f '() '() #f #f #f))))
 
     (define (derive-lambda-codegen-context ctx frame-size-box current-proc-val new-parent-cell)
       (make-codegen-context
@@ -218,6 +220,14 @@
     (define (codegen-context-set-freestanding-thread-getter! ctx val)
       (if (> (vector-length (codegen-context-module-info ctx)) 4)
           (vector-set! (codegen-context-module-info ctx) 4 (if (string? val) (parse-freestanding-thread-getter val) val))
+          #f))
+    (define (codegen-context-no-simd? ctx)
+      (if (> (vector-length (codegen-context-module-info ctx)) 5)
+          (and (vector-ref (codegen-context-module-info ctx) 5) #t)
+          #f))
+    (define (codegen-context-set-no-simd! ctx val)
+      (if (> (vector-length (codegen-context-module-info ctx)) 5)
+          (vector-set! (codegen-context-module-info ctx) 5 (and val #t))
           #f))
     (define (codegen-context-separate-mode? ctx)
       (or (and (codegen-context-module-prefix-val ctx) #t)

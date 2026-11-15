@@ -21,7 +21,7 @@
         sys-condvar-make trigger-stackmap-dump halt
         cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
         cpu-cli! cpu-sti! cpu-read-flags cpu-flags cpu-interrupts-enabled?
-        cpu-read-cr2 cpu-read-cr3 cpu-swapgs!
+        cpu-read-cr2 cpu-read-cr3 cpu-swapgs! cpu-rdtsc ptr-read-rbp
         ptr-null))
 
     (define prims-arity-1
@@ -38,7 +38,7 @@
         call/dc call-with-downward-continuation %primitive-call/dc list->vector inb inw inl
         cpu-write-cr3! cpu-invlpg! cpu-rdmsr inline-asm
         ptr-null? ptr->fixnum fixnum->ptr object->raw-ptr raw-ptr->object u64-not c-pointer->raw-ptr
-        cpu-restore-flags!))
+        cpu-restore-flags! raw-zero-page!))
 
     (define prims-arity-2
       '(%bin+ %bin- %bin* %bin= %bin< %bin> %bin<= %bin>= cons eq? set-car! set-cdr!
@@ -47,13 +47,19 @@
         %string-append %bignum-make %bignum-ref %heap-ref %atan2 %and %or %xor
         %ashift sys-condvar-wait! with-exception-handler outb outw outl atomic-load cpu-wrmsr!
         ptr+ ptr- ptr-diff u64+ u64- u64* u64-and u64-or u64-xor u64-shift-left u64-shift-right
-        ptr=? ptr<? ptr<=? ptr>? ptr>=? u64=? u64<? u64<=? u64>? u64>=? ptr-read-u64 ptr-read-u8 ptr-read-u32
+        ptr=? ptr<? ptr<=? ptr>? ptr>=? u64=? u64<? u64<=? u64>? u64>=?
+        ptr-read-u64 ptr-read-u8 ptr-read-u16 ptr-read-u32
+        ptr-read-s8 ptr-read-s16 ptr-read-s32
+        raw-ptr-read-u64 raw-ptr-read-u8 raw-ptr-read-u16 raw-ptr-read-u32
+        raw-ptr-read-s8 raw-ptr-read-s16 raw-copy-page!
         %declare))
 
     (define prims-arity-3
       '(vector-set! bytevector-u8-set! %heap-set! string-set-int! %bytevector-slice->string
         %bignum-set! sys-open atomic-store! atomic-fetch-add!
-        ptr-write-u64! ptr-write-u8! ptr-write-u32!))
+        ptr-write-u64! ptr-write-u8! ptr-write-u16! ptr-write-u32!
+        raw-ptr-write-u64! raw-ptr-write-u8! raw-ptr-write-u16! raw-ptr-write-u32!
+        raw-memcpy! raw-memset! raw-memmove!))
 
     (define prims-arity-4
       '(sys-read sys-write atomic-cas!))
@@ -139,7 +145,7 @@
         sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
         sys-set-active-winds! define-foreign define-foreign-leaf define-kernel-struct %foreign-call %foreign-call-leaf outb inb halt
-        inw inl outw outl cpu-read-cr2 cpu-read-cr3 cpu-write-cr3! cpu-invlpg! cpu-swapgs! cpu-rdmsr cpu-wrmsr! inline-asm
+        inw inl outw outl cpu-read-cr2 cpu-read-cr3 cpu-write-cr3! cpu-invlpg! cpu-swapgs! cpu-rdmsr cpu-wrmsr! cpu-rdtsc ptr-read-rbp inline-asm
         cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
         cpu-cli! cpu-sti! cpu-read-flags cpu-flags cpu-interrupts-enabled? cpu-restore-flags!
         %declare declare export-c-symbol define-c-export critical-section without-preemption with-interrupts-disabled with-spinlock with-spinlock-irqsave
@@ -148,7 +154,11 @@
         ptr-null ptr-null? ptr->fixnum fixnum->ptr object->raw-ptr raw-ptr->object u64-not c-pointer->raw-ptr
         ptr+ ptr- ptr-diff u64+ u64- u64* u64-and u64-or u64-xor u64-shift-left u64-shift-right
         ptr=? ptr<? ptr<=? ptr>? ptr>=? u64=? u64<? u64<=? u64>? u64>=?
-        ptr-read-u64 ptr-read-u8 ptr-read-u32 ptr-write-u64! ptr-write-u8! ptr-write-u32!))
+        ptr-read-u64 ptr-read-u8 ptr-read-u16 ptr-read-u32 ptr-read-s8 ptr-read-s16 ptr-read-s32
+        ptr-write-u64! ptr-write-u8! ptr-write-u16! ptr-write-u32!
+        raw-ptr-read-u64 raw-ptr-read-u8 raw-ptr-read-u16 raw-ptr-read-u32 raw-ptr-read-s8 raw-ptr-read-s16
+        raw-ptr-write-u64! raw-ptr-write-u8! raw-ptr-write-u16! raw-ptr-write-u32!
+        raw-memcpy! raw-memset! raw-memmove! raw-zero-page! raw-copy-page!))
 
     (define (library-primitive? sym)
       (if (memq sym library-primitives-list) #t #f))
