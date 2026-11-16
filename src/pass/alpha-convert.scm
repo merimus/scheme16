@@ -80,7 +80,7 @@
           (make-ast-begin
            (map (lambda (e) (alpha-convert e rename-map)) (ast-begin-exprs ast))))
          ((eq? tag 'JoinLabel)
-          (let* ((lbl (cadr ast))
+          (let* ((lbl (gensym))
                  (params (caddr ast))
                  (body (cadddr ast))
                  (new-params (map (lambda (p) (cons p (gensym p))) params))
