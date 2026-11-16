@@ -97,4 +97,114 @@ if ! grep -q "movq current_thread_descriptor(%rip), %r11" build/test-default-fs.
 fi
 echo "  PASS: Default freestanding mode emits 'movq current_thread_descriptor(%rip), %r11'"
 
+# 7. Per-CPU gc_pending, in_c_runtime, and Join-Point GC Polling
+echo "[7/7] Testing --freestanding-gc-pending, --freestanding-in-c-runtime, and Join-Point GC Polling..."
+cat > build/test-gc-poll-fs.scm << 'EOF'
+(import (scheme base) (srfi 143))
+(define (ext-call x)
+  (%foreign-call "c_helper" (int) int x))
+(define (loop-with-gc n)
+  (let loop ((i 0))
+    (if (fx<? i n)
+        (loop (fx+ i 1))
+        i)))
+(define (loop-noalloc n)
+  (declare (no-alloc) (no-preempt))
+  (let loop ((i 0))
+    (if (fx<? i n)
+        (loop (fx+ i 1))
+        i)))
+(ext-call (loop-with-gc 5))
+(ext-call (loop-noalloc 5))
+EOF
+
+$COMPILER --freestanding --no-simd \
+    --freestanding-thread-getter="%gs:24" \
+    --freestanding-gc-pending="%gs:56" \
+    --freestanding-in-c-runtime="%gs:60" \
+    build/test-gc-poll-fs.scm > build/test-gc-poll-fs.s
+
+if ! grep -q "cmpl \$0, %gs:56" build/test-gc-poll-fs.s; then
+    echo "FAIL: expected 'cmpl \$0, %gs:56' in build/test-gc-poll-fs.s"
+    exit 1
+fi
+if ! grep -q "movl \$1, %gs:60" build/test-gc-poll-fs.s || ! grep -q "movl \$0, %gs:60" build/test-gc-poll-fs.s; then
+    echo "FAIL: expected movl \$1/\$0, %gs:60 in build/test-gc-poll-fs.s"
+    exit 1
+fi
+if grep -q "gc_pending(%rip)\|in_c_runtime(%rip)" build/test-gc-poll-fs.s; then
+    echo "FAIL: unexpected legacy rip-relative gc_pending/in_c_runtime in build/test-gc-poll-fs.s"
+    exit 1
+fi
+# At least 4 checks in -S: main + ext-call + loop-with-gc prologue + loop-with-gc join-point (loop-noalloc excluded)
+gc_chk_count=$(grep -c "cmpl \$0, %gs:56" build/test-gc-poll-fs.s || true)
+if [ "$gc_chk_count" -lt 4 ]; then
+    echo "FAIL: expected join-point gc check (>=4 checks total, got $gc_chk_count)"
+    exit 1
+fi
+# Verify no-alloc helper skips join-point and prologue GC check by compiling isolated --compile-lib modules
+cat > build/test-noalloc-loop.sld << 'EOF'
+(define-library (test noalloc)
+  (export spin-noalloc)
+  (begin
+    (define (spin-noalloc n)
+      (declare (no-alloc) (no-preempt))
+      (let loop ((i n))
+        (if (eq? i 0)
+            0
+            (loop 0))))))
+EOF
+cat > build/test-gc-loop.sld << 'EOF'
+(define-library (test gcloop)
+  (export spin-gc)
+  (begin
+    (define (spin-gc n)
+      (let loop ((i n))
+        (if (eq? i 0)
+            0
+            (loop 0))))))
+EOF
+$COMPILER --freestanding --no-simd --freestanding-thread-getter="%gs:24" --freestanding-gc-pending="%gs:56" \
+    --compile-lib build/test-noalloc-loop.sld -i build/test-noalloc-loop.s16i -S build/test-noalloc-loop.s
+$COMPILER --freestanding --no-simd --freestanding-thread-getter="%gs:24" --freestanding-gc-pending="%gs:56" \
+    --compile-lib build/test-gc-loop.sld -i build/test-gc-loop.s16i -S build/test-gc-loop.s
+noalloc_chk_count=$(grep -c "cmpl \$0, %gs:56" build/test-noalloc-loop.s || true)
+gcloop_chk_count=$(grep -c "cmpl \$0, %gs:56" build/test-gc-loop.s || true)
+if [ "$noalloc_chk_count" -ne 0 ]; then
+    echo "FAIL: expected 0 GC checks for pure no-alloc library, got $noalloc_chk_count"
+    exit 1
+fi
+if [ "$gcloop_chk_count" -lt 2 ]; then
+    echo "FAIL: expected proc + join-point GC checks (>=2) for normal loop library, got $gcloop_chk_count"
+    exit 1
+fi
+echo "  PASS: --freestanding-gc-pending=%gs:56, --freestanding-in-c-runtime=%gs:60, and join-point gating verified in -S"
+
+$COMPILER --freestanding --no-simd \
+    --freestanding-thread-getter="%gs:24" \
+    --freestanding-gc-pending="%gs:56" \
+    --freestanding-in-c-runtime="%gs:60" \
+    build/test-gc-poll-fs.scm -o build/test-gc-poll-fs.o
+if ! objdump -d build/test-gc-poll-fs.o | grep -q "cmpl   \$0x0,%gs:0x38"; then
+    echo "FAIL: expected cmpl \$0x0,%gs:0x38 in ELF64 object"
+    exit 1
+fi
+if ! objdump -d build/test-gc-poll-fs.o | grep -q "movl   \$0x1,%gs:0x3c"; then
+    echo "FAIL: expected movl \$0x1,%gs:0x3c in ELF64 object"
+    exit 1
+fi
+if objdump -r build/test-gc-poll-fs.o | grep -E "(^|[[:space:]])(gc_pending|in_c_runtime)([^a-zA-Z0-9_]|$)"; then
+    echo "FAIL: unexpected reloc for legacy gc_pending/in_c_runtime in ELF64 object"
+    exit 1
+fi
+echo "  PASS: ELF64 direct encoder matches segment-relative gc_pending & in_c_runtime"
+
+SCHEME16_FREESTANDING_GC_PENDING="%gs:56" SCHEME16_FREESTANDING_IN_C_RUNTIME="%gs:60" \
+    $COMPILER --freestanding --freestanding-thread-getter="%gs:24" build/test-gc-poll-fs.scm > build/test-gc-poll-env.s
+if ! grep -q "cmpl \$0, %gs:56" build/test-gc-poll-env.s || ! grep -q "movl \$1, %gs:60" build/test-gc-poll-env.s; then
+    echo "FAIL: SCHEME16_FREESTANDING_* env vars not honored"
+    exit 1
+fi
+echo "  PASS: SCHEME16_FREESTANDING_GC_PENDING / IN_C_RUNTIME env vars honored"
+
 echo "=== All Freestanding Thread Getter Tests Passed! ==="

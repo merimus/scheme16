@@ -74,6 +74,8 @@
                                #f))
              (opt-imported-raw-fns (let ((tail (if (> (length opt-args) 8) (list-ref opt-args 8) '())))
                                      (if (list? tail) tail '())))
+             (opt-gc-pending (if (> (length opt-args) 9) (list-ref opt-args 9) #f))
+             (opt-in-c-runtime (if (> (length opt-args) 10) (list-ref opt-args 10) #f))
              (main-depth (quotient (- 0 (max-stack-depth ast 0 '())) 8))
              (main-word-count (let ((w (max 4 (+ 2 main-depth))))
                                 (if (= (remainder w 2) 0) w (+ w 1))))
@@ -84,6 +86,10 @@
                   (codegen-context-set-freestanding! ctx opt-freestanding?)
                   (when opt-thread-getter
                     (codegen-context-set-freestanding-thread-getter! ctx opt-thread-getter))
+                  (when opt-gc-pending
+                    (codegen-context-set-freestanding-gc-pending! ctx opt-gc-pending))
+                  (when opt-in-c-runtime
+                    (codegen-context-set-freestanding-in-c-runtime! ctx opt-in-c-runtime))
                   (codegen-context-set-no-simd! ctx opt-no-simd?)
                   (codegen-context-set-imported-raw-fns! ctx opt-imported-raw-fns)))
              (reserved-callee-regs

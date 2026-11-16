@@ -92,25 +92,53 @@
 
     (define (lir-check-gc-pend ctx)
       (if (and ctx (codegen-context-freestanding? ctx))
-          '((raw "    cmpl $0, gc_pending(%rip)\n"))
+          (let ((spec (codegen-context-freestanding-gc-pending ctx)))
+            (cond
+              ((and spec (pair? spec) (eq? (car spec) 'seg))
+               (list (list 'raw (string-append "    cmpl $0, " (cadr spec) ":" (number->string (caddr spec)) "\n"))))
+              ((and spec (pair? spec) (eq? (car spec) 'sym))
+               (list (list 'raw (string-append "    cmpl $0, " (cadr spec) "(%rip)\n"))))
+              (else
+               '((raw "    cmpl $0, gc_pending(%rip)\n")))))
           '((raw "    movq gc_pending@gottpoff(%rip), %r11\n")
             (raw "    cmpl $0, %fs:(%r11)\n"))))
 
     (define (lir-set-c-runtime ctx val)
       (if (and ctx (codegen-context-freestanding? ctx))
-          (list (list 'raw (string-append "    movl $" (number->string val) ", in_c_runtime(%rip)\n")))
+          (let ((spec (codegen-context-freestanding-in-c-runtime ctx)))
+            (cond
+              ((and spec (pair? spec) (eq? (car spec) 'seg))
+               (list (list 'raw (string-append "    movl $" (number->string val) ", " (cadr spec) ":" (number->string (caddr spec)) "\n"))))
+              ((and spec (pair? spec) (eq? (car spec) 'sym))
+               (list (list 'raw (string-append "    movl $" (number->string val) ", " (cadr spec) "(%rip)\n"))))
+              (else
+               (list (list 'raw (string-append "    movl $" (number->string val) ", in_c_runtime(%rip)\n"))))))
           (list '(raw "    movq in_c_runtime@gottpoff(%rip), %r11\n")
                 (list 'raw (string-append "    movl $" (number->string val) ", %fs:(%r11)\n")))))
 
     (define (lir-save-c-runtime-eax ctx)
       (if (and ctx (codegen-context-freestanding? ctx))
-          (list '(raw "    movl in_c_runtime(%rip), %eax\n"))
+          (let ((spec (codegen-context-freestanding-in-c-runtime ctx)))
+            (cond
+              ((and spec (pair? spec) (eq? (car spec) 'seg))
+               (list (list 'raw (string-append "    movl " (cadr spec) ":" (number->string (caddr spec)) ", %eax\n"))))
+              ((and spec (pair? spec) (eq? (car spec) 'sym))
+               (list (list 'raw (string-append "    movl " (cadr spec) "(%rip), %eax\n"))))
+              (else
+               (list '(raw "    movl in_c_runtime(%rip), %eax\n")))))
           (list '(raw "    movq in_c_runtime@gottpoff(%rip), %r11\n")
                 '(raw "    movl %fs:(%r11), %eax\n"))))
 
     (define (lir-restore-c-runtime-eax ctx)
       (if (and ctx (codegen-context-freestanding? ctx))
-          (list '(raw "    movl %eax, in_c_runtime(%rip)\n"))
+          (let ((spec (codegen-context-freestanding-in-c-runtime ctx)))
+            (cond
+              ((and spec (pair? spec) (eq? (car spec) 'seg))
+               (list (list 'raw (string-append "    movl %eax, " (cadr spec) ":" (number->string (caddr spec)) "\n"))))
+              ((and spec (pair? spec) (eq? (car spec) 'sym))
+               (list (list 'raw (string-append "    movl %eax, " (cadr spec) "(%rip)\n"))))
+              (else
+               (list '(raw "    movl %eax, in_c_runtime(%rip)\n")))))
           (list '(raw "    movq in_c_runtime@gottpoff(%rip), %r11\n")
                 '(raw "    movl %eax, %fs:(%r11)\n"))))
 

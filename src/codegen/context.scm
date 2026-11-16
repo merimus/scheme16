@@ -58,6 +58,12 @@
           codegen-context-set-freestanding!
           codegen-context-freestanding-thread-getter
           codegen-context-set-freestanding-thread-getter!
+          codegen-context-freestanding-gc-pending
+          codegen-context-set-freestanding-gc-pending!
+          codegen-context-freestanding-in-c-runtime
+          codegen-context-set-freestanding-in-c-runtime!
+          codegen-context-no-gc-check?
+          codegen-context-set-no-gc-check?!
           codegen-context-no-simd?
           codegen-context-set-no-simd!
           codegen-context-raw-fn?
@@ -167,7 +173,7 @@
           (list '())
           (list #f)
           (list initial-files)
-          (vector #f '() '() #f #f #f '() '() '() #f '()))))
+          (vector #f '() '() #f #f #f '() '() '() #f '() #f #f #f))))
 
     (define (derive-lambda-codegen-context ctx frame-size-box current-proc-val new-parent-cell)
       (make-codegen-context
@@ -230,6 +236,30 @@
     (define (codegen-context-set-freestanding-thread-getter! ctx val)
       (if (> (vector-length (codegen-context-module-info ctx)) 4)
           (vector-set! (codegen-context-module-info ctx) 4 (if (string? val) (parse-freestanding-thread-getter val) val))
+          #f))
+    (define (codegen-context-freestanding-gc-pending ctx)
+      (if (> (vector-length (codegen-context-module-info ctx)) 11)
+          (vector-ref (codegen-context-module-info ctx) 11)
+          #f))
+    (define (codegen-context-set-freestanding-gc-pending! ctx val)
+      (if (> (vector-length (codegen-context-module-info ctx)) 11)
+          (vector-set! (codegen-context-module-info ctx) 11 (if (string? val) (parse-freestanding-thread-getter val) val))
+          #f))
+    (define (codegen-context-freestanding-in-c-runtime ctx)
+      (if (> (vector-length (codegen-context-module-info ctx)) 12)
+          (vector-ref (codegen-context-module-info ctx) 12)
+          #f))
+    (define (codegen-context-set-freestanding-in-c-runtime! ctx val)
+      (if (> (vector-length (codegen-context-module-info ctx)) 12)
+          (vector-set! (codegen-context-module-info ctx) 12 (if (string? val) (parse-freestanding-thread-getter val) val))
+          #f))
+    (define (codegen-context-no-gc-check? ctx)
+      (if (> (vector-length (codegen-context-module-info ctx)) 13)
+          (and (vector-ref (codegen-context-module-info ctx) 13) #t)
+          #f))
+    (define (codegen-context-set-no-gc-check?! ctx val)
+      (if (> (vector-length (codegen-context-module-info ctx)) 13)
+          (vector-set! (codegen-context-module-info ctx) 13 (and val #t))
           #f))
     (define (codegen-context-no-simd? ctx)
       (if (> (vector-length (codegen-context-module-info ctx)) 5)

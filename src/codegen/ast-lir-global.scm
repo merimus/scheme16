@@ -202,6 +202,26 @@
                (any has-safe-point? (cdr ast)))
               (else #t))))))
 
+    (define (contains-join-label? ast)
+      (cond
+        ((not (pair? ast)) #f)
+        ((not (symbol? (car ast))) (any contains-join-label? ast))
+        (else
+         (let ((tag (car ast)))
+           (cond
+             ((eq? tag 'JoinLabel) #t)
+             ((memq tag '(Let Letrec))
+              (or (any (lambda (b) (contains-join-label? (cadr b))) (cadr ast))
+                  (contains-join-label? (caddr ast))))
+             ((memq tag '(Lambda LambdaRest LambdaLabel LambdaRestLabel Closure
+                          Lit Quote LitSym LitStr Int Flonum Bool Char Null Void Var Gensym
+                          StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm GlobalVar
+                          CpuPause CpuMfence CpuSfence CpuLfence CpuCli CpuSti
+                          CpuReadFlags CpuInterruptsEnabled CpuReadCr2 CpuReadCr3 CpuSwapgs))
+              #f)
+             (else
+              (any contains-join-label? (cdr ast))))))))
+
     (define (register-symbol-literal! sym ctx)
       (let ((symbols-list (codegen-context-symbols-list ctx)))
         (let ((lbl (letrec ((loop (lambda (lst)

@@ -70,6 +70,26 @@
                     (loop (cdr entries) (cons e joins) others)
                     (loop (cdr entries) joins (cons e others))))))))
 
+    (define (proc-skip-gc-poll? sym)
+      (or (proc-has-declaration? sym 'raw-fn)
+          (proc-has-declaration? sym 'no-alloc)
+          (proc-has-declaration? sym 'no-preempt)
+          (proc-has-declaration? sym 'critical-section)
+          (proc-has-declaration? sym 'interrupt-handler)))
+
+    (define (propagate-proc-codegen-decls! src-sym dst-label)
+      (when (proc-has-declaration? src-sym 'raw-fn)
+        (declare-proc! dst-label 'raw-fn)
+        (record-raw-fn-export! dst-label src-sym))
+      (when (proc-has-declaration? src-sym 'no-alloc)
+        (declare-proc! dst-label 'no-alloc))
+      (when (proc-has-declaration? src-sym 'no-preempt)
+        (declare-proc! dst-label 'no-preempt))
+      (when (proc-has-declaration? src-sym 'critical-section)
+        (declare-proc! dst-label 'critical-section))
+      (when (proc-has-declaration? src-sym 'interrupt-handler)
+        (declare-proc! dst-label 'interrupt-handler)))
+
     (define (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell global?)
       (let* ((arg-count (length args))
              (reg-count (if (< arg-count 6) arg-count 6))
@@ -83,14 +103,22 @@
                            new-parent-cell))
              (is-raw-fn? (or (codegen-context-raw-fn? ctx)
                              (proc-has-declaration? label 'raw-fn)))
+             (is-no-gc-check? (or is-raw-fn?
+                                  (codegen-context-no-gc-check? ctx)
+                                  (proc-skip-gc-poll? label)))
              (raw-fn-exp (and is-raw-fn? (get-raw-fn-export label)))
              (raw-fn-abi-lbl (and raw-fn-exp (raw-fn-abi-label raw-fn-exp))))
         (when global?
           (set-car! (codegen-context-current-proc ctx) label))
         (let* ((prev-raw-fn? (codegen-context-raw-fn? lambda-ctx))
-               (_ (codegen-context-set-raw-fn?! lambda-ctx is-raw-fn?))
+               (prev-no-gc? (codegen-context-no-gc-check? lambda-ctx))
+               (_ (begin
+                    (codegen-context-set-raw-fn?! lambda-ctx is-raw-fn?)
+                    (codegen-context-set-no-gc-check?! lambda-ctx is-no-gc-check?)))
                (body-lir (expr->lir body lambda-env init-si lambda-ctx #t))
-               (_ (codegen-context-set-raw-fn?! lambda-ctx prev-raw-fn?))
+               (_ (begin
+                    (codegen-context-set-raw-fn?! lambda-ctx prev-raw-fn?)
+                    (codegen-context-set-no-gc-check?! lambda-ctx prev-no-gc?)))
                (jp-res (extract-join-points-lir! lambda-ctx))
                (jp-labels (car jp-res))
                (jp-lir (cdr jp-res))
@@ -155,7 +183,7 @@
                                    (cons (list 'comment (string-append "initialize local slot " (number->string (- 0 (* idx 8))) " to nil (val-nil)"))
                                          acc)))
                        acc))))
-            (if is-raw-fn?
+            (if is-no-gc-check?
                 '()
                 (list (list 'cooperative-gc-check label-no-gc final-boxed-count final-word-count)))
             body-lir
@@ -316,8 +344,12 @@
                   (list 'jmp label-done)
                   (list 'label label-no-alloc)
                   (list 'movq (list 'imm val-nil) (list 'offset rest-offset '%rbp))
-                  (list 'label label-done)
-                  (list 'cooperative-gc-check label-no-gc-check final-boxed-count final-word-count))
+                  (list 'label label-done))
+            (if (or (codegen-context-raw-fn? lambda-ctx)
+                    (codegen-context-no-gc-check? lambda-ctx)
+                    (proc-skip-gc-poll? label))
+                '()
+                (list (list 'cooperative-gc-check label-no-gc-check final-boxed-count final-word-count)))
             body-lir
             (emit-lambda-epilogue label)
             (map (lambda (jlbl) (list 'join-point-meta jlbl)) jp-labels)
@@ -342,14 +374,20 @@
              (word-count (list-ref expr 4))
              (new-parent-cell (list #f))
              (queued-raw-fn? (or (codegen-context-raw-fn? ctx)
-                                 (proc-has-declaration? label 'raw-fn))))
+                                 (proc-has-declaration? label 'raw-fn)))
+             (queued-no-gc? (or queued-raw-fn?
+                                (codegen-context-no-gc-check? ctx)
+                                (proc-skip-gc-poll? label))))
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
-                                (let ((prev-rf (codegen-context-raw-fn? ctx)))
+                                (let ((prev-rf (codegen-context-raw-fn? ctx))
+                                      (prev-ngc (codegen-context-no-gc-check? ctx)))
                                   (codegen-context-set-raw-fn?! ctx queued-raw-fn?)
+                                  (codegen-context-set-no-gc-check?! ctx queued-no-gc?)
                                   (let ((res (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell #t)))
                                     (codegen-context-set-raw-fn?! ctx prev-rf)
+                                    (codegen-context-set-no-gc-check?! ctx prev-ngc)
                                     res)))
                               #f
                               new-parent-cell
@@ -380,14 +418,20 @@
              (word-count (list-ref expr 5))
              (new-parent-cell (list #f))
              (queued-raw-fn? (or (codegen-context-raw-fn? ctx)
-                                 (proc-has-declaration? label 'raw-fn))))
+                                 (proc-has-declaration? label 'raw-fn)))
+             (queued-no-gc? (or queued-raw-fn?
+                                (codegen-context-no-gc-check? ctx)
+                                (proc-skip-gc-poll? label))))
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
-                                (let ((prev-rf (codegen-context-raw-fn? ctx)))
+                                (let ((prev-rf (codegen-context-raw-fn? ctx))
+                                      (prev-ngc (codegen-context-no-gc-check? ctx)))
                                   (codegen-context-set-raw-fn?! ctx queued-raw-fn?)
+                                  (codegen-context-set-no-gc-check?! ctx queued-no-gc?)
                                   (let ((res (emit-lambda-rest-procedure-lir label fixed-args rest-arg body word-count lambda-env dbg ctx new-parent-cell #t)))
                                     (codegen-context-set-raw-fn?! ctx prev-rf)
+                                    (codegen-context-set-no-gc-check?! ctx prev-ngc)
                                     res)))
                               #f
                               new-parent-cell
@@ -412,16 +456,22 @@
                                (cons env-binding (cons (cons '*chain-root* 'local) (append arg-bindings globals)))))
              (new-parent-cell (list #f))
              (queued-raw-fn? (or (codegen-context-raw-fn? ctx)
-                                 (proc-has-declaration? label 'raw-fn))))
+                                 (proc-has-declaration? label 'raw-fn)))
+             (queued-no-gc? (or queued-raw-fn?
+                                (codegen-context-no-gc-check? ctx)
+                                (proc-skip-gc-poll? label))))
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
                                 (let* ((c-exp (get-proc-c-export label))
                                        (wrapper (and c-exp (get-c-export-wrapper c-exp)))
-                                       (prev-rf (codegen-context-raw-fn? ctx)))
+                                       (prev-rf (codegen-context-raw-fn? ctx))
+                                       (prev-ngc (codegen-context-no-gc-check? ctx)))
                                   (codegen-context-set-raw-fn?! ctx queued-raw-fn?)
+                                  (codegen-context-set-no-gc-check?! ctx queued-no-gc?)
                                   (let ((res (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell (and c-exp (not wrapper)))))
                                     (codegen-context-set-raw-fn?! ctx prev-rf)
+                                    (codegen-context-set-no-gc-check?! ctx prev-ngc)
                                     res)))
                               #f
                               new-parent-cell
@@ -448,14 +498,20 @@
                                (cons env-binding (cons (cons '*chain-root* 'local) (append arg-bindings globals)))))
              (new-parent-cell (list #f))
              (queued-raw-fn? (or (codegen-context-raw-fn? ctx)
-                                 (proc-has-declaration? label 'raw-fn))))
+                                 (proc-has-declaration? label 'raw-fn)))
+             (queued-no-gc? (or queued-raw-fn?
+                                (codegen-context-no-gc-check? ctx)
+                                (proc-skip-gc-poll? label))))
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
-                                (let ((prev-rf (codegen-context-raw-fn? ctx)))
+                                (let ((prev-rf (codegen-context-raw-fn? ctx))
+                                      (prev-ngc (codegen-context-no-gc-check? ctx)))
                                   (codegen-context-set-raw-fn?! ctx queued-raw-fn?)
+                                  (codegen-context-set-no-gc-check?! ctx queued-no-gc?)
                                   (let ((res (emit-lambda-rest-procedure-lir label fixed-args rest-arg body word-count lambda-env dbg ctx new-parent-cell #f)))
                                     (codegen-context-set-raw-fn?! ctx prev-rf)
+                                    (codegen-context-set-no-gc-check?! ctx prev-ngc)
                                     res)))
                               #f
                               new-parent-cell
@@ -500,6 +556,12 @@
                (_ (set-car! current-proc-box (car current-proc-box)))
                (res (expr->lir body body-env si ctx #t))
                (_ (set-car! current-proc-box saved-proc))
+               (skip-gc? (or (codegen-context-raw-fn? ctx)
+                             (codegen-context-no-gc-check? ctx)))
+               (lbl-no-gc (gensym))
+               (gc-check-insns (if skip-gc?
+                                   '()
+                                   (list (list 'cooperative-gc-check lbl-no-gc 0 0))))
                (lir-instructions
                 (append
                    (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
@@ -509,6 +571,7 @@
                          '(cfi ".cfi_offset %rbp, -16"))
                   (list (list 'label label)
                         (list 'comment (string-append "join point entry label: " (symbol->string label))))
+                  gc-check-insns
                   res
                    (list '(movq %rbp %rsp)
                          '(popq %rbp)
