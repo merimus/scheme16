@@ -826,7 +826,8 @@
       (let ((get (lambda (k lst) (let ((e (assq k lst))) (if e (cdr e) '())))))
         (list (cons 'yielding (dedup-symbols (append (get 'yielding a) (get 'yielding b))))
               (cons 'allocating (dedup-symbols (append (get 'allocating a) (get 'allocating b))))
-              (cons 'enable-irq (dedup-symbols (append (get 'enable-irq a) (get 'enable-irq b)))))))
+              (cons 'enable-irq (dedup-symbols (append (get 'enable-irq a) (get 'enable-irq b))))
+              (cons 'raw-fn (dedup-symbols (append (get 'raw-fn a) (get 'raw-fn b)))))))
 
     ;; Resolve and process a list of library imports against load-paths and precompiled-interfaces
     ;; Returns: (list compiled-bodies prog-renames imported-prefixes global-export-maps imported-inline-defs imported-invariants)

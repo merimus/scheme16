@@ -58,6 +58,10 @@
 (define (may-be-number? t)
   (not (type-equal? (type-intersection t (type-union type-integer type-flonum)) type-bot)))
 
+;; True while simplifying the body of a `(declare (raw-fn))` procedure so integer/predicate
+;; ops specialize unconditionally without falling back to BKL/GC `(scheme base)` helpers.
+(define in-raw-fn-simplify? #f)
+
 (define (to-flonum-ast node t)
   (cond
     ((and (pair? node) (eq? (car node) 'Int))
@@ -615,7 +619,15 @@
                                            (cons (cons var t) acc-env))))
                                      '()
                                      bindings))
-                   (simplified-bindings (map (lambda (b) (list (car b) (simplify-rec (cadr b) global-env))) bindings))
+                   (simplified-bindings
+                    (map (lambda (b)
+                           (let ((prev-raw in-raw-fn-simplify?))
+                             (set! in-raw-fn-simplify?
+                                   (or prev-raw (proc-has-declaration? (car b) 'raw-fn)))
+                             (let ((res (list (car b) (simplify-rec (cadr b) global-env))))
+                               (set! in-raw-fn-simplify? prev-raw)
+                               res)))
+                         bindings))
                    (simplified-body (simplify-rec body global-env)))
               (eliminate-dead-program-globals simplified-bindings simplified-body))))
          
@@ -789,8 +801,11 @@
                                     (simplify-rec spec type-env)
                                     spec)
                                 (list 'App op operands)))))
-                      ((and (type-subtype? t1 type-integer)
-                            (type-subtype? t2 type-integer))
+                      ((or (and in-raw-fn-simplify?
+                                (not (is-operator? name '/))
+                                (not (is-operator? name 'binary-/)))
+                           (and (type-subtype? t1 type-integer)
+                                (type-subtype? t2 type-integer)))
                        (let ((spec (specialize-fixnum-op name op1 op2)))
                          (if spec spec (list 'App op operands))))
                       (else
@@ -1294,7 +1309,7 @@
                    (cond
                      ((or (type-subtype? t type-flonum) (is-flonum-val? (car operands) t))
                       (simplify-rec `(FlEqual ,(car operands) (Flonum 0.0)) type-env))
-                     ((type-subtype? t type-fixnum)
+                     ((or in-raw-fn-simplify? (type-subtype? t type-fixnum))
                       (simplify-rec `(Equal ,(car operands) (Int 0)) type-env))
                      (else (list 'App op operands)))))
                 ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'positive?) (= (length operands) 1))
@@ -1302,7 +1317,7 @@
                    (cond
                      ((or (type-subtype? t type-flonum) (is-flonum-val? (car operands) t))
                       (simplify-rec `(FlGreater ,(car operands) (Flonum 0.0)) type-env))
-                     ((type-subtype? t type-fixnum)
+                     ((or in-raw-fn-simplify? (type-subtype? t type-fixnum))
                       (simplify-rec `(Greater ,(car operands) (Int 0)) type-env))
                      (else (list 'App op operands)))))
                 ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'negative?) (= (length operands) 1))
@@ -1310,7 +1325,7 @@
                    (cond
                      ((or (type-subtype? t type-flonum) (is-flonum-val? (car operands) t))
                       (simplify-rec `(FlLess ,(car operands) (Flonum 0.0)) type-env))
-                     ((type-subtype? t type-fixnum)
+                     ((or in-raw-fn-simplify? (type-subtype? t type-fixnum))
                       (simplify-rec `(Less ,(car operands) (Int 0)) type-env))
                      (else (list 'App op operands)))))
                 ((and (pair? op) (eq? (car op) 'Var) (is-operator? (cadr op) 'abs) (= (length operands) 1))
@@ -1323,7 +1338,7 @@
                                              (FlMinus (Flonum 0.0) (Var ,x-sym))
                                              (Var ,x-sym)))
                                       type-env)))
-                     ((type-subtype? t type-fixnum)
+                     ((or in-raw-fn-simplify? (type-subtype? t type-fixnum))
                       (let ((x-sym (gensym)))
                         (simplify-rec `(Let ((,x-sym ,(car operands)))
                                          (If (Less (Var ,x-sym) (Int 0))
@@ -1339,7 +1354,7 @@
                         (simplify-rec `(Let ((,x-sym ,(car operands)))
                                          (FlTimes (Var ,x-sym) (Var ,x-sym)))
                                       type-env)))
-                     ((type-subtype? t type-fixnum)
+                     ((or in-raw-fn-simplify? (type-subtype? t type-fixnum))
                       (let ((x-sym (gensym)))
                         (simplify-rec `(Let ((,x-sym ,(car operands)))
                                          (Times (Var ,x-sym) (Var ,x-sym)))
@@ -1713,6 +1728,7 @@
                 bindings))))
 
 (define (simplify-ast ast . opt-type-env)
+ (set! in-raw-fn-simplify? #f)
  (set-global-solved-parameter-types! '())
  (let* ((metadata (collect-ast-metadata ast))
         (globals (if (and (pair? ast) (eq? (car ast) 'Program))

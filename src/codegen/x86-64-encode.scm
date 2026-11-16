@@ -1375,6 +1375,10 @@
          (asm-buf-emit-u8! buf #x87)
          (asm-buf-emit-u8! buf #x01))
 
+        ((or (string=? str "    xchgl %eax, (%rcx)\n") (string=? str "xchgl %eax, (%rcx)\n"))
+         (asm-buf-emit-u8! buf #x87)
+         (asm-buf-emit-u8! buf #x01))
+
         ((or (string=? str "    lock cmpxchgq %rdx, (%rcx)\n") (string=? str "lock cmpxchgq %rdx, (%rcx)\n"))
          (asm-buf-emit-u8! buf #xf0)
          (asm-buf-emit-u8! buf #x48)
@@ -1382,9 +1386,21 @@
          (asm-buf-emit-u8! buf #xb1)
          (asm-buf-emit-u8! buf #x11))
 
+        ((or (string=? str "    lock cmpxchgl %edx, (%rcx)\n") (string=? str "lock cmpxchgl %edx, (%rcx)\n"))
+         (asm-buf-emit-u8! buf #xf0)
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #xb1)
+         (asm-buf-emit-u8! buf #x11))
+
         ((or (string=? str "    lock xaddq %rax, (%rcx)\n") (string=? str "lock xaddq %rax, (%rcx)\n"))
          (asm-buf-emit-u8! buf #xf0)
          (asm-buf-emit-u8! buf #x48)
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #xc1)
+         (asm-buf-emit-u8! buf #x01))
+
+        ((or (string=? str "    lock xaddl %eax, (%rcx)\n") (string=? str "lock xaddl %eax, (%rcx)\n"))
+         (asm-buf-emit-u8! buf #xf0)
          (asm-buf-emit-u8! buf #x0f)
          (asm-buf-emit-u8! buf #xc1)
          (asm-buf-emit-u8! buf #x01))

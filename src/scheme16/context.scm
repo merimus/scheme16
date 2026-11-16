@@ -42,6 +42,8 @@
           get-proc-declarations
           export-proc-c-symbol!
           get-proc-c-export
+          record-raw-fn-export!
+          get-raw-fn-export
           record-c-export-wrapper!
           get-c-export-wrapper
           get-all-c-export-wrappers
@@ -184,6 +186,23 @@
           (cond
             ((null? ts) #f)
             ((and (pair? (car ts)) (pair? (cdar ts)) (eq? (caar ts) 'export-c-symbol))
+             (cadr (car ts)))
+            (else (loop (cdr ts)))))))
+
+    (define (record-raw-fn-export! target-lbl orig-sym)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx))
+             (curr (hash-table-ref/default tbl target-lbl '())))
+        (hash-table-set! tbl target-lbl (cons (list 'raw-fn-export orig-sym) curr))))
+
+    (define (get-raw-fn-export target-lbl)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx))
+             (tags (hash-table-ref/default tbl target-lbl '())))
+        (let loop ((ts tags))
+          (cond
+            ((null? ts) #f)
+            ((and (pair? (car ts)) (pair? (cdar ts)) (eq? (caar ts) 'raw-fn-export))
              (cadr (car ts)))
             (else (loop (cdr ts)))))))
 

@@ -51,18 +51,22 @@
         ptr-read-u64 ptr-read-u8 ptr-read-u16 ptr-read-u32
         ptr-read-s8 ptr-read-s16 ptr-read-s32
         raw-ptr-read-u64 raw-ptr-read-u8 raw-ptr-read-u16 raw-ptr-read-u32
-        raw-ptr-read-s8 raw-ptr-read-s16 raw-copy-page!
+        raw-ptr-read-s8 raw-ptr-read-s16 raw-ptr-read-s32 raw-copy-page!
+        atomic-raw-load-u32 atomic-raw-load-s32 atomic-raw-load-u64
         %declare))
 
     (define prims-arity-3
       '(vector-set! bytevector-u8-set! %heap-set! string-set-int! %bytevector-slice->string
         %bignum-set! sys-open atomic-store! atomic-fetch-add!
+        atomic-raw-store-u32! atomic-raw-store-u64!
+        atomic-raw-fetch-add-u32! atomic-raw-fetch-add-s32! atomic-raw-fetch-add-u64!
         ptr-write-u64! ptr-write-u8! ptr-write-u16! ptr-write-u32!
         raw-ptr-write-u64! raw-ptr-write-u8! raw-ptr-write-u16! raw-ptr-write-u32!
         raw-memcpy! raw-memset! raw-memmove!))
 
     (define prims-arity-4
-      '(sys-read sys-write atomic-cas!))
+      '(sys-read sys-write atomic-cas!
+        atomic-raw-cas-u32! atomic-raw-cas-s32! atomic-raw-cas-u64!))
 
     (define prims-arity-5
       '(%bytevector-copy!))
@@ -153,12 +157,16 @@
         define-static-buffer define-static-incbin static-symbol-addr %static-buffer-addr %static-incbin-addr %static-addr
         %allow-alloc %no-alloc %no-preempt allow-alloc without-allocations
         atomic-load atomic-store! atomic-fetch-add! atomic-cas!
+        atomic-raw-load-u32 atomic-raw-load-s32 atomic-raw-load-u64
+        atomic-raw-store-u32! atomic-raw-store-u64!
+        atomic-raw-fetch-add-u32! atomic-raw-fetch-add-s32! atomic-raw-fetch-add-u64!
+        atomic-raw-cas-u32! atomic-raw-cas-s32! atomic-raw-cas-u64!
         ptr-null ptr-null? ptr->fixnum fixnum->ptr object->raw-ptr raw-ptr->object u64-not c-pointer->raw-ptr
         ptr+ ptr- ptr-diff u64+ u64- u64* u64-and u64-or u64-xor u64-shift-left u64-shift-right
         ptr=? ptr<? ptr<=? ptr>? ptr>=? u64=? u64<? u64<=? u64>? u64>=?
         ptr-read-u64 ptr-read-u8 ptr-read-u16 ptr-read-u32 ptr-read-s8 ptr-read-s16 ptr-read-s32
         ptr-write-u64! ptr-write-u8! ptr-write-u16! ptr-write-u32!
-        raw-ptr-read-u64 raw-ptr-read-u8 raw-ptr-read-u16 raw-ptr-read-u32 raw-ptr-read-s8 raw-ptr-read-s16
+        raw-ptr-read-u64 raw-ptr-read-u8 raw-ptr-read-u16 raw-ptr-read-u32 raw-ptr-read-s8 raw-ptr-read-s16 raw-ptr-read-s32
         raw-ptr-write-u64! raw-ptr-write-u8! raw-ptr-write-u16! raw-ptr-write-u32!
         raw-memcpy! raw-memset! raw-memmove! raw-zero-page! raw-copy-page!))
 

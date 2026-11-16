@@ -72,6 +72,8 @@
              (opt-no-simd? (if (and (pair? opt-args) (pair? (cdr opt-args)) (pair? (cddr opt-args)) (pair? (cdddr opt-args)) (pair? (cddddr opt-args)) (pair? (cdr (cddddr opt-args))) (pair? (cddr (cddddr opt-args))) (pair? (cdddr (cddddr opt-args))))
                                (car (cdddr (cddddr opt-args)))
                                #f))
+             (opt-imported-raw-fns (let ((tail (if (> (length opt-args) 8) (list-ref opt-args 8) '())))
+                                     (if (list? tail) tail '())))
              (main-depth (quotient (- 0 (max-stack-depth ast 0 '())) 8))
              (main-word-count (let ((w (max 4 (+ 2 main-depth))))
                                 (if (= (remainder w 2) 0) w (+ w 1))))
@@ -82,7 +84,8 @@
                   (codegen-context-set-freestanding! ctx opt-freestanding?)
                   (when opt-thread-getter
                     (codegen-context-set-freestanding-thread-getter! ctx opt-thread-getter))
-                  (codegen-context-set-no-simd! ctx opt-no-simd?)))
+                  (codegen-context-set-no-simd! ctx opt-no-simd?)
+                  (codegen-context-set-imported-raw-fns! ctx opt-imported-raw-fns)))
              (reserved-callee-regs
               (let ((strategy (codegen-context-freestanding-thread-getter ctx)))
                 (if (and strategy

@@ -792,6 +792,12 @@
     (define (build-scheme-entry-assembly main-word-count main-assembly . opt-ctx)
       (let* ((ctx (if (null? opt-ctx) #f (car opt-ctx)))
              (mod-prefix (and ctx (codegen-context-module-prefix-val ctx)))
+             (needs-runtime-mod-reg?
+              (and ctx
+                   (not (and (codegen-context-freestanding? ctx)
+                             (null? (codegen-context-stackmaps-val ctx))
+                             (null? (codegen-context-closure-metadata-val ctx))
+                             (null? (codegen-context-symbols-val ctx))))))
              (imp-prefixes (if ctx (codegen-context-imported-prefixes-val ctx) '()))
              (total-frame-size (* main-word-count 8))
              (imp-init-insts
@@ -844,14 +850,16 @@
                           '(movq %rbp %r13)))
                    (setup-insts
                     (append
-                      (list (list 'leaq (list 'offset desc-sym '%rip) '%rdi)
-                            '(movq %rsp %r11)
-                            '(subq (imm 8) %rsp)
-                            '(andq (imm -16) %rsp)
-                            '(movq %r11 (offset 0 %rsp))
-                            '(call "scheme_register_static_module")
-                            '(movq (offset 0 %rsp) %rsp)
-                            (list 'call init-syms-fn))
+                      (if needs-runtime-mod-reg?
+                          (list (list 'leaq (list 'offset desc-sym '%rip) '%rdi)
+                                '(movq %rsp %r11)
+                                '(subq (imm 8) %rsp)
+                                '(andq (imm -16) %rsp)
+                                '(movq %r11 (offset 0 %rsp))
+                                '(call "scheme_register_static_module")
+                                '(movq (offset 0 %rsp) %rsp))
+                          '())
+                      (list (list 'call init-syms-fn))
                       imp-init-insts))
                    (epilogue
                     (list (list 'movq (list 'offset (- 0 total-frame-size) '%rbp) '%r13)

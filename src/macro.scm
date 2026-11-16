@@ -920,16 +920,19 @@
                                    (let loop-decls ((b body)
                                                     (c-sym (symbol->string (un-rename name)))
                                                     (local-no-alloc? #f)
+                                                    (local-raw-fn? #f)
                                                     (other-decls '()))
                                      (if (and (pair? b) (pair? (car b)) (eq? (un-rename (caar b)) 'declare))
                                          (let loop-clauses ((cs (cdar b))
                                                             (next-c-sym c-sym)
                                                             (next-na? local-no-alloc?)
+                                                            (next-rf? local-raw-fn?)
                                                             (kept '()))
                                            (if (null? cs)
                                                (loop-decls (cdr b)
                                                            next-c-sym
                                                            next-na?
+                                                           next-rf?
                                                            (if (null? kept)
                                                                other-decls
                                                                (cons (cons 'declare (reverse kept)) other-decls)))
@@ -943,15 +946,18 @@
                                                                             (if (pair? (cdr syms)) (cadr syms) (car syms))
                                                                             name))
                                                                  (s (if (symbol? raw-c) (symbol->string (un-rename raw-c)) raw-c)))
-                                                            (loop-clauses (cdr cs) s next-na? kept)))
+                                                            (loop-clauses (cdr cs) s next-na? next-rf? kept)))
                                                          ((eq? tag 'no-alloc)
-                                                          (loop-clauses (cdr cs) next-c-sym #t (cons clause kept)))
+                                                          (loop-clauses (cdr cs) next-c-sym #t next-rf? (cons clause kept)))
+                                                         ((eq? tag 'raw-fn)
+                                                          (loop-clauses (cdr cs) next-c-sym #t #t (cons clause kept)))
                                                          (else
-                                                          (loop-clauses (cdr cs) next-c-sym next-na? (cons clause kept)))))
-                                                     (loop-clauses (cdr cs) next-c-sym next-na? (cons clause kept))))))
+                                                          (loop-clauses (cdr cs) next-c-sym next-na? next-rf? (cons clause kept)))))
+                                                     (loop-clauses (cdr cs) next-c-sym next-na? next-rf? (cons clause kept))))))
                                          (let* ((user-body (if (null? b) '((void)) b))
                                                 (decl-forms (reverse other-decls))
-                                                (no-alloc? (or local-no-alloc? (proc-has-declaration? name 'no-alloc)))
+                                                (raw-fn? (or local-raw-fn? (proc-has-declaration? name 'raw-fn)))
+                                                (no-alloc? (or local-no-alloc? raw-fn? (proc-has-declaration? name 'no-alloc)))
                                                 (has-raw64? (let loop ((ts arg-ctypes))
                                                               (cond
                                                                 ((null? ts) #f)
@@ -960,6 +966,10 @@
                                                 (use-raw-buf? (and has-raw64? (not no-alloc?)))
                                                 (impl-c-sym (string-append "__s16_cimpl_" c-sym))
                                                 (impl-c-sym-sym (string->symbol impl-c-sym)))
+                                           (when no-alloc?
+                                             (declare-proc! name 'no-alloc))
+                                           (when raw-fn?
+                                             (declare-proc! name 'raw-fn))
                                            (record-c-export-wrapper! impl-c-sym c-sym arg-ctypes ret-ctype use-raw-buf? no-alloc?)
                                            (if (not use-raw-buf?)
                                                (expand

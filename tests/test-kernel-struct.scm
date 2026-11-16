@@ -117,6 +117,57 @@
   (assert-equal (packed-pkt-words-ref pptr 0) #x11223344 "packed array ref[0]")
   (assert-equal (packed-pkt-words-ref pptr 3) #xdeadbeef "packed array ref[3]"))
 
+(display "=== 2c. Struct Array Indexing & Field Atomics ===\n")
+(define-kernel-struct atomic-slot
+  (refcnt u32)
+  (sval i32)
+  (gen u64))
+
+(assert-equal atomic-slot-size 16 "atomic-slot-size == 16 (power-of-two)")
+
+(let* ((arr-buf (make-pinned-bytevector (* atomic-slot-size 3) 0))
+       (arr-ptr (object->raw-ptr arr-buf))
+       (slot0 (atomic-slot-array-ref arr-ptr 0))
+       (slot2 (atomic-slot-array-ref arr-ptr 2))
+       (p-arr (make-pinned-bytevector (* packed-pkt-size 3) 0))
+       (p-ptr (object->raw-ptr p-arr))
+       (pkt2 (packed-pkt-array-ref p-ptr 2)))
+  (assert-true (ptr=? slot2 (ptr+ arr-ptr 32)) "atomic-slot-array-ref[2] == base + 32")
+  (assert-true (ptr=? pkt2 (ptr+ p-ptr (* packed-pkt-size 2))) "packed-pkt-array-ref[2] == base + 44")
+
+  ;; u32 atomic load / store / fetch-add / cas
+  (atomic-slot-refcnt-atomic-store! slot0 10)
+  (assert-equal (atomic-slot-refcnt-atomic-load slot0) 10 "u32 atomic load == 10")
+  (assert-equal (atomic-slot-refcnt-atomic-fetch-add! slot0 5) 10 "u32 atomic fetch-add returns old 10")
+  (assert-equal (atomic-slot-refcnt-atomic-load slot0) 15 "u32 atomic load == 15")
+  (assert-equal (atomic-slot-refcnt-atomic-cas! slot0 10 99) 15 "u32 atomic cas miss returns 15")
+  (assert-equal (atomic-slot-refcnt-atomic-cas! slot0 15 99) 15 "u32 atomic cas hit returns 15")
+  (assert-equal (atomic-slot-refcnt-atomic-load slot0) 99 "u32 atomic load == 99")
+
+  ;; i32 signed atomic load / store / fetch-add / cas
+  (atomic-slot-sval-atomic-store! slot2 -10)
+  (assert-equal (atomic-slot-sval-atomic-load slot2) -10 "i32 atomic load == -10")
+  (assert-equal (atomic-slot-sval-atomic-fetch-add! slot2 3) -10 "i32 atomic fetch-add returns old -10")
+  (assert-equal (atomic-slot-sval-atomic-load slot2) -7 "i32 atomic load == -7")
+  (assert-equal (atomic-slot-sval-atomic-cas! slot2 -10 42) -7 "i32 atomic cas miss returns -7")
+  (assert-equal (atomic-slot-sval-atomic-cas! slot2 -7 42) -7 "i32 atomic cas hit returns -7")
+  (assert-equal (atomic-slot-sval-atomic-load slot2) 42 "i32 atomic load == 42")
+  (atomic-slot-sval-atomic-store! slot2 -200)
+  (assert-equal (atomic-slot-sval-atomic-fetch-add! slot2 -5) -200 "i32 negative fetch-add old == -200")
+  (assert-equal (atomic-slot-sval-atomic-load slot2) -205 "i32 negative fetch-add new == -205")
+
+  ;; u64 atomic load / store / fetch-add / cas
+  (let ((v0 (u64+ #x100000000 5))
+        (v1 (u64+ #x100000000 8))
+        (v2 (u64+ #x100000000 77)))
+    (atomic-slot-gen-atomic-store! slot0 v0)
+    (assert-true (u64=? (atomic-slot-gen-atomic-load slot0) v0) "u64 atomic load == v0")
+    (assert-true (u64=? (atomic-slot-gen-atomic-fetch-add! slot0 3) v0) "u64 fetch-add old == v0")
+    (assert-true (u64=? (atomic-slot-gen-atomic-load slot0) v1) "u64 load after fetch-add == v1")
+    (assert-true (u64=? (atomic-slot-gen-atomic-cas! slot0 v0 v2) v1) "u64 cas miss returns v1")
+    (assert-true (u64=? (atomic-slot-gen-atomic-cas! slot0 v1 v2) v1) "u64 cas hit returns v1")
+    (assert-true (u64=? (atomic-slot-gen-atomic-load slot0) v2) "u64 load after cas == v2")))
+
 (display "=== 3. C Header Generation & Layout Verification ===\n")
 (let ((hdr (string-append
              (kernel-struct->c-header 'pcb

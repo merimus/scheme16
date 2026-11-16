@@ -132,8 +132,10 @@
                      (is-init?  (string=? sym-str init-syms-lbl))
                      (is-proc?  (memq sym debug-proc-labels))
                      (is-c-exp? (and (assoc sym-str c-wrappers) #t))
-                     (is-func?  (or is-entry? is-init? is-proc? is-c-exp?))
-                     (is-glob?  (or is-entry? is-c-exp? (and (not separate?) is-proc?))))
+                     (is-raw-fn-exp? (and (>= (string-length sym-str) 5)
+                                          (string=? (substring sym-str 0 5) "S16R_")))
+                     (is-func?  (or is-entry? is-init? is-proc? is-c-exp? is-raw-fn-exp?))
+                     (is-glob?  (or is-entry? is-c-exp? is-raw-fn-exp? (and (not separate?) is-proc?))))
                 (register-sym! sym-str 1 off is-glob? (if is-func? 2 0))))
             (asm-context-labels text-ctx))
 

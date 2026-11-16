@@ -518,8 +518,10 @@
               (macro-expand (rename-expr form import-renames '()))
               (list form))
              ((memq (car form) '(define-kernel-struct define-static-buffer define-static-incbin))
-              (let ((expanded (macro-expand form)))
-                (expand-top expanded)))
+              (let* ((expanded (macro-expand form))
+                     (decls (drain-temp-declarations! temp-decls))
+                     (forms (expand-top expanded)))
+                (append decls forms)))
              ((symbol? (car form))
               (let* ((head (car form))
                      (resolved (let ((p (assq head import-renames))) (if p (cdr p) head)))
@@ -737,19 +739,20 @@
                                     (append (collect-existing-stdlib-interfaces) use-libs)
                                     use-libs))
                   (emit-codegen-output
-                   (lambda (ast src-name mod-prefix imported-prefixes)
-                     (let ((no-simd? (compiler-context-no-simd? (current-compiler-context))))
+                   (lambda (ast src-name mod-prefix imported-prefixes imported-invariants)
+                     (let* ((no-simd? (compiler-context-no-simd? (current-compiler-context)))
+                            (imp-raw-fns (let ((e (assq 'raw-fn imported-invariants))) (if e (cdr e) '()))))
                        (if (and emit-asm (not emit-obj))
                            (begin
                              (when (file-exists? emit-asm)
                                (delete-file emit-asm))
                              (let ((mem-port (open-output-string)))
-                               (codegen ast mem-port dump-ast? src-name emit-obj mod-prefix imported-prefixes freestanding? thread-getter no-simd?)
+                               (codegen ast mem-port dump-ast? src-name emit-obj mod-prefix imported-prefixes freestanding? thread-getter no-simd? imp-raw-fns)
                                (let ((asm-str (get-output-string mem-port))
                                      (out (open-output-file emit-asm)))
                                  (write-string asm-str out)
                                  (close-output-port out))))
-                           (codegen ast (current-output-port) dump-ast? src-name emit-obj mod-prefix imported-prefixes freestanding? thread-getter no-simd?)))))
+                           (codegen ast (current-output-port) dump-ast? src-name emit-obj mod-prefix imported-prefixes freestanding? thread-getter no-simd? imp-raw-fns)))))
                   (precompiled-interfaces (map load-interface-file all-use-libs)))
              (when stats?
                (stats-enabled-set! #t)
@@ -791,7 +794,7 @@
                            (analyzed (stats-time-pass "Pass 7: analyze-ast" (lambda () (analyze-ast anf-ast))))
                            (ast (stats-time-pass "Pass 8: closure-convert" (lambda () (closure-convert analyzed)))))
                       (stats-time-pass "Pass 9: codegen"
-                                       (lambda () (emit-codegen-output ast compile-lib mod-prefix imported-prefixes)))
+                                       (lambda () (emit-codegen-output ast compile-lib mod-prefix imported-prefixes imported-invariants)))
                       (set-gensym-namespace! #f)
                       (void)))))
                ((and (null? files) (or repl? (stdin-isatty?)))
@@ -828,7 +831,7 @@
                          (anf-ast (ast->anf optimized))
                          (analyzed (analyze-ast anf-ast))
                          (ast (closure-convert analyzed)))
-                    (emit-codegen-output ast "<stdin>" #f imported-prefixes)
+                    (emit-codegen-output ast "<stdin>" #f imported-prefixes imported-invariants)
                     (void))))
                (else
                 ;; Whole-Program or Incremental Link Compilation
@@ -874,7 +877,7 @@
                         (when dump-ast?
                           (write-debug-file "build/ast.scm" ast))
                         (stats-time-pass "Pass 9: codegen"
-                                         (lambda () (emit-codegen-output ast entry-file #f imported-prefixes)))
+                                         (lambda () (emit-codegen-output ast entry-file #f imported-prefixes imported-invariants)))
                         (void)))))))
              (when stats?
                (stats-dump)))))))))

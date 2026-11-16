@@ -124,6 +124,8 @@ dev-test: check-thread-safety check-offsets build/stage-dev build/runtime_standa
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-diagnostics.sh
 	@echo "--- Running Feature, Static Buffer/Incbin & Typed C Export Tests ---"
 	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-c-export-static.sh
+	@echo "--- Running BKL-Free Native (raw-fn) ABI & Validation Tests ---"
+	COMPILER=./build/stage-dev CC=$(CC) ./tests/test-raw-fn.sh
 
 build/.dev_verification_ok: build/stage-dev
 	@echo "[Dev Verification] Verifying incremental self-compilation with build/stage-dev..."

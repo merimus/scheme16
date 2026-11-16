@@ -4,6 +4,7 @@
           remove-duplicates
           lambda-free-vars
           scheme-symbol->abi-label
+          raw-fn-abi-label
 
           ;; Lambda
           make-ast-lambda
@@ -721,10 +722,10 @@
           (integer->char (+ 48 n))
           (integer->char (+ 55 n))))
 
-    (define (scheme-symbol->abi-label sym)
+    (define (symbol->prefixed-abi-label prefix-chars sym)
       (let* ((str (symbol->string sym))
              (len (string-length str)))
-        (let loop ((i 0) (acc '(#\_ #\G #\6 #\1 #\S)))
+        (let loop ((i 0) (acc prefix-chars))
           (if (>= i len)
               (string->symbol (list->string (reverse acc)))
               (let* ((ch (string-ref str i))
@@ -743,6 +744,12 @@
                            (cons (hex-digit lo)
                                  (cons (hex-digit hi)
                                        (cons #\_ acc))))))))))))
+
+    (define (scheme-symbol->abi-label sym)
+      (symbol->prefixed-abi-label '(#\_ #\G #\6 #\1 #\S) sym))
+
+    (define (raw-fn-abi-label sym)
+      (symbol->prefixed-abi-label '(#\_ #\R #\6 #\1 #\S) sym))
 
     ;; --- Shared Interprocedural Parameter & Continuation Escape Solver ---
     (define global-proc-params (make-hash-table))

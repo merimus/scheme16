@@ -573,6 +573,17 @@
             (else
              (error err-sym datum))))))
 
+    (define (make-atomic-cas-parser tag err-sym)
+      (lambda (datum loc override-dbg)
+        (let ((len (length datum)))
+          (cond
+            ((= len 4)
+             (list tag (parse (cadr datum) loc) (list 'Int 0) (parse (caddr datum) loc) (parse (cadddr datum) loc)))
+            ((= len 5)
+             (list tag (parse (cadr datum) loc) (parse (caddr datum) loc) (parse (cadddr datum) loc) (parse (car (cddddr datum)) loc)))
+            (else
+             (error err-sym datum))))))
+
     (define (parse-declare-form datum loc override-dbg)
       (if (>= (length datum) 3)
           (let* ((tag-expr (cadr datum))
@@ -653,7 +664,19 @@
                         (cons 'raw-ptr-read-u32 (make-ptr-read-parser 'RawPtrReadU32 'parse_raw-ptr-read-u32_expects_1_or_2_args))
                         (cons 'raw-ptr-write-u32! (make-ptr-write-parser 'RawPtrWriteU32 'parse_raw-ptr-write-u32!_expects_2_or_3_args))
                         (cons 'raw-ptr-read-s8 (make-ptr-read-parser 'RawPtrReadS8 'parse_raw-ptr-read-s8_expects_1_or_2_args))
-                        (cons 'raw-ptr-read-s16 (make-ptr-read-parser 'RawPtrReadS16 'parse_raw-ptr-read-s16_expects_1_or_2_args))))
+                        (cons 'raw-ptr-read-s16 (make-ptr-read-parser 'RawPtrReadS16 'parse_raw-ptr-read-s16_expects_1_or_2_args))
+                        (cons 'raw-ptr-read-s32 (make-ptr-read-parser 'RawPtrReadS32 'parse_raw-ptr-read-s32_expects_1_or_2_args))
+                        (cons 'atomic-raw-load-u32 (make-ptr-read-parser 'AtomicRawLoadU32 'parse_atomic-raw-load-u32_expects_1_or_2_args))
+                        (cons 'atomic-raw-load-s32 (make-ptr-read-parser 'AtomicRawLoadS32 'parse_atomic-raw-load-s32_expects_1_or_2_args))
+                        (cons 'atomic-raw-load-u64 (make-ptr-read-parser 'AtomicRawLoadU64 'parse_atomic-raw-load-u64_expects_1_or_2_args))
+                        (cons 'atomic-raw-store-u32! (make-ptr-write-parser 'AtomicRawStoreU32 'parse_atomic-raw-store-u32!_expects_2_or_3_args))
+                        (cons 'atomic-raw-store-u64! (make-ptr-write-parser 'AtomicRawStoreU64 'parse_atomic-raw-store-u64!_expects_2_or_3_args))
+                        (cons 'atomic-raw-fetch-add-u32! (make-ptr-write-parser 'AtomicRawFetchAddU32 'parse_atomic-raw-fetch-add-u32!_expects_2_or_3_args))
+                        (cons 'atomic-raw-fetch-add-s32! (make-ptr-write-parser 'AtomicRawFetchAddS32 'parse_atomic-raw-fetch-add-s32!_expects_2_or_3_args))
+                        (cons 'atomic-raw-fetch-add-u64! (make-ptr-write-parser 'AtomicRawFetchAddU64 'parse_atomic-raw-fetch-add-u64!_expects_2_or_3_args))
+                        (cons 'atomic-raw-cas-u32! (make-atomic-cas-parser 'AtomicRawCasU32 'parse_atomic-raw-cas-u32!_expects_3_or_4_args))
+                        (cons 'atomic-raw-cas-s32! (make-atomic-cas-parser 'AtomicRawCasS32 'parse_atomic-raw-cas-s32!_expects_3_or_4_args))
+                        (cons 'atomic-raw-cas-u64! (make-atomic-cas-parser 'AtomicRawCasU64 'parse_atomic-raw-cas-u64!_expects_3_or_4_args))))
         ht))
 
     (define (parse datum . opt-args)

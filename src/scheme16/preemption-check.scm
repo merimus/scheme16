@@ -347,6 +347,7 @@
             (alloc-graph (make-hash-table 'eq?))
             (direct-allocs (make-hash-table 'eq?))
             (rest-procs (make-hash-table 'eq?))
+            (proc-asts (make-hash-table 'eq?))
             (declared-internals '()))
         (define (record-proc! name lam-node lex-env)
           (let* ((is-rest? (eq? (car lam-node) 'LambdaRest))
@@ -361,6 +362,7 @@
                               (cdr a-res))))
             (when is-rest?
               (hash-table-set! rest-procs name #t))
+            (hash-table-set! proc-asts name (cons lam-node lex-env))
             (hash-table-set! call-graph name (car p-res))
             (hash-table-set! alloc-graph name (car a-res))
             (when (pair? reasons)
@@ -415,7 +417,7 @@
                                     (cadr val))))
                     (scan-internals body params)))))
             (cadr ast)))
-        (list call-graph alloc-graph direct-allocs rest-procs declared-internals)))
+        (list call-graph alloc-graph direct-allocs rest-procs declared-internals proc-asts)))
 
     (define (find-path-to-target start target? cg)
       (let ((visited (make-hash-table 'eq?)))
@@ -447,6 +449,8 @@
              (direct-allocs (list-ref graphs 2))
              (rest-procs (list-ref graphs 3))
              (declared-internals (list-ref graphs 4))
+             (proc-asts (list-ref graphs 5))
+             (imp-raw-fn (let ((e (assq 'raw-fn imported-invariants))) (if e (cdr e) '())))
              (ctx (current-compiler-context))
              (decls-ht (compiler-context-declarations ctx))
              (preds (make-hazard-predicates direct-allocs rest-procs imported-invariants))
@@ -558,7 +562,144 @@
                           (string-append "ALLOCATION HAZARD: procedure '" (symbol->string sym)
                                          "' declared no-alloc allocates via '" (symbol->string target)
                                          "' (" reason ") (call path: "
-                                         (call-path->string alloc-path) ")")))))))))
+                                         (call-path->string alloc-path) ")"))))))))
+          (when (memq 'raw-fn tags)
+            (let ((entry (hash-table-ref/default proc-asts sym #f)))
+              (when entry
+                (check-raw-fn-proc! sym (car entry) (cdr entry))))))
+
+        (define raw-fn-forbidden-tags
+          '(AllowAlloc LambdaRest SetVar ForeignCall
+            Cons MakeVector MakeBytevector MakeString AllocateRawNurseryObject
+            StringAppend BytevectorSliceToString CodeToString BignumMake
+            VectorSet SetCar SetCdr AtomicStore AtomicCas HeapSet
+            BytevectorCopy BytevectorU8Set BignumSet StringSetInt
+            CallCC CallDC WithExceptionHandler Raise Error Exit
+            CollectGarbage TriggerStackmapDump RegisterBignumHandler
+            SysOpen SysRead SysWrite SysClose SysExit
+            SysThreadMake SysThreadStart SysThreadYield SysThreadJoin
+            SysMutexMake SysMutexLock SysMutexUnlock
+            SysCondvarMake SysCondvarWait SysCondvarSignal SysCondvarBroadcast
+            Gensym CurrentSecond CurrentJiffy CommandLine
+            GetEnvironmentVariable FileExists DeleteFile SymbolToString StringToSymbol
+            Flonum FlPlus FlMinus FlTimes FlDiv FlLt FlGt FlLe FlGe FlEq
+            FlonumP NanP InfiniteP FiniteP FlonumToInteger IntegerToFlonum
+            Sin Cos Tan Asin Acos Atan Atan2 Log Exp Sqrt))
+
+        (define (check-raw-fn-proc! sym lam-node lex-env)
+          (define (fail! reason)
+            (report!
+              (string-append "RAW-FN VIOLATION: procedure '" (symbol->string sym)
+                             "' " reason)))
+          (define (check-expr node local-procs self-direct?)
+            (cond
+              ((not (pair? node)) #f)
+              ((not (symbol? (car node)))
+               (check-expr (car node) local-procs #f)
+               (check-expr (cdr node) local-procs #f))
+              (else
+               (let ((tag (car node)))
+                 (cond
+                   ((memq tag '(Lit Quote LitSym LitStr Int Bool Char Null Void
+                                Var CpuPause CpuMfence CpuSfence CpuLfence
+                                CpuCli CpuSti CpuReadFlags CpuInterruptsEnabled
+                                CpuReadCr2 CpuReadCr3 CpuSwapgs PtrNull
+                                StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm))
+                    #f)
+                   ((memq tag raw-fn-forbidden-tags)
+                    (fail! (string-append "uses forbidden construct '" (symbol->string tag) "'")))
+                   ((eq? tag 'Lambda)
+                    (if self-direct?
+                        (check-expr (caddr node) local-procs #f)
+                        (fail! "creates a non-direct closure/lambda (requires heap allocation)")))
+                   ((eq? tag 'Let)
+                    (let* ((bindings (cadr node))
+                           (body (caddr node))
+                           (new-lp (let loop ((bs bindings) (acc local-procs))
+                                     (if (null? bs)
+                                         acc
+                                         (let ((bvar (caar bs))
+                                               (brhs (cadar bs)))
+                                           (if (and (pair? brhs)
+                                                    (eq? (car brhs) 'Lambda)
+                                                    (not (var-escapes? bvar body)))
+                                               (loop (cdr bs) (cons bvar acc))
+                                               (loop (cdr bs) acc)))))))
+                      (for-each (lambda (b)
+                                  (let ((bvar (car b))
+                                        (brhs (cadr b)))
+                                    (check-expr brhs local-procs (memq bvar new-lp))))
+                                bindings)
+                      (check-expr body new-lp #f)))
+                   ((eq? tag 'Letrec)
+                    (let* ((bindings (cadr node))
+                           (body (caddr node))
+                           (scope (list 'Begin (cons body (map cadr bindings))))
+                           (new-lp (let loop ((bs bindings) (acc local-procs))
+                                     (if (null? bs)
+                                         acc
+                                         (let ((bvar (caar bs))
+                                               (brhs (cadar bs)))
+                                           (if (and (pair? brhs)
+                                                    (eq? (car brhs) 'Lambda)
+                                                    (not (var-escapes? bvar scope)))
+                                               (loop (cdr bs) (cons bvar acc))
+                                               (loop (cdr bs) acc)))))))
+                      (for-each (lambda (b)
+                                  (let ((bvar (car b))
+                                        (brhs (cadr b)))
+                                    (check-expr brhs new-lp (memq bvar new-lp))))
+                                bindings)
+                      (check-expr body new-lp #f)))
+                   ((eq? tag 'ForeignCallLeaf)
+                    (for-each (lambda (x) (check-expr x local-procs #f)) (cdddr node)))
+                   ((eq? tag 'App)
+                    (let ((op (cadr node))
+                          (args (caddr node)))
+                      (cond
+                        ((and (pair? op) (eq? (car op) 'Lambda))
+                         (check-expr op local-procs #t))
+                        ((and (pair? op) (eq? (car op) 'Var))
+                         (let* ((target (cadr op))
+                                (s (symbol->string target))
+                                (slen (string-length s))
+                                (base-op
+                                 (cond
+                                   ((and (> slen 16)
+                                         (string=? (substring s 0 16) "lib_scheme_base_"))
+                                    (string->symbol (substring s 16 slen)))
+                                   ((and (> slen 23)
+                                         (string=? (substring s 0 23) "lib_sagos_core_prelude_"))
+                                    (string->symbol (substring s 23 slen)))
+                                   (else target)))
+                                (argc (length args))
+                                (is-raw-fn-inline-op?
+                                 (cond
+                                   ((memq base-op '(+ *)) #t)
+                                   ((memq base-op '(- = < > <= >=)) (>= argc 1))
+                                   ((memq base-op '(binary-+ binary-- binary-* binary-=
+                                                    binary-< binary-> binary-<= binary->=))
+                                    (= argc 2))
+                                   ((memq base-op '(not zero? positive? negative? abs square
+                                                    boolean? integer? null? symbol? char?
+                                                    pair? vector? bytevector? string?
+                                                    procedure? flonum?))
+                                    (= argc 1))
+                                   (else #f))))
+                           (unless (or is-raw-fn-inline-op?
+                                       (memq target local-procs)
+                                       (eq? target sym)
+                                       (proc-has-declaration? target 'raw-fn)
+                                       (memq target imp-raw-fn))
+                             (fail! (string-append "calls non-raw-fn procedure '" (symbol->string target) "'")))))
+                        (else
+                         (fail! "performs indirect/dynamic closure call")))
+                      (for-each (lambda (a) (check-expr a local-procs #f)) args)))
+                   (else
+                    (for-each (lambda (x) (check-expr x local-procs #f)) (cdr node))))))))
+          (if (eq? (car lam-node) 'LambdaRest)
+              (fail! "cannot have variadic rest parameter (requires heap pair allocation)")
+              (check-expr (caddr lam-node) '() #f)))
 
         (define (contains-node-tag? node target-tag)
           (cond
@@ -685,13 +826,15 @@
              (is-yielding? (car preds))
              (is-enable-irq? (cadr preds))
              (alloc-target-reasons (caddr preds))
+             (imp-raw-fn (let ((e (assq 'raw-fn imported-invariants))) (if e (cdr e) '())))
              (raw-candidates (if exported-syms
                                  (append exported-syms (hash-table-keys cg))
                                  (hash-table-keys cg)))
              (seen (make-hash-table 'eq?))
              (yielding-acc '())
              (allocating-acc '())
-             (enable-irq-acc '()))
+             (enable-irq-acc '())
+             (raw-fn-acc '()))
         (for-each
           (lambda (sym)
             (when (and (symbol? sym) (not (hash-table-ref/default seen sym #f)))
@@ -704,9 +847,13 @@
                 (set! allocating-acc (cons sym allocating-acc)))
               (when (or (is-enable-irq? sym)
                         (find-path-to-target sym is-enable-irq? cg))
-                (set! enable-irq-acc (cons sym enable-irq-acc)))))
+                (set! enable-irq-acc (cons sym enable-irq-acc)))
+              (when (or (proc-has-declaration? sym 'raw-fn)
+                        (memq sym imp-raw-fn))
+                (set! raw-fn-acc (cons sym raw-fn-acc)))))
           raw-candidates)
         (list (cons 'yielding (reverse yielding-acc))
               (cons 'allocating (reverse allocating-acc))
-              (cons 'enable-irq (reverse enable-irq-acc)))))
+              (cons 'enable-irq (reverse enable-irq-acc))
+              (cons 'raw-fn (reverse raw-fn-acc)))))
   ))

@@ -60,6 +60,10 @@
           codegen-context-set-freestanding-thread-getter!
           codegen-context-no-simd?
           codegen-context-set-no-simd!
+          codegen-context-raw-fn?
+          codegen-context-set-raw-fn?!
+          codegen-context-imported-raw-fns
+          codegen-context-set-imported-raw-fns!
           codegen-context-static-buffers-val
           codegen-context-register-static-buffer!
           codegen-context-static-incbins-val
@@ -163,7 +167,7 @@
           (list '())
           (list #f)
           (list initial-files)
-          (vector #f '() '() #f #f #f '() '() '()))))
+          (vector #f '() '() #f #f #f '() '() '() #f '()))))
 
     (define (derive-lambda-codegen-context ctx frame-size-box current-proc-val new-parent-cell)
       (make-codegen-context
@@ -235,6 +239,24 @@
       (if (> (vector-length (codegen-context-module-info ctx)) 5)
           (vector-set! (codegen-context-module-info ctx) 5 (and val #t))
           #f))
+    (define (codegen-context-raw-fn? ctx)
+      (let ((mi (codegen-context-module-info ctx)))
+        (if (> (vector-length mi) 9)
+            (and (vector-ref mi 9) #t)
+            #f)))
+    (define (codegen-context-set-raw-fn?! ctx val)
+      (let ((mi (codegen-context-module-info ctx)))
+        (when (> (vector-length mi) 9)
+          (vector-set! mi 9 (and val #t)))))
+    (define (codegen-context-imported-raw-fns ctx)
+      (let ((mi (codegen-context-module-info ctx)))
+        (if (> (vector-length mi) 10)
+            (vector-ref mi 10)
+            '())))
+    (define (codegen-context-set-imported-raw-fns! ctx val)
+      (let ((mi (codegen-context-module-info ctx)))
+        (when (> (vector-length mi) 10)
+          (vector-set! mi 10 val))))
     (define (codegen-context-separate-mode? ctx)
       (or (and (codegen-context-module-prefix-val ctx) #t)
           (not (null? (codegen-context-imported-prefixes-val ctx)))))

@@ -80,10 +80,17 @@
                            ctx
                            frame-size-box
                            (list label (max 0 (- arg-count 6)))
-                           new-parent-cell)))
+                           new-parent-cell))
+             (is-raw-fn? (or (codegen-context-raw-fn? ctx)
+                             (proc-has-declaration? label 'raw-fn)))
+             (raw-fn-exp (and is-raw-fn? (get-raw-fn-export label)))
+             (raw-fn-abi-lbl (and raw-fn-exp (raw-fn-abi-label raw-fn-exp))))
         (when global?
           (set-car! (codegen-context-current-proc ctx) label))
-        (let* ((body-lir (expr->lir body lambda-env init-si lambda-ctx #t))
+        (let* ((prev-raw-fn? (codegen-context-raw-fn? lambda-ctx))
+               (_ (codegen-context-set-raw-fn?! lambda-ctx is-raw-fn?))
+               (body-lir (expr->lir body lambda-env init-si lambda-ctx #t))
+               (_ (codegen-context-set-raw-fn?! lambda-ctx prev-raw-fn?))
                (jp-res (extract-join-points-lir! lambda-ctx))
                (jp-labels (car jp-res))
                (jp-lir (cdr jp-res))
@@ -110,10 +117,17 @@
               (if (and (not wrapper) (or global? c-exp))
                   (list (list 'raw (string-append "    .globl " (symbol->string label) "\n")))
                   '()))
+            (if raw-fn-abi-lbl
+                (list (list 'raw (string-append "    .globl " (symbol->string raw-fn-abi-lbl) "\n"))
+                      (list 'raw (string-append "    .type " (symbol->string raw-fn-abi-lbl) ", @function\n")))
+                '())
             (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
                   '(cfi ".cfi_startproc")
-                  (list 'label label)
-                  (list 'comment (string-append "procedure entry (lambda (" (format-arg-list-str args) ") ...)"))
+                  (list 'label label))
+            (if raw-fn-abi-lbl
+                (list (list 'label raw-fn-abi-lbl))
+                '())
+            (list (list 'comment (string-append "procedure entry (lambda (" (format-arg-list-str args) ") ...)"))
                   '(pushq %rbp)
                   '(cfi ".cfi_def_cfa_offset 16")
                   '(cfi ".cfi_offset %rbp, -16")
@@ -131,21 +145,27 @@
                                  (cons (list 'comment (string-append "spill argument '" arg-name "' to stack slot " (number->string spill-offset)))
                                        acc))))
                    acc)))
-            (reverse
-             (let loop ((idx (+ reg-count 2)) (acc '()))
-               (if (not (> idx final-word-count))
-                   (loop (+ idx 1)
-                         (cons (list 'movq (list 'imm val-nil) (list 'offset (- 0 (* idx 8)) '%rbp))
-                               (cons (list 'comment (string-append "initialize local slot " (number->string (- 0 (* idx 8))) " to nil (val-nil)"))
-                                     acc)))
-                   acc)))
-            (list (list 'cooperative-gc-check label-no-gc final-boxed-count final-word-count))
+            (if is-raw-fn?
+                '()
+                (reverse
+                 (let loop ((idx (+ reg-count 2)) (acc '()))
+                   (if (not (> idx final-word-count))
+                       (loop (+ idx 1)
+                             (cons (list 'movq (list 'imm val-nil) (list 'offset (- 0 (* idx 8)) '%rbp))
+                                   (cons (list 'comment (string-append "initialize local slot " (number->string (- 0 (* idx 8))) " to nil (val-nil)"))
+                                         acc)))
+                       acc))))
+            (if is-raw-fn?
+                '()
+                (list (list 'cooperative-gc-check label-no-gc final-boxed-count final-word-count)))
             body-lir
             (emit-lambda-epilogue label)
             (map (lambda (jlbl) (list 'join-point-meta jlbl)) jp-labels)
             jp-lir))))
 
     (define (emit-lambda-rest-procedure-lir label fixed-args rest-arg body word-count lambda-env dbg ctx new-parent-cell global?)
+      (when (or (codegen-context-raw-fn? ctx) (proc-has-declaration? label 'raw-fn))
+        (error "LambdaRest (variadic rest arguments) is forbidden inside raw-fn" label))
       (let* ((fixed-count (length fixed-args))
              (init-si -64)
              (var-count (count-var-bindings lambda-env))
@@ -320,11 +340,17 @@
                                      (cons (or (assq '*chain-root* env) (cons '*chain-root* 'top))
                                            (append arg-bindings (append fv-bindings globals))))))
              (word-count (list-ref expr 4))
-             (new-parent-cell (list #f)))
+             (new-parent-cell (list #f))
+             (queued-raw-fn? (or (codegen-context-raw-fn? ctx)
+                                 (proc-has-declaration? label 'raw-fn))))
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
-                                (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell #t))
+                                (let ((prev-rf (codegen-context-raw-fn? ctx)))
+                                  (codegen-context-set-raw-fn?! ctx queued-raw-fn?)
+                                  (let ((res (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell #t)))
+                                    (codegen-context-set-raw-fn?! ctx prev-rf)
+                                    res)))
                               #f
                               new-parent-cell
                               (append global-captured-vars global-join-point-fvs)
@@ -352,11 +378,17 @@
                                      (cons (or (assq '*chain-root* env) (cons '*chain-root* 'top))
                                            (append arg-bindings (append fv-bindings globals))))))
              (word-count (list-ref expr 5))
-             (new-parent-cell (list #f)))
+             (new-parent-cell (list #f))
+             (queued-raw-fn? (or (codegen-context-raw-fn? ctx)
+                                 (proc-has-declaration? label 'raw-fn))))
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
-                                (emit-lambda-rest-procedure-lir label fixed-args rest-arg body word-count lambda-env dbg ctx new-parent-cell #t))
+                                (let ((prev-rf (codegen-context-raw-fn? ctx)))
+                                  (codegen-context-set-raw-fn?! ctx queued-raw-fn?)
+                                  (let ((res (emit-lambda-rest-procedure-lir label fixed-args rest-arg body word-count lambda-env dbg ctx new-parent-cell #t)))
+                                    (codegen-context-set-raw-fn?! ctx prev-rf)
+                                    res)))
                               #f
                               new-parent-cell
                               (append global-captured-vars global-join-point-fvs)
@@ -378,13 +410,19 @@
              (proc-has-sp? (has-safe-point? body))
              (lambda-env (cons (cons '*proc-has-sp* proc-has-sp?)
                                (cons env-binding (cons (cons '*chain-root* 'local) (append arg-bindings globals)))))
-             (new-parent-cell (list #f)))
+             (new-parent-cell (list #f))
+             (queued-raw-fn? (or (codegen-context-raw-fn? ctx)
+                                 (proc-has-declaration? label 'raw-fn))))
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
                                 (let* ((c-exp (get-proc-c-export label))
-                                       (wrapper (and c-exp (get-c-export-wrapper c-exp))))
-                                  (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell (and c-exp (not wrapper)))))
+                                       (wrapper (and c-exp (get-c-export-wrapper c-exp)))
+                                       (prev-rf (codegen-context-raw-fn? ctx)))
+                                  (codegen-context-set-raw-fn?! ctx queued-raw-fn?)
+                                  (let ((res (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell (and c-exp (not wrapper)))))
+                                    (codegen-context-set-raw-fn?! ctx prev-rf)
+                                    res)))
                               #f
                               new-parent-cell
                               (append global-captured-vars global-join-point-fvs)
@@ -408,11 +446,17 @@
              (proc-has-sp? (has-safe-point? body))
              (lambda-env (cons (cons '*proc-has-sp* proc-has-sp?)
                                (cons env-binding (cons (cons '*chain-root* 'local) (append arg-bindings globals)))))
-             (new-parent-cell (list #f)))
+             (new-parent-cell (list #f))
+             (queued-raw-fn? (or (codegen-context-raw-fn? ctx)
+                                 (proc-has-declaration? label 'raw-fn))))
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
-                                (emit-lambda-rest-procedure-lir label fixed-args rest-arg body word-count lambda-env dbg ctx new-parent-cell #f))
+                                (let ((prev-rf (codegen-context-raw-fn? ctx)))
+                                  (codegen-context-set-raw-fn?! ctx queued-raw-fn?)
+                                  (let ((res (emit-lambda-rest-procedure-lir label fixed-args rest-arg body word-count lambda-env dbg ctx new-parent-cell #f)))
+                                    (codegen-context-set-raw-fn?! ctx prev-rf)
+                                    res)))
                               #f
                               new-parent-cell
                               (append global-captured-vars global-join-point-fvs)
