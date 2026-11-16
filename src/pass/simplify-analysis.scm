@@ -85,6 +85,9 @@
                    (NullP ,val-expr))))))
 
 (define inline-env '())
+(define const-env '())
+(define current-globals '())
+(define current-mutated-vars '())
 (define external-inline-env '())
 (define (set-external-inline-env! env)
   (set! external-inline-env env))
@@ -283,6 +286,43 @@
                       (every (lambda (e) (rec e bvars)) (cdr node))))))))))
     (rec ast bound-vars)))
 
+(define (const-scalar-node? node)
+  (and (pair? node)
+       (memq (car node) '(Int Bool Char Null))))
+
+(define (local-const-node? node)
+  (or (const-scalar-node? node)
+      (and (pair? node)
+           (memq (car node) '(StaticBufferAddr StaticIncbinAddr StaticAddr)))))
+
+(define (collect-top-level-const-globals ast mutated-vars globals pred?)
+  (let ((acc '()))
+    (letrec ((try-add!
+              (lambda (name val)
+                (when (and (memq name globals)
+                           (not (memq name mutated-vars))
+                           (not (assq name acc))
+                           (pred? val))
+                  (set! acc (cons (list name val) acc)))))
+             (scan-init
+              (lambda (node)
+                (when (pair? node)
+                  (let ((tag (car node)))
+                    (cond
+                      ((eq? tag 'Program)
+                       (for-each (lambda (b) (try-add! (car b) (cadr b))) (cadr node))
+                       (scan-init (caddr node)))
+                      ((eq? tag 'Begin)
+                       (for-each scan-init (cadr node)))
+                      ((eq? tag 'Let)
+                       (for-each (lambda (b) (scan-init (cadr b))) (cadr node))
+                       (scan-init (caddr node)))
+                      ((eq? tag 'SetVar)
+                       (try-add! (cadr node) (caddr node)))
+                      (else #f)))))))
+      (scan-init ast)
+      (reverse acc))))
+
 (define (extract-interface-inline-defs ast exported-internal-syms mod-prefix imported-prefixes)
   (if (or (not (and (pair? ast) (eq? (car ast) 'Program)))
           (memq mod-prefix '(lib_scheme_base lib_scheme_cxr)))
@@ -292,8 +332,10 @@
              (mutated-vars (collect-mutated-vars ast globals))
              (valid-prefixes (if mod-prefix
                                  (cons mod-prefix imported-prefixes)
-                                 imported-prefixes)))
-        (let loop ((bs bindings) (acc '()))
+                                 imported-prefixes))
+             (const-defs (filter (lambda (entry) (memq (car entry) exported-internal-syms))
+                                 (collect-top-level-const-globals ast mutated-vars globals const-scalar-node?))))
+        (let loop ((bs bindings) (acc (reverse const-defs)))
           (if (null? bs)
               (reverse acc)
               (let* ((b (car bs))
@@ -466,13 +508,35 @@
                   ,(make-list-search-loop x-sym lst-sym assoc? eq-cmp)
                   ,(make-list-search-loop x-sym lst-sym assoc? equal-cmp))))))))
 
+(define (simplify-top-level-expr expr type-env)
+  (cond
+    ((not (pair? expr)) (simplify-rec expr type-env))
+    ((eq? (car expr) 'Begin)
+     (list 'Begin (map (lambda (e) (simplify-top-level-expr e type-env)) (cadr expr))))
+    ((eq? (car expr) 'SetVar)
+     (let* ((var (cadr expr))
+            (sval (simplify-rec (caddr expr) type-env)))
+       (when (and (not global-no-optimization)
+                  (memq var current-globals)
+                  (not (memq var current-mutated-vars))
+                  (local-const-node? sval)
+                  (not (assq var const-env)))
+         (set! const-env (cons (list var sval) const-env)))
+       (list 'SetVar var sval)))
+    (else
+     (simplify-rec expr type-env))))
+
 (define (simplify-rec ast type-env)
   (cond
     ((not (pair? ast)) ast)
     (else
      (let ((tag (car ast)))
        (cond
-         ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void Var)) ast)
+         ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void)) ast)
+
+         ((eq? tag 'Var)
+          (let ((c-entry (and (not global-no-optimization) (assq (cadr ast) const-env))))
+            (if c-entry (cadr c-entry) ast)))
 
          ((eq? tag 'Plus)
            (let ((left (simplify-rec (cadr ast) type-env))
@@ -619,6 +683,7 @@
                                            (cons (cons var t) acc-env))))
                                      '()
                                      bindings))
+                   (simplified-body (simplify-top-level-expr body global-env))
                    (simplified-bindings
                     (map (lambda (b)
                            (let ((prev-raw in-raw-fn-simplify?))
@@ -627,8 +692,7 @@
                              (let ((res (list (car b) (simplify-rec (cadr b) global-env))))
                                (set! in-raw-fn-simplify? prev-raw)
                                res)))
-                         bindings))
-                   (simplified-body (simplify-rec body global-env)))
+                         bindings)))
               (eliminate-dead-program-globals simplified-bindings simplified-body))))
          
          ((eq? tag 'SetVar)
@@ -969,7 +1033,9 @@
                       (= (length operands) 2))
                  (list 'Eq (car operands) (cadr operands)))
 
-                ((and (pair? op) (eq? (car op) 'Var) (assq (cadr op) inline-env)
+                ((and (pair? op) (eq? (car op) 'Var)
+                      (let ((entry (assq (cadr op) inline-env)))
+                        (and entry (pair? (cadr entry)) (eq? (caadr entry) 'Lambda)))
                       (not (memq (cadr op) active-inlines))
                       (if (assq (cadr op) external-inline-env)
                           (null? active-inlines)
@@ -1746,7 +1812,14 @@
                                   '()))
           (extended-init-env (append global-param-types init-type-env)))
      (set-global-solved-parameter-types! (append global-param-types (get-global-solved-parameter-types)))
-     (set! inline-env (append external-inline-env (collect-inlinable-procs ast mutated globals)))
+     (let* ((ext-procs (filter (lambda (e) (and (pair? (cdr e)) (pair? (cadr e)) (eq? (caadr e) 'Lambda)))
+                               external-inline-env))
+            (ext-consts (filter (lambda (e) (and (pair? (cdr e)) (const-scalar-node? (cadr e))))
+                                external-inline-env)))
+       (set! current-globals globals)
+       (set! current-mutated-vars mutated)
+       (set! inline-env (append ext-procs (collect-inlinable-procs ast mutated globals)))
+       (set! const-env (append ext-consts (collect-top-level-const-globals ast mutated globals local-const-node?))))
      (set! active-inlines '())
      (set-global-local-procs! '())
      (when (not (gensym-namespace))
