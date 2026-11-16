@@ -68,11 +68,12 @@
       '(%bytevector-copy!))
 
     (define core-syntax-keywords
-      '(begin let letrec if lambda set! quote quasiquote unquote unquote-splicing Program %foreign-call %foreign-call-leaf %allow-alloc %no-alloc %no-preempt))
+      '(begin let letrec if lambda set! quote quasiquote unquote unquote-splicing Program %foreign-call %foreign-call-leaf %allow-alloc %no-alloc %no-preempt %static-buffer-addr %static-incbin-addr %static-addr))
 
     (define macro-syntax-keywords
       '(cond and or let* guard define-record-type let-values let*-values parameterize
         case when unless else => define-foreign define-foreign-leaf define-kernel-struct define-c-export
+        define-static-buffer define-static-incbin static-symbol-addr
         declare export-c-symbol critical-section without-preemption with-interrupts-disabled with-spinlock with-spinlock-irqsave
         allow-alloc without-allocations))
 
@@ -149,6 +150,7 @@
         cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
         cpu-cli! cpu-sti! cpu-read-flags cpu-flags cpu-interrupts-enabled? cpu-restore-flags!
         %declare declare export-c-symbol define-c-export critical-section without-preemption with-interrupts-disabled with-spinlock with-spinlock-irqsave
+        define-static-buffer define-static-incbin static-symbol-addr %static-buffer-addr %static-incbin-addr %static-addr
         %allow-alloc %no-alloc %no-preempt allow-alloc without-allocations
         atomic-load atomic-store! atomic-fetch-add! atomic-cas!
         ptr-null ptr-null? ptr->fixnum fixnum->ptr object->raw-ptr raw-ptr->object u64-not c-pointer->raw-ptr

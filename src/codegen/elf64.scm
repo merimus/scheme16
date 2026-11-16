@@ -27,6 +27,7 @@
     (define SHT_SYMTAB   2)
     (define SHT_STRTAB   3)
     (define SHT_RELA     4)
+    (define SHT_NOBITS   8)
 
     (define SHF_WRITE     #x01)
     (define SHF_ALLOC     #x02)
@@ -142,6 +143,13 @@
                                            . opt-dwarf)
       (let* ((has-dwarf? (and (pair? opt-dwarf) (pair? (car opt-dwarf))))
              (dwarf-list (if has-dwarf? (car opt-dwarf) '()))
+             (sec-ext (if (and (pair? opt-dwarf) (pair? (cdr opt-dwarf))) (cadr opt-dwarf) #f))
+             (bss-size (if sec-ext (list-ref sec-ext 0) 0))
+             (bss-align (if sec-ext (max 8 (list-ref sec-ext 1)) 8))
+             (rodata-align (if sec-ext (max 8 (list-ref sec-ext 2)) 8))
+             (data-align (if sec-ext (max 8 (list-ref sec-ext 3)) 8))
+             (has-bss? (> bss-size 0))
+             (bss-sec-idx (if has-dwarf? 16 9))
              (eh-frame-bv      (if has-dwarf? (list-ref dwarf-list 0) (make-bytevector 0 0)))
              (eh-frame-relocs  (if has-dwarf? (list-ref dwarf-list 1) '()))
              (debug-abbrev-bv  (if has-dwarf? (list-ref dwarf-list 2) (make-bytevector 0 0)))
@@ -204,15 +212,17 @@
 
           (for-each
             (lambda (s)
-              (let ((sz (if (pair? (cdr (cddddr s))) (cadr (cddddr s)) 0)))
-                (add-sym! (car s) STB_LOCAL (car (cddddr s)) (cadr s) (caddr s) sz)))
+              (let ((sz (if (pair? (cdr (cddddr s))) (cadr (cddddr s)) 0))
+                    (shndx (if (eq? (cadr s) 'bss) bss-sec-idx (cadr s))))
+                (add-sym! (car s) STB_LOCAL (car (cddddr s)) shndx (caddr s) sz)))
             (reverse local-syms))
 
           (let ((first-global-sym-idx next-sym-idx))
             (for-each
               (lambda (s)
-                (let ((sz (if (pair? (cdr (cddddr s))) (cadr (cddddr s)) 0)))
-                  (add-sym! (car s) STB_GLOBAL (car (cddddr s)) (cadr s) (caddr s) sz)))
+                (let ((sz (if (pair? (cdr (cddddr s))) (cadr (cddddr s)) 0))
+                      (shndx (if (eq? (cadr s) 'bss) bss-sec-idx (cadr s))))
+                  (add-sym! (car s) STB_GLOBAL (car (cddddr s)) shndx (caddr s) sz)))
               (reverse global-syms))
 
             ;; Emit relocations for .text, .rodata, .data, .eh_frame, .debug_info, .debug_line
@@ -258,11 +268,12 @@
             ;;   6: .rela.text, 7: .rela.rodata, 8: .rela.data, 9: .note.GNU-stack, 10: .shstrtab (11 sections)
             (let* ((symtab-sec-idx (if has-dwarf? 8 4))
                    (strtab-sec-idx (if has-dwarf? 9 5))
-                   (shstrtab-sec-idx (if has-dwarf? 17 10))
-                   (total-sections (if has-dwarf? 18 11))
+                   (shstrtab-sec-idx (if has-dwarf? (if has-bss? 18 17) (if has-bss? 11 10)))
+                   (total-sections (if has-dwarf? (if has-bss? 19 18) (if has-bss? 12 11)))
                    (sh-name-text         (strtab-intern! shstrtab ".text"))
                    (sh-name-rodata       (strtab-intern! shstrtab ".rodata"))
                    (sh-name-data         (strtab-intern! shstrtab ".data"))
+                   (sh-name-bss          (if has-bss? (strtab-intern! shstrtab ".bss") 0))
                    (sh-name-eh-frame     (if has-dwarf? (strtab-intern! shstrtab ".eh_frame") 0))
                    (sh-name-debug-abbrev (if has-dwarf? (strtab-intern! shstrtab ".debug_abbrev") 0))
                    (sh-name-debug-info   (if has-dwarf? (strtab-intern! shstrtab ".debug_info") 0))
@@ -372,9 +383,9 @@
                                                 ;; 1: .text
                                                 (emit-elf64-shdr! out sh-name-text SHT_PROGBITS (logior SHF_ALLOC SHF_EXECINSTR) 0 off-text sz-text 0 0 16 0)
                                                 ;; 2: .rodata
-                                                (emit-elf64-shdr! out sh-name-rodata SHT_PROGBITS SHF_ALLOC 0 off-rodata sz-rodata 0 0 8 0)
+                                                (emit-elf64-shdr! out sh-name-rodata SHT_PROGBITS SHF_ALLOC 0 off-rodata sz-rodata 0 0 rodata-align 0)
                                                 ;; 3: .data
-                                                (emit-elf64-shdr! out sh-name-data SHT_PROGBITS (logior SHF_ALLOC SHF_WRITE) 0 off-data sz-data 0 0 8 0)
+                                                (emit-elf64-shdr! out sh-name-data SHT_PROGBITS (logior SHF_ALLOC SHF_WRITE) 0 off-data sz-data 0 0 data-align 0)
 
                                                 (if has-dwarf?
                                                     (begin
@@ -409,6 +420,10 @@
                                                       (emit-elf64-shdr! out sh-name-rela-dbgline SHT_RELA SHF_INFO_LINK 0 off-rela-dbgline sz-rela-dbgline symtab-sec-idx 7 8 24))
                                                     #f)
 
+                                                ;; .bss (when static buffers exist)
+                                                (if has-bss?
+                                                    (emit-elf64-shdr! out sh-name-bss SHT_NOBITS (logior SHF_ALLOC SHF_WRITE) 0 off-shstrtab bss-size 0 0 bss-align 0)
+                                                    #f)
                                                 ;; .note.GNU-stack
                                                 (emit-elf64-shdr! out sh-name-gnustack SHT_PROGBITS 0 0 off-shstrtab 0 0 0 1 0)
                                                 ;; .shstrtab
@@ -447,14 +462,11 @@
     (define (write-elf64-object-file filename text-bv rodata-bv data-bv
                                      defined-symbols
                                      text-relocs rodata-relocs data-relocs . opt-dwarf-sections)
-      (let ((bv (if (null? opt-dwarf-sections)
-                    (build-elf64-object-bytevector text-bv rodata-bv data-bv
-                                                   defined-symbols
-                                                   text-relocs rodata-relocs data-relocs)
-                    (build-elf64-object-bytevector text-bv rodata-bv data-bv
-                                                   defined-symbols
-                                                   text-relocs rodata-relocs data-relocs
-                                                   (car opt-dwarf-sections))))
+      (let ((bv (apply build-elf64-object-bytevector
+                       text-bv rodata-bv data-bv
+                       defined-symbols
+                       text-relocs rodata-relocs data-relocs
+                       opt-dwarf-sections))
             (p (open-binary-output-file filename)))
         (write-bytevector bv p)
         (close-output-port p)))))

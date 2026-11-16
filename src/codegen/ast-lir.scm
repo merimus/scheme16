@@ -1,5 +1,5 @@
 (define-library (codegen ast-lir)
-  (export ast->lir expr->lir variable-unboxed?)
+  (export ast->lir expr->lir variable-unboxed? extract-join-points-lir!)
   (import (scheme base)
           (scheme process-context)
           (scheme file)

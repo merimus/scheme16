@@ -124,24 +124,58 @@
                                          acc)))
                             (else
                              (loop (cdr l) (cons insn acc)))))))))
-               (raw-main-lir (ast->lir ast '() -16 ctx))
-               (lowered-main-lir (lower-symbolic-lir raw-main-lir -16 parent-lowered-mappings-box global-lowered-mappings-box (append (collect-captured-vars ast) (collect-join-point-free-vars ast)) '() variable-unboxed? '()))
+               (split-lir-at-marker
+                (lambda (insns marker)
+                  (let loop ((l insns) (before '()))
+                    (cond
+                      ((null? l) (cons (reverse before) '()))
+                      ((equal? (car l) marker) (cons (reverse before) (cdr l)))
+                      (else (loop (cdr l) (cons (car l) before)))))))
+               (strip-join-point-meta
+                (lambda (insns debug-proc-labels-box)
+                  (let loop ((l insns) (acc '()))
+                    (if (null? l)
+                        (reverse acc)
+                        (let ((insn (car l)))
+                          (if (and (pair? insn) (eq? (car insn) 'join-point-meta))
+                              (begin
+                                (set-car! debug-proc-labels-box (cons (cadr insn) (car debug-proc-labels-box)))
+                                (loop (cdr l) acc))
+                              (loop (cdr l) (cons insn acc))))))))
+               (main-parent-cell (list #f))
+               (main-ctx (derive-lambda-codegen-context ctx (codegen-context-frame-size ctx) (codegen-context-current-proc ctx) main-parent-cell))
+               (main-split-marker (list 'comment "__MAIN_JOIN_POINTS_SPLIT__"))
+               (raw-main-only-lir (ast->lir ast '() -16 main-ctx))
+               (main-jp-res (extract-join-points-lir! main-ctx))
+               (main-join-labels (car main-jp-res))
+               (main-joins-raw-lir (cdr main-jp-res))
+               (raw-main-lir (if (null? main-joins-raw-lir)
+                                 raw-main-only-lir
+                                 (append raw-main-only-lir (list main-split-marker) main-joins-raw-lir)))
+               (lowered-main-lir (lower-symbolic-lir raw-main-lir -16 (list main-parent-cell) global-lowered-mappings-box (append (collect-captured-vars ast) (collect-join-point-free-vars ast)) '() variable-unboxed? '()))
                (calc (calculate-frame-size-from-lir lowered-main-lir -16))
                (w (max (codegen-context-frame-size-val ctx) (+ calc 1) main-word-count))
                (even-w (if (= (remainder w 2) 0) w (+ w 1)))
-               (main-local-words even-w)
+               (main-pdata (car main-parent-cell))
+               (computed-local-words
+                 (if (and (pair? main-pdata) (pair? (cdr main-pdata)) (pair? (cddr main-pdata)) (integer? (cadddr main-pdata)))
+                     (cadddr main-pdata)
+                     even-w))
+               (main-local-words (min (max 0 (- even-w 1)) computed-local-words))
                (_ (begin
                     (set! main-word-count even-w)
                     (codegen-context-set-frame-size-val! ctx main-word-count)
-                    (let ((cell (car parent-lowered-mappings-box)))
-                      (when (and cell (pair? (car cell)))
-                        (let ((pdata (car cell)))
-                          (set-car! cell (list (car pdata) (cadr pdata) main-word-count main-local-words)))))))
-               (main-lir (patch-main-lir-safepoints lowered-main-lir main-local-words main-word-count))
-               (main-assembly (lir->assembly main-lir ctx)))
+                    (when (pair? main-pdata)
+                      (set-car! main-parent-cell (list (car main-pdata) (cadr main-pdata) main-word-count main-local-words)))))
+               (patched-main-lir (patch-main-lir-safepoints lowered-main-lir main-local-words main-word-count))
+               (main-lir-parts (split-lir-at-marker patched-main-lir main-split-marker))
+               (main-lir (car main-lir-parts))
+               (main-joins-lir (cdr main-lir-parts))
+               (main-assembly (lir->assembly main-lir ctx))
+               (main-joins-assembly (if (null? main-joins-lir) '() (lir->assembly main-joins-lir ctx))))
 
           ;; 2. Loop to compile all lambda procedures registered during ast->lir translations
-          (let ((debug-proc-labels-box (cons '() '()))
+          (let ((debug-proc-labels-box (cons main-join-labels '()))
                 (subprograms-box (cons '() '())))
             (letrec ((compile-all-lambdas
                       (lambda (acc-assembly)
@@ -162,13 +196,14 @@
                                                                      (cadddr entry)
                                                                      #f))
                                                     (_ (codegen-context-set-parent-cell-val! ctx parent-cell))
-                                                    (raw-lir (with-exception-handler
+                                                    (raw-lir-with-meta (with-exception-handler
                                                                 (lambda (e)
                                                                   (display "ERROR compiling lambda: " (current-error-port))
                                                                   (write entry (current-error-port))
                                                                   (newline (current-error-port))
                                                                   (raise e))
                                                                 (lambda () (thunk))))
+                                                    (raw-lir (strip-join-point-meta raw-lir-with-meta debug-proc-labels-box))
                                                     (init-si (if (and (pair? (cdr entry)) (pair? (cddr entry)) (integer? (caddr entry)))
                                                                  (caddr entry)
                                                                  (calculate-init-si raw-lir)))
@@ -201,7 +236,10 @@
                                                            in-acc
                                                            (push-loop (cdr insns) (cons (car insns) in-acc))))))))))
                                   (compile-all-lambdas new-acc))))))))
-            (let* ((all-lambdas-assembly (compile-all-lambdas '()))
+            (let* ((lambdas-asm (append main-joins-assembly (compile-all-lambdas '())))
+                   (wrapper-lir (emit-c-export-wrappers-lir ctx))
+                   (wrapper-asm (if (null? wrapper-lir) '() (lir->assembly wrapper-lir ctx)))
+                   (all-lambdas-assembly (append lambdas-asm wrapper-asm))
                    (res (cond
                           ((eq? opt-emit-obj 'jit)
                            ;; In-Memory JIT Execution Backend

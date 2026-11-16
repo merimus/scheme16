@@ -49,6 +49,27 @@
                 (loop (cdr e) (+ cnt 1))
                 (loop (cdr e) cnt)))))
 
+    (define (extract-join-points-lir! ctx)
+      (let ((lambdas-box (codegen-context-lambdas ctx)))
+        (let loop ((entries (car lambdas-box)) (joins '()) (others '()))
+          (if (null? entries)
+              (begin
+                (set-car! lambdas-box (reverse others))
+                (let collect ((js (reverse joins)) (labels '()) (insns '()))
+                  (if (null? js)
+                      (cons (reverse labels) insns)
+                      (let* ((e (car js))
+                             (lbl (car e))
+                             (thunk (cadr e))
+                             (jlir (thunk)))
+                        (collect (cdr js)
+                                 (cons lbl labels)
+                                 (append insns jlir))))))
+              (let ((e (car entries)))
+                (if (and (pair? (cdr e)) (pair? (cddr e)) (integer? (caddr e)))
+                    (loop (cdr entries) (cons e joins) others)
+                    (loop (cdr entries) joins (cons e others))))))))
+
     (define (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell global?)
       (let* ((arg-count (length args))
              (reg-count (if (< arg-count 6) arg-count 6))
@@ -63,6 +84,9 @@
         (when global?
           (set-car! (codegen-context-current-proc ctx) label))
         (let* ((body-lir (expr->lir body lambda-env init-si lambda-ctx #t))
+               (jp-res (extract-join-points-lir! lambda-ctx))
+               (jp-labels (car jp-res))
+               (jp-lir (cdr jp-res))
                (final-word-count-raw (car frame-size-box))
                (final-word-count (if (= (remainder final-word-count-raw 2) 0)
                                      final-word-count-raw
@@ -77,9 +101,15 @@
                (label-no-gc (gensym)))
           (append
             (dbg-name->dwarf-directives dbg ctx)
-            (if (or global? (get-proc-c-export label))
-                (list (list 'raw (string-append "    .globl " (symbol->string label) "\n")))
-                '())
+            (let* ((c-exp (get-proc-c-export label))
+                   (wrapper (and c-exp (get-c-export-wrapper c-exp))))
+              (when c-exp
+                (if wrapper
+                    (codegen-context-register-c-wrapper! ctx (cadr wrapper) wrapper)
+                    (codegen-context-register-c-wrapper! ctx (if (symbol? c-exp) (symbol->string c-exp) c-exp) 'legacy)))
+              (if (and (not wrapper) (or global? c-exp))
+                  (list (list 'raw (string-append "    .globl " (symbol->string label) "\n")))
+                  '()))
             (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
                   '(cfi ".cfi_startproc")
                   (list 'label label)
@@ -111,7 +141,9 @@
                    acc)))
             (list (list 'cooperative-gc-check label-no-gc final-boxed-count final-word-count))
             body-lir
-            (emit-lambda-epilogue label)))))
+            (emit-lambda-epilogue label)
+            (map (lambda (jlbl) (list 'join-point-meta jlbl)) jp-labels)
+            jp-lir))))
 
     (define (emit-lambda-rest-procedure-lir label fixed-args rest-arg body word-count lambda-env dbg ctx new-parent-cell global?)
       (let* ((fixed-count (length fixed-args))
@@ -137,6 +169,9 @@
                               (- 0 (* (+ fixed-count 2) 8))
                               (+ 16 (* (- fixed-count 6) 8)))))
         (let* ((body-lir (expr->lir body lambda-env init-si lambda-ctx #t))
+               (jp-res (extract-join-points-lir! lambda-ctx))
+               (jp-labels (car jp-res))
+               (jp-lir (cdr jp-res))
                (final-word-count-raw (car frame-size-box))
                (final-word-count (if (= (remainder final-word-count-raw 2) 0)
                                      final-word-count-raw
@@ -150,9 +185,15 @@
                (final-frame-size (* final-word-count 8)))
           (append
             (dbg-name->dwarf-directives dbg ctx)
-            (if (or global? (get-proc-c-export label))
-                (list (list 'raw (string-append "    .globl " (symbol->string label) "\n")))
-                '())
+            (let* ((c-exp (get-proc-c-export label))
+                   (wrapper (and c-exp (get-c-export-wrapper c-exp))))
+              (when c-exp
+                (if wrapper
+                    (codegen-context-register-c-wrapper! ctx (cadr wrapper) wrapper)
+                    (codegen-context-register-c-wrapper! ctx (if (symbol? c-exp) (symbol->string c-exp) c-exp) 'legacy)))
+              (if (and (not wrapper) (or global? c-exp))
+                  (list (list 'raw (string-append "    .globl " (symbol->string label) "\n")))
+                  '()))
             (list (list 'raw (string-append "    .type " (symbol->string label) ", @function\n"))
                   '(cfi ".cfi_startproc")
                   (list 'label label)
@@ -258,7 +299,9 @@
                   (list 'label label-done)
                   (list 'cooperative-gc-check label-no-gc-check final-boxed-count final-word-count))
             body-lir
-            (emit-lambda-epilogue label)))))
+            (emit-lambda-epilogue label)
+            (map (lambda (jlbl) (list 'join-point-meta jlbl)) jp-labels)
+            jp-lir))))
 
     (define (compile-lambda-lir expr env si ctx label)
       (let* ((args (cadr expr))
@@ -339,7 +382,9 @@
         (set-car! lambdas-to-emit-box
                   (cons (list label
                               (lambda ()
-                                (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell (and (get-proc-c-export label) #t)))
+                                (let* ((c-exp (get-proc-c-export label))
+                                       (wrapper (and c-exp (get-c-export-wrapper c-exp))))
+                                  (emit-lambda-procedure-lir label args body word-count lambda-env dbg ctx new-parent-cell (and c-exp (not wrapper)))))
                               #f
                               new-parent-cell
                               (append global-captured-vars global-join-point-fvs)
@@ -430,20 +475,7 @@
                          '(cfi ".cfi_endproc")))))
           (set-car! lambdas-to-emit-box
                     (cons (list label
-                                (lambda ()
-                                  (let* ((parent-data (let ((cell (codegen-context-parent-cell ctx)))
-                                                        (and cell (car cell))))
-                                         (parent-frame (if (and parent-data (pair? parent-data) (pair? (cdr parent-data)) (pair? (cddr parent-data)))
-                                                           (caddr parent-data)
-                                                           (car current-frame-size-box)))
-                                         (parent-local (if (and parent-data (pair? parent-data) (pair? (cdr parent-data)) (pair? (cddr parent-data)))
-                                                           (cadddr parent-data)
-                                                           (if (and (pair? (cdr current-frame-size-box)) (integer? (cadr current-frame-size-box)) (> (cadr current-frame-size-box) 0))
-                                                               (max 0 (- parent-frame (cadr current-frame-size-box)))
-                                                               parent-frame)))
-                                         (final-words (if (= (remainder parent-frame 2) 0) parent-frame (+ parent-frame 1)))
-                                         (final-local parent-local))
-                                    (patch-safepoint-frame-size lir-instructions final-words final-local)))
+                                (lambda () lir-instructions)
                                 si
                                 (codegen-context-parent-cell ctx)
                                 (append global-captured-vars global-join-point-fvs)

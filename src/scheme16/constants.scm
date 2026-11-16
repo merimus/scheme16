@@ -87,6 +87,13 @@
     thread-offset-c-saved-rbx
     thread-offset-c-saved-r12
     thread-offset-c-saved-r13
+    thread-offset-ffi-saved-rbp
+    thread-offset-ffi-saved-ret-addr
+    thread-offset-ffi-saved-rbx
+    thread-offset-ffi-saved-r12
+    thread-offset-ffi-saved-r13
+    thread-offset-ffi-depth
+    thread-offset-ffi-entry-bottom-rbp
   )
   (import (scheme base)
           (scheme16 thread-offsets))
@@ -162,6 +169,9 @@
     ;; Linux x86-64 System Call Numbers (for reference / low-level emitters)
     (define sys-read-nr 0)
     (define sys-write-nr 1)
+    (define thread-offset-ffi-saved-rbx (+ thread-offset-ffi-saved-ret-addr 128))
+    (define thread-offset-ffi-saved-r12 (+ thread-offset-ffi-saved-ret-addr 256))
+    (define thread-offset-ffi-saved-r13 (+ thread-offset-ffi-saved-ret-addr 384))
     (define sys-open-nr 2)
     (define sys-close-nr 3)
     (define sys-exit-nr 60)

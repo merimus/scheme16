@@ -60,6 +60,12 @@
           codegen-context-set-freestanding-thread-getter!
           codegen-context-no-simd?
           codegen-context-set-no-simd!
+          codegen-context-static-buffers-val
+          codegen-context-register-static-buffer!
+          codegen-context-static-incbins-val
+          codegen-context-register-static-incbin!
+          codegen-context-c-wrappers-val
+          codegen-context-register-c-wrapper!
           parse-freestanding-thread-getter
           get-allocation-site-id
           get-file-id)
@@ -157,7 +163,7 @@
           (list '())
           (list #f)
           (list initial-files)
-          (vector #f '() '() #f #f #f))))
+          (vector #f '() '() #f #f #f '() '() '()))))
 
     (define (derive-lambda-codegen-context ctx frame-size-box current-proc-val new-parent-cell)
       (make-codegen-context
@@ -232,6 +238,60 @@
     (define (codegen-context-separate-mode? ctx)
       (or (and (codegen-context-module-prefix-val ctx) #t)
           (not (null? (codegen-context-imported-prefixes-val ctx)))))
+
+    (define (codegen-context-static-buffers-val ctx)
+      (let ((mi (codegen-context-module-info ctx)))
+        (if (> (vector-length mi) 6)
+            (reverse (vector-ref mi 6))
+            '())))
+
+    (define (codegen-context-register-static-buffer! ctx lbl size align section globl?)
+      (let ((mi (codegen-context-module-info ctx)))
+        (when (> (vector-length mi) 6)
+          (let ((lst (vector-ref mi 6)))
+            (letrec ((exists? (lambda (l)
+                                (cond
+                                  ((null? l) #f)
+                                  ((string=? (caar l) lbl) #t)
+                                  (else (exists? (cdr l)))))))
+              (unless (exists? lst)
+                (vector-set! mi 6 (cons (list lbl size align section globl?) lst))))))))
+
+    (define (codegen-context-static-incbins-val ctx)
+      (let ((mi (codegen-context-module-info ctx)))
+        (if (> (vector-length mi) 7)
+            (reverse (vector-ref mi 7))
+            '())))
+
+    (define (codegen-context-register-static-incbin! ctx start-lbl end-lbl path align)
+      (let ((mi (codegen-context-module-info ctx)))
+        (when (> (vector-length mi) 7)
+          (let ((lst (vector-ref mi 7)))
+            (letrec ((exists? (lambda (l)
+                                (cond
+                                  ((null? l) #f)
+                                  ((string=? (caar l) start-lbl) #t)
+                                  (else (exists? (cdr l)))))))
+              (unless (exists? lst)
+                (vector-set! mi 7 (cons (list start-lbl end-lbl path align) lst))))))))
+
+    (define (codegen-context-c-wrappers-val ctx)
+      (let ((mi (codegen-context-module-info ctx)))
+        (if (> (vector-length mi) 8)
+            (reverse (vector-ref mi 8))
+            '())))
+
+    (define (codegen-context-register-c-wrapper! ctx c-sym entry)
+      (let ((mi (codegen-context-module-info ctx)))
+        (when (> (vector-length mi) 8)
+          (let ((lst (vector-ref mi 8)))
+            (letrec ((exists? (lambda (l)
+                                (cond
+                                  ((null? l) #f)
+                                  ((string=? (caar l) c-sym) #t)
+                                  (else (exists? (cdr l)))))))
+              (unless (exists? lst)
+                (vector-set! mi 8 (cons (cons c-sym entry) lst))))))))
 
     (define (codegen-context-intern-string! ctx str)
       (let* ((box (codegen-context-strings-list ctx))

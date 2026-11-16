@@ -32,6 +32,37 @@
           '(leaq (offset -1 %rcx) %rcx)
           (list 'label lbl-done))))
 
+(define (raw-u64-expr? expr)
+  (and (pair? expr)
+       (let ((tag (car expr)))
+         (cond
+           ((eq? tag 'Var)
+            (and (pair? (cdr expr))
+                 (symbol? (cadr expr))
+                 (variable-raw-ptr? (cadr expr))))
+           ((memq tag '(ForeignCall ForeignCallLeaf))
+            (let* ((sig (caddr expr))
+                   (ret (cdr (decode-foreign-signature sig))))
+              (and (memq ret '(raw-ptr u64 word uint64 uintptr_t void*)) #t)))
+           (else
+            (and (memq tag '(FixnumToPtr ObjectToRawPtr CPointerToRawPtr PtrNull
+                             PtrAdd PtrSub U64Add U64Sub U64Mul U64And U64Or
+                             U64Xor U64Not U64Shl U64Shr StaticBufferAddr
+                             StaticIncbinAddr StaticAddr CpuReadCr2 CpuReadCr3
+                             CpuRdmsr CpuRdtsc PtrReadRbp RawPtrReadU64))
+                 #t))))))
+
+(define (emit-with-raw-left-lir left right left-u64? right-u64? env si ctx make-tail)
+  (let ((tmp1 (list 'var (gensym "raw_arg") 'local-spill)))
+    (append (if left-u64?
+                (u64-expr->lir left env si ctx)
+                (expr->lir left env si ctx #f))
+            (list (list 'movq '%rax tmp1))
+            (if right-u64?
+                (u64-expr->lir right env si ctx)
+                (expr->lir right env si ctx #f))
+            (make-tail tmp1))))
+
 (define (emit-ptr-read-op-lir ptr offset env si ctx op dest-reg tag-fixnum? unbox-ptr?)
   (let ((unbox-rcx (if unbox-ptr? (emit-ptr-unbox-rcx-lir) '())))
     (match offset
@@ -42,40 +73,72 @@
                (list (list op (list 'offset n '%rcx) dest-reg))
                (if tag-fixnum? '((salq (imm 3) %rax)) '())))
       (_
-       (append (emit-eval-binary-args-lir ptr offset env si ctx)
-               (list (list 'movq (list 'offset si '%rbp) '%rcx)
-                     '(movq %rax %r10))
-               unbox-rcx
-               '((sarq (imm 3) %r10)
-                 (addq %r10 %rcx))
-               (list (list op '(offset 0 %rcx) dest-reg))
-               (if tag-fixnum? '((salq (imm 3) %rax)) '()))))))
+       (let* ((raw-ptr? (or (not unbox-ptr?) (raw-u64-expr? ptr)))
+              (ptr-slot (if raw-ptr?
+                            (list 'var (gensym "raw_ptr") 'local-spill)
+                            (list 'offset si '%rbp)))
+              (off-si (if raw-ptr? si (- si 8))))
+         (append (expr->lir ptr env si ctx #f)
+                 (list (list 'movq '%rax ptr-slot))
+                 (expr->lir offset env off-si ctx #f)
+                 (list (list 'movq ptr-slot '%rcx)
+                       '(movq %rax %r10))
+                 (if raw-ptr?
+                     '()
+                     (list (list 'movq (list 'imm val-nil) ptr-slot)))
+                 unbox-rcx
+                 '((sarq (imm 3) %r10)
+                   (addq %r10 %rcx))
+                 (list (list op '(offset 0 %rcx) dest-reg))
+                 (if tag-fixnum? '((salq (imm 3) %rax)) '())))))))
 
 (define (emit-ptr-write-small-lir ptr offset val env si ctx store-op src-reg unbox-ptr?)
-  (let ((unbox-rcx (if unbox-ptr? (emit-ptr-unbox-rcx-lir) '())))
+  (let* ((unbox-rcx (if unbox-ptr? (emit-ptr-unbox-rcx-lir) '()))
+         (raw-ptr? (or (not unbox-ptr?) (raw-u64-expr? ptr)))
+         (ptr-slot (if raw-ptr?
+                       (list 'var (gensym "raw_ptr") 'local-spill)
+                       (list 'offset si '%rbp)))
+         (next-si (if raw-ptr? si (- si 8))))
     (match offset
       (('Int n)
-       (append (emit-eval-binary-args-lir ptr val env si ctx)
-               (list (list 'movq (list 'offset si '%rbp) '%rcx))
+       (append (expr->lir ptr env si ctx #f)
+               (list (list 'movq '%rax ptr-slot))
+               (expr->lir val env next-si ctx #f)
+               (list (list 'movq ptr-slot '%rcx))
+               (if raw-ptr?
+                   '()
+                   (list (list 'movq (list 'imm val-nil) ptr-slot)))
                unbox-rcx
-               (list (list 'movq (list 'offset (- si 8) '%rbp) '%rax)
-                     '(sarq (imm 3) %rax)
+               (list '(sarq (imm 3) %rax)
                      (list store-op src-reg (list 'offset n '%rcx))
                      (list 'movq (list 'imm val-void) '%rax))))
       (_
-       (append (emit-eval-ternary-args-lir ptr offset val env si ctx)
-               (list (list 'movq (list 'offset si '%rbp) '%rcx)
-                     (list 'movq (list 'offset (- si 8) '%rbp) '%r10))
-               unbox-rcx
-               (list '(sarq (imm 3) %r10)
-                     '(addq %r10 %rcx)
-                     (list 'movq (list 'offset (- si 16) '%rbp) '%rax)
-                     '(sarq (imm 3) %rax)
-                     (list store-op src-reg '(offset 0 %rcx))
-                     (list 'movq (list 'imm val-void) '%rax)))))))
+       (let ((off-slot (list 'offset next-si '%rbp)))
+         (append (expr->lir ptr env si ctx #f)
+                 (list (list 'movq '%rax ptr-slot))
+                 (expr->lir offset env next-si ctx #f)
+                 (list (list 'movq '%rax off-slot))
+                 (expr->lir val env (- next-si 8) ctx #f)
+                 (list (list 'movq ptr-slot '%rcx)
+                       (list 'movq off-slot '%r10)
+                       (list 'movq (list 'imm val-nil) off-slot))
+                 (if raw-ptr?
+                     '()
+                     (list (list 'movq (list 'imm val-nil) ptr-slot)))
+                 unbox-rcx
+                 (list '(sarq (imm 3) %r10)
+                       '(addq %r10 %rcx)
+                       '(sarq (imm 3) %rax)
+                       (list store-op src-reg '(offset 0 %rcx))
+                       (list 'movq (list 'imm val-void) '%rax))))))))
 
 (define (emit-ptr-write-u64-lir ptr offset val env si ctx unbox-ptr?)
-  (let ((unbox-rcx (if unbox-ptr? (emit-ptr-unbox-rcx-lir) '())))
+  (let* ((unbox-rcx (if unbox-ptr? (emit-ptr-unbox-rcx-lir) '()))
+         (raw-ptr? (or (not unbox-ptr?) (raw-u64-expr? ptr)))
+         (ptr-slot (if raw-ptr?
+                       (list 'var (gensym "raw_ptr") 'local-spill)
+                       (list 'offset si '%rbp)))
+         (next-si (if raw-ptr? si (- si 8))))
     (match offset
       (('Int n)
        (match val
@@ -87,18 +150,27 @@
                         (list 'movq '%rax (list 'offset n '%rcx))
                         (list 'movq (list 'imm val-void) '%rax))))
          (_
-          (append (emit-eval-binary-args-lir ptr val env si ctx)
-                  (list (list 'movq (list 'offset si '%rbp) '%rcx))
+          (append (expr->lir ptr env si ctx #f)
+                  (list (list 'movq '%rax ptr-slot))
+                  (expr->lir val env next-si ctx #f)
+                  (list (list 'movq ptr-slot '%rcx))
+                  (if raw-ptr?
+                      '()
+                      (list (list 'movq (list 'imm val-nil) ptr-slot)))
                   unbox-rcx
-                  (list (list 'movq (list 'offset (- si 8) '%rbp) '%rax)
-                        (list 'movq '%rax (list 'offset n '%rcx))
+                  (list (list 'movq '%rax (list 'offset n '%rcx))
                         (list 'movq (list 'imm val-void) '%rax))))))
       (_
        (match val
          (('Int k)
-          (append (emit-eval-binary-args-lir ptr offset env si ctx)
-                  (list (list 'movq (list 'offset si '%rbp) '%rcx)
+          (append (expr->lir ptr env si ctx #f)
+                  (list (list 'movq '%rax ptr-slot))
+                  (expr->lir offset env next-si ctx #f)
+                  (list (list 'movq ptr-slot '%rcx)
                         '(movq %rax %r10))
+                  (if raw-ptr?
+                      '()
+                      (list (list 'movq (list 'imm val-nil) ptr-slot)))
                   unbox-rcx
                   (list '(sarq (imm 3) %r10)
                         '(addq %r10 %rcx)
@@ -106,15 +178,23 @@
                         '(movq %rax (offset 0 %rcx))
                         (list 'movq (list 'imm val-void) '%rax))))
          (_
-          (append (emit-eval-ternary-args-lir ptr offset val env si ctx)
-                  (list (list 'movq (list 'offset si '%rbp) '%rcx)
-                        (list 'movq (list 'offset (- si 8) '%rbp) '%r10))
-                  unbox-rcx
-                  (list '(sarq (imm 3) %r10)
-                        '(addq %r10 %rcx)
-                        (list 'movq (list 'offset (- si 16) '%rbp) '%rax)
-                        '(movq %rax (offset 0 %rcx))
-                        (list 'movq (list 'imm val-void) '%rax)))))))))
+          (let ((off-slot (list 'offset next-si '%rbp)))
+            (append (expr->lir ptr env si ctx #f)
+                    (list (list 'movq '%rax ptr-slot))
+                    (expr->lir offset env next-si ctx #f)
+                    (list (list 'movq '%rax off-slot))
+                    (expr->lir val env (- next-si 8) ctx #f)
+                    (list (list 'movq ptr-slot '%rcx)
+                          (list 'movq off-slot '%r10)
+                          (list 'movq (list 'imm val-nil) off-slot))
+                    (if raw-ptr?
+                        '()
+                        (list (list 'movq (list 'imm val-nil) ptr-slot)))
+                    unbox-rcx
+                    (list '(sarq (imm 3) %r10)
+                          '(addq %r10 %rcx)
+                          '(movq %rax (offset 0 %rcx))
+                          (list 'movq (list 'imm val-void) '%rax))))))))))
 
 (define (emit-atomic-addr-calc-lir loc-reg off-reg target-reg)
   (let ((label-raw (gensym "Latomic_raw"))
@@ -198,10 +278,11 @@
                             '(cmpq %r11 %rax))
                       (boolean-convert-lir (list inv-op '%al))))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list (list 'movq (list 'offset si '%rbp) '%r10)
-                      '(cmpq %rax %r10))
-                (boolean-convert-lir (list op-set '%al))))))))
+        (emit-with-raw-left-lir left right #t #t env si ctx
+          (lambda (tmp1)
+            (append (list (list 'movq tmp1 '%r10)
+                          '(cmpq %rax %r10))
+                    (boolean-convert-lir (list op-set '%al))))))))))
 
 (define (emit-primitive-op expr env si ctx tail?)
   (match expr
@@ -637,6 +718,17 @@
     (('PtrNull)
      (list '(movq (imm 0) %rax)))
 
+    (('StaticBufferAddr ('LitStr lbl) ('Int size) ('Int align) ('LitSym sec) ('Bool globl?))
+     (codegen-context-register-static-buffer! ctx lbl size align sec globl?)
+     (list (list 'leaq (list 'offset lbl '%rip) '%rax)))
+
+    (('StaticIncbinAddr ('LitStr s-lbl) ('LitStr e-lbl) ('LitStr path) ('Int align))
+     (codegen-context-register-static-incbin! ctx s-lbl e-lbl path align)
+     (list (list 'leaq (list 'offset s-lbl '%rip) '%rax)))
+
+    (('StaticAddr ('LitStr lbl))
+     (list (list 'leaq (list 'offset lbl '%rip) '%rax)))
+
     (('PtrNullP arg)
      (append (expr->lir arg env si ctx #f)
              (list '(cmpq (imm 0) %rax))
@@ -691,10 +783,11 @@
         (append (expr->lir left env si ctx #f)
                 (list (list 'addq (list 'imm n) '%rax))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list (list 'movq (list 'offset si '%rbp) '%rcx)
-                      '(sarq (imm 3) %rax)
-                      '(addq %rcx %rax))))))
+        (emit-with-raw-left-lir left right #f #f env si ctx
+          (lambda (tmp1)
+            (list (list 'movq tmp1 '%rcx)
+                  '(sarq (imm 3) %rax)
+                  '(addq %rcx %rax)))))))
 
     (('PtrSub left right)
      (match right
@@ -702,18 +795,20 @@
         (append (expr->lir left env si ctx #f)
                 (list (list 'subq (list 'imm n) '%rax))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list (list 'movq (list 'offset si '%rbp) '%rcx)
-                      '(sarq (imm 3) %rax)
-                      '(subq %rax %rcx)
-                      '(movq %rcx %rax))))))
+        (emit-with-raw-left-lir left right #f #f env si ctx
+          (lambda (tmp1)
+            (list (list 'movq tmp1 '%rcx)
+                  '(sarq (imm 3) %rax)
+                  '(subq %rax %rcx)
+                  '(movq %rcx %rax)))))))
 
     (('PtrDiff left right)
-     (append (emit-eval-binary-args-lir left right env si ctx)
-             (list (list 'movq (list 'offset si '%rbp) '%rcx)
-                   '(subq %rax %rcx)
-                   '(salq (imm 3) %rcx)
-                   '(movq %rcx %rax))))
+     (emit-with-raw-left-lir left right #f #f env si ctx
+       (lambda (tmp1)
+         (list (list 'movq tmp1 '%rcx)
+               '(subq %rax %rcx)
+               '(salq (imm 3) %rcx)
+               '(movq %rcx %rax)))))
 
     (('U64Add left right)
      (match right
@@ -725,8 +820,10 @@
                     (list (list 'movq (list 'imm n) '%r11)
                           '(addq %r11 %rax)))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list (list 'addq (list 'offset si '%rbp) '%rax))))))
+        (emit-with-raw-left-lir left right #t #t env si ctx
+          (lambda (tmp1)
+            (list (list 'movq tmp1 '%rcx)
+                  '(addq %rcx %rax)))))))
 
     (('U64Sub left right)
      (match right
@@ -738,10 +835,11 @@
                     (list (list 'movq (list 'imm n) '%r11)
                           '(subq %r11 %rax)))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list (list 'movq (list 'offset si '%rbp) '%rcx)
-                      '(subq %rax %rcx)
-                      '(movq %rcx %rax))))))
+        (emit-with-raw-left-lir left right #t #t env si ctx
+          (lambda (tmp1)
+            (list (list 'movq tmp1 '%rcx)
+                  '(subq %rax %rcx)
+                  '(movq %rcx %rax)))))))
 
     (('U64Mul left right)
      (match right
@@ -753,8 +851,10 @@
                     (list (list 'movq (list 'imm n) '%r11)
                           '(imulq %r11 %rax)))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list (list 'imulq (list 'offset si '%rbp) '%rax))))))
+        (emit-with-raw-left-lir left right #t #t env si ctx
+          (lambda (tmp1)
+            (list (list 'movq tmp1 '%rcx)
+                  '(imulq %rcx %rax)))))))
 
     (('U64And left right)
      (match right
@@ -766,8 +866,10 @@
                     (list (list 'movq (list 'imm n) '%r11)
                           '(andq %r11 %rax)))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list (list 'andq (list 'offset si '%rbp) '%rax))))))
+        (emit-with-raw-left-lir left right #t #t env si ctx
+          (lambda (tmp1)
+            (list (list 'movq tmp1 '%rcx)
+                  '(andq %rcx %rax)))))))
 
     (('U64Or left right)
      (match right
@@ -779,8 +881,10 @@
                     (list (list 'movq (list 'imm n) '%r11)
                           '(orq %r11 %rax)))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list (list 'orq (list 'offset si '%rbp) '%rax))))))
+        (emit-with-raw-left-lir left right #t #t env si ctx
+          (lambda (tmp1)
+            (list (list 'movq tmp1 '%rcx)
+                  '(orq %rcx %rax)))))))
 
     (('U64Xor left right)
      (match right
@@ -792,8 +896,10 @@
                     (list (list 'movq (list 'imm n) '%r11)
                           '(xorq %r11 %rax)))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list (list 'xorq (list 'offset si '%rbp) '%rax))))))
+        (emit-with-raw-left-lir left right #t #t env si ctx
+          (lambda (tmp1)
+            (list (list 'movq tmp1 '%rcx)
+                  '(xorq %rcx %rax)))))))
 
     (('U64Not arg)
      (append (u64-expr->lir arg env si ctx)
@@ -805,10 +911,11 @@
         (append (u64-expr->lir left env si ctx)
                 (list (list 'shlq (list 'imm n) '%rax))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list '(movq %rax %rcx)
-                      (list 'movq (list 'offset si '%rbp) '%rax)
-                      '(shlq %cl %rax))))))
+        (emit-with-raw-left-lir left right #t #t env si ctx
+          (lambda (tmp1)
+            (list '(movq %rax %rcx)
+                  (list 'movq tmp1 '%rax)
+                  '(shlq %cl %rax)))))))
 
     (('U64Shr left right)
      (match right
@@ -816,10 +923,11 @@
         (append (u64-expr->lir left env si ctx)
                 (list (list 'shrq (list 'imm n) '%rax))))
        (_
-        (append (emit-eval-binary-args-lir left right env si ctx)
-                (list '(movq %rax %rcx)
-                      (list 'movq (list 'offset si '%rbp) '%rax)
-                      '(shrq %cl %rax))))))
+        (emit-with-raw-left-lir left right #t #t env si ctx
+          (lambda (tmp1)
+            (list '(movq %rax %rcx)
+                  (list 'movq tmp1 '%rax)
+                  '(shrq %cl %rax)))))))
 
     (('PtrEqP left right)
      (emit-unsigned-comparison-lir 'sete left right env si ctx))
@@ -917,53 +1025,73 @@
                    (list 'movq (list 'imm val-void) '%rax))))
 
     (('RawCopyPage dst src)
-     (append (emit-eval-binary-args-lir dst src env si ctx)
-             (list (list 'movq (list 'offset si '%rbp) '%rdi)
-                   '(movq %rax %rsi)
-                   '(cld)
-                   (list 'movl (list 'imm 512) '%ecx)
-                   '(rep movsq)
-                   (list 'movq (list 'imm val-void) '%rax))))
+     (emit-with-raw-left-lir dst src #f #f env si ctx
+       (lambda (tmp1)
+         (list (list 'movq tmp1 '%rdi)
+               '(movq %rax %rsi)
+               '(cld)
+               (list 'movl (list 'imm 512) '%ecx)
+               '(rep movsq)
+               (list 'movq (list 'imm val-void) '%rax)))))
 
     (('RawMemcpy dst src len)
-     (let ((lbl-done (gensym "Lmemcpy_done")))
-       (append (emit-eval-ternary-args-lir dst src len env si ctx)
+     (let ((lbl-done (gensym "Lmemcpy_done"))
+           (tmp-dst (list 'var (gensym "raw_dst") 'local-spill))
+           (tmp-src (list 'var (gensym "raw_src") 'local-spill)))
+       (append (expr->lir dst env si ctx #f)
+               (list (list 'movq '%rax tmp-dst))
+               (expr->lir src env si ctx #f)
+               (list (list 'movq '%rax tmp-src))
+               (expr->lir len env si ctx #f)
                (list '(sarq (imm 3) %rax)
                      '(movq %rax %rcx)
                      '(cmpq (imm 0) %rcx)
                      (list 'jle lbl-done)
-                     (list 'movq (list 'offset si '%rbp) '%rdi)
-                     (list 'movq (list 'offset (- si 8) '%rbp) '%rsi)
+                     (list 'movq tmp-dst '%rdi)
+                     (list 'movq tmp-src '%rsi)
                      '(cld)
                      '(rep movsb)
                      (list 'label lbl-done)
                      (list 'movq (list 'imm val-void) '%rax)))))
 
     (('RawMemset dst val len)
-     (let ((lbl-done (gensym "Lmemset_done")))
-       (append (emit-eval-ternary-args-lir dst val len env si ctx)
+     (let ((lbl-done (gensym "Lmemset_done"))
+           (tmp-dst (list 'var (gensym "raw_dst") 'local-spill))
+           (val-slot (list 'offset si '%rbp)))
+       (append (expr->lir dst env si ctx #f)
+               (list (list 'movq '%rax tmp-dst))
+               (expr->lir val env si ctx #f)
+               (list (list 'movq '%rax val-slot))
+               (expr->lir len env (- si 8) ctx #f)
                (list '(sarq (imm 3) %rax)
                      '(movq %rax %rcx)
                      '(cmpq (imm 0) %rcx)
                      (list 'jle lbl-done)
-                     (list 'movq (list 'offset si '%rbp) '%rdi)
-                     (list 'movq (list 'offset (- si 8) '%rbp) '%rax)
+                     (list 'movq tmp-dst '%rdi)
+                     (list 'movq val-slot '%rax)
                      '(sarq (imm 3) %rax)
                      '(cld)
                      '(rep stosb)
                      (list 'label lbl-done)
+                     (list 'movq (list 'imm val-nil) val-slot)
                      (list 'movq (list 'imm val-void) '%rax)))))
 
     (('RawMemmove dst src len)
      (let ((lbl-fwd (gensym "Lmemmove_fwd"))
-           (lbl-done (gensym "Lmemmove_done")))
-       (append (emit-eval-ternary-args-lir dst src len env si ctx)
+           (lbl-done (gensym "Lmemmove_done"))
+           (tmp-dst (list 'var (gensym "raw_dst") 'local-spill))
+           (tmp-src (list 'var (gensym "raw_src") 'local-spill)))
+       (append (expr->lir dst env si ctx #f)
+               (list (list 'movq '%rax tmp-dst))
+               (expr->lir src env si ctx #f)
+               (list (list 'movq '%rax tmp-src))
+               (expr->lir len env si ctx #f)
                (list '(sarq (imm 3) %rax)
                      '(movq %rax %rcx)
                      '(cmpq (imm 0) %rcx)
                      (list 'jle lbl-done)
-                     (list 'movq (list 'offset si '%rbp) '%rdi)
-                     (list 'movq (list 'offset (- si 8) '%rbp) '%rsi)
+                     (list 'movq tmp-dst '%rdi)
+                     (list 'movq tmp-src '%rsi)
                      '(cmpq %rsi %rdi)
                      (list 'je lbl-done)
                      (list 'jb lbl-fwd)
@@ -1912,50 +2040,62 @@
          (ret-type (cdr decoded))
          (current-frame-size-in-words-box (codegen-context-frame-size ctx))
          (get-asid (codegen-context-asid-generator ctx))
-         (eval-code
-           (let loop-eval ((as args) (ts arg-types) (curr-si si) (acc '()))
+         (eval-res
+           (let loop-eval ((as args) (ts arg-types) (curr-si si) (acc '()) (slots-acc '()))
              (if (null? as)
-                 acc
+                 (list acc (reverse slots-acc) curr-si)
                  (let* ((t (if (pair? ts) (car ts) #f))
-                        (arg-code (if (memq t '(raw-ptr u64 word uint64 uintptr_t void*))
+                        (raw-arg? (memq t '(raw-ptr u64 word uint64 uintptr_t void*)))
+                        (arg-code (if raw-arg?
                                       (u64-expr->lir (car as) env curr-si ctx)
                                       (expr->lir (car as) env curr-si ctx #f)))
-                        (save-code (list (list 'movq '%rax (list 'offset curr-si '%rbp)))))
-                   (loop-eval (cdr as) (if (pair? ts) (cdr ts) '()) (- curr-si 8) (append acc arg-code save-code))))))
+                        (slot (if raw-arg?
+                                  (list 'var (gensym "fc_raw") 'local-spill)
+                                  (list 'offset curr-si '%rbp)))
+                        (save-code (list (list 'movq '%rax slot)))
+                        (next-si (if raw-arg? curr-si (- curr-si 8))))
+                   (loop-eval (cdr as)
+                              (if (pair? ts) (cdr ts) '())
+                              next-si
+                              (append acc arg-code save-code)
+                              (cons slot slots-acc))))))
+         (eval-code (car eval-res))
+         (arg-slots (cadr eval-res))
+         (end-si (caddr eval-res))
          (load-res
-           (let loop-load ((ts arg-types) (k 0) (int-idx 0) (fp-idx 0) (acc '()))
+           (let loop-load ((ts arg-types) (slots arg-slots) (int-idx 0) (fp-idx 0) (acc '()))
              (if (null? ts)
                  (cons acc fp-idx)
                  (let* ((t (car ts))
-                        (slot (- si (* k 8))))
+                        (slot (car slots)))
                    (cond
                      ((memq t '(double float64 flonum))
                       (let ((xmm-reg (list-ref '(%xmm0 %xmm1 %xmm2 %xmm3 %xmm4 %xmm5 %xmm6 %xmm7) fp-idx)))
-                        (loop-load (cdr ts) (+ k 1) int-idx (+ fp-idx 1)
+                        (loop-load (cdr ts) (cdr slots) int-idx (+ fp-idx 1)
                                    (append acc
-                                           (list (list 'movq (list 'offset slot '%rbp) '%r10)
+                                           (list (list 'movq slot '%r10)
                                                  (list 'movsd '(offset -1 %r10) xmm-reg))))))
                      ((memq t '(int int32 uint32 fixnum int64 size_t ssize_t))
                       (let ((int-reg (list-ref '(%rdi %rsi %rdx %rcx %r8 %r9) int-idx)))
-                        (loop-load (cdr ts) (+ k 1) (+ int-idx 1) fp-idx
+                        (loop-load (cdr ts) (cdr slots) (+ int-idx 1) fp-idx
                                    (append acc
-                                           (list (list 'movq (list 'offset slot '%rbp) int-reg)
+                                           (list (list 'movq slot int-reg)
                                                  (list 'sarq '(imm 3) int-reg))))))
                      ((memq t '(raw-ptr u64 word uint64 uintptr_t void*))
                       (let ((int-reg (list-ref '(%rdi %rsi %rdx %rcx %r8 %r9) int-idx)))
-                        (loop-load (cdr ts) (+ k 1) (+ int-idx 1) fp-idx
+                        (loop-load (cdr ts) (cdr slots) (+ int-idx 1) fp-idx
                                    (append acc
-                                           (list (list 'movq (list 'offset slot '%rbp) int-reg))))))
+                                           (list (list 'movq slot int-reg))))))
                      ((eq? t 'scheme-val)
                       (let ((int-reg (list-ref '(%rdi %rsi %rdx %rcx %r8 %r9) int-idx)))
-                        (loop-load (cdr ts) (+ k 1) (+ int-idx 1) fp-idx
+                        (loop-load (cdr ts) (cdr slots) (+ int-idx 1) fp-idx
                                    (append acc
-                                           (list (list 'movq (list 'offset slot '%rbp) int-reg))))))
+                                           (list (list 'movq slot int-reg))))))
                      ((eq? t 'bool)
                       (let ((int-reg (list-ref '(%rdi %rsi %rdx %rcx %r8 %r9) int-idx)))
-                        (loop-load (cdr ts) (+ k 1) (+ int-idx 1) fp-idx
+                        (loop-load (cdr ts) (cdr slots) (+ int-idx 1) fp-idx
                                    (append acc
-                                           (list (list 'movq (list 'offset slot '%rbp) '%r10)
+                                           (list (list 'movq slot '%r10)
                                                  (list 'xorq int-reg int-reg)
                                                  (list 'cmpq (list 'imm val-false) '%r10)
                                                  '(setne %al)
@@ -1965,9 +2105,9 @@
                             (lbl-done (gensym))
                             (lbl-heap (gensym))
                             (lbl-payload (gensym)))
-                        (loop-load (cdr ts) (+ k 1) (+ int-idx 1) fp-idx
+                        (loop-load (cdr ts) (cdr slots) (+ int-idx 1) fp-idx
                                    (append acc
-                                           (list (list 'movq (list 'offset slot '%rbp) '%r10)
+                                           (list (list 'movq slot '%r10)
                                                  (list 'xorq int-reg int-reg)
                                                  (list 'cmpq (list 'imm val-false) '%r10)
                                                  (list 'je lbl-done)
@@ -1997,7 +2137,7 @@
                (list (list 'movq (list 'imm fp-count) '%rax)
                      (list 'c-call-leaf c-sym))
                (let ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
-                     (arg-count (calculate-stackmap-arg-count (- si (* (length args) 8)) 0 current-frame-size-in-words-box))
+                     (arg-count (calculate-stackmap-arg-count end-si 0 current-frame-size-in-words-box))
                      (call-label (gensym)))
                  (list (list 'movq (list 'imm fp-count) '%rax)
                        (list 'c-call-with-label c-sym call-label local-count (car current-frame-size-in-words-box) arg-count)))))
@@ -2034,17 +2174,17 @@
                   '())
                  ((memq ret-type '(double float64 flonum))
                   (let ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
-                        (arg-count (calculate-stackmap-arg-count (- si (* (length args) 8)) 0 current-frame-size-in-words-box)))
+                        (arg-count (calculate-stackmap-arg-count end-si 0 current-frame-size-in-words-box)))
                     (list (list 'box-flonum '%xmm0 '%rax (gensym) local-count (car current-frame-size-in-words-box) arg-count (get-asid 'flonum)))))
                  ((memq ret-type '(pointer c-pointer))
                   (let ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
-                        (arg-count (calculate-stackmap-arg-count (- si (* (length args) 8)) 0 current-frame-size-in-words-box)))
+                        (arg-count (calculate-stackmap-arg-count end-si 0 current-frame-size-in-words-box)))
                     (list '(movq %rax %rdi)
                           (list 'movq (list 'imm (get-asid 'c-pointer)) '%rsi)
                           (list 'c-call-with-label "allocate_c_pointer" (gensym) local-count (car current-frame-size-in-words-box) arg-count))))
                  ((memq ret-type '(string c-string))
                   (let ((local-count (calculate-stackmap-local-count current-frame-size-in-words-box))
-                        (arg-count (calculate-stackmap-arg-count (- si (* (length args) 8)) 0 current-frame-size-in-words-box)))
+                        (arg-count (calculate-stackmap-arg-count end-si 0 current-frame-size-in-words-box)))
                     (list '(movq %rax %rdi)
                           (list 'movq (list 'imm (get-asid 'string)) '%rsi)
                           (list 'c-call-with-label "scheme_c_string_to_string" (gensym) local-count (car current-frame-size-in-words-box) arg-count))))

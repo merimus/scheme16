@@ -42,11 +42,18 @@
           get-proc-declarations
           export-proc-c-symbol!
           get-proc-c-export
+          record-c-export-wrapper!
+          get-c-export-wrapper
+          get-all-c-export-wrappers
           record-compiler-warning!
           compiler-context-freestanding?
           set-compiler-context-freestanding?!
           compiler-context-no-simd?
-          set-compiler-context-no-simd?!)
+          set-compiler-context-no-simd?!
+          compiler-context-extra-features
+          set-compiler-context-extra-features!
+          add-compiler-feature!
+          compiler-feature-enabled?)
   (import (scheme base)
           (srfi 69))
   (begin
@@ -67,7 +74,8 @@
         declarations
         warnings
         freestanding?
-        no-simd?)
+        no-simd?
+        extra-features)
       compiler-context?
       (macro-env compiler-context-macro-env set-compiler-context-macro-env!)
       (hygiene-counter compiler-context-hygiene-counter set-compiler-context-hygiene-counter!)
@@ -84,7 +92,8 @@
       (declarations compiler-context-declarations set-compiler-context-declarations!)
       (warnings compiler-context-warnings set-compiler-context-warnings!)
       (freestanding? compiler-context-freestanding? set-compiler-context-freestanding?!)
-      (no-simd? compiler-context-no-simd? set-compiler-context-no-simd?!))
+      (no-simd? compiler-context-no-simd? set-compiler-context-no-simd?!)
+      (extra-features compiler-context-extra-features set-compiler-context-extra-features!))
 
     (define (make-compiler-context)
       (%make-compiler-context
@@ -103,7 +112,8 @@
         (make-hash-table eq?)
         '()
         #f
-        #f))
+        #f
+        '()))
 
     (define (reset-compiler-context! ctx)
       (set-compiler-context-macro-env! ctx '())
@@ -122,7 +132,24 @@
       (set-compiler-context-warnings! ctx '())
       (set-compiler-context-freestanding?! ctx #f)
       (set-compiler-context-no-simd?! ctx #f)
+      (set-compiler-context-extra-features! ctx '())
       ctx)
+
+    (define (add-compiler-feature! sym)
+      (let* ((ctx (current-compiler-context))
+             (s (if (string? sym) (string->symbol sym) sym))
+             (curr (compiler-context-extra-features ctx)))
+        (if (not (memq s curr))
+            (set-compiler-context-extra-features! ctx (cons s curr)))))
+
+    (define (compiler-feature-enabled? f)
+      (let ((ctx (current-compiler-context)))
+        (if (or (memq f (compiler-context-extra-features ctx))
+                (if (compiler-context-freestanding? ctx)
+                    (memq f '(scheme16 freestanding))
+                    (memq f '(scheme16 host))))
+            #t
+            #f)))
 
     (define (declare-proc! name tag)
       (let* ((ctx (current-compiler-context))
@@ -159,6 +186,37 @@
             ((and (pair? (car ts)) (pair? (cdar ts)) (eq? (caar ts) 'export-c-symbol))
              (cadr (car ts)))
             (else (loop (cdr ts)))))))
+
+    (define (record-c-export-wrapper! impl-c-sym c-sym arg-types ret-type use-raw-buf? no-alloc?)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx))
+             (curr (hash-table-ref/default tbl '__c_export_wrappers__ '()))
+             (impl-str (if (symbol? impl-c-sym) (symbol->string impl-c-sym) impl-c-sym))
+             (c-str (if (symbol? c-sym) (symbol->string c-sym) c-sym))
+             (entry (list impl-str c-str arg-types ret-type use-raw-buf? no-alloc?)))
+        (letrec ((replace-or-add
+                   (lambda (lst)
+                     (cond
+                       ((null? lst) (list entry))
+                       ((string=? (caar lst) impl-str) (cons entry (cdr lst)))
+                       (else (cons (car lst) (replace-or-add (cdr lst))))))))
+          (hash-table-set! tbl '__c_export_wrappers__ (replace-or-add curr)))))
+
+    (define (get-c-export-wrapper impl-c-sym)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx))
+             (lst (hash-table-ref/default tbl '__c_export_wrappers__ '()))
+             (key (if (symbol? impl-c-sym) (symbol->string impl-c-sym) impl-c-sym)))
+        (let loop ((xs lst))
+          (cond
+            ((null? xs) #f)
+            ((string=? (caar xs) key) (car xs))
+            (else (loop (cdr xs)))))))
+
+    (define (get-all-c-export-wrappers)
+      (let* ((ctx (current-compiler-context))
+             (tbl (compiler-context-declarations ctx)))
+        (hash-table-ref/default tbl '__c_export_wrappers__ '())))
 
     (define (record-compiler-warning! msg)
       (let ((ctx (current-compiler-context)))

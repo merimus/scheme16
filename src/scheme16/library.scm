@@ -175,9 +175,7 @@
     (define (eval-cond-expand-feature f)
       (cond
         ((symbol? f)
-         (if (compiler-context-freestanding? (current-compiler-context))
-             (if (memq f '(scheme16 freestanding)) #t #f)
-             (if (memq f '(scheme16 host)) #t #f)))
+         (compiler-feature-enabled? f))
         ((and (pair? f) (eq? (car f) 'and))
          (let loop ((fs (cdr f)))
            (if (null? fs) #t (and (eval-cond-expand-feature (car fs)) (loop (cdr fs))))))
@@ -333,6 +331,18 @@
                        (if (and (not freestanding?) (library-primitive? target))
                            (find-defined-variables (cdr body))
                            (cons target (find-defined-variables (cdr body))))))
+                    ((eq? (car expr) 'define-static-buffer)
+                     (let ((target (cadr expr)))
+                       (if (and (not freestanding?) (library-primitive? target))
+                           (find-defined-variables (cdr body))
+                           (cons target (find-defined-variables (cdr body))))))
+                    ((eq? (car expr) 'define-static-incbin)
+                     (let* ((first (cadr expr))
+                            (has-end? (and (pair? (cddr expr)) (symbol? (caddr expr))))
+                            (rest (find-defined-variables (cdr body))))
+                       (if has-end?
+                           (cons first (cons (caddr expr) rest))
+                           (cons first rest))))
                     ((or (eq? (car expr) 'define-foreign)
                          (eq? (car expr) 'define-foreign-leaf))
                      (let ((target (cadr expr)))
@@ -355,7 +365,9 @@
           '()
           (if (symbol? params)
               (list params)
-              (cons (car params) (extract-params (cdr params))))))
+              (let ((p (car params)))
+                (cons (if (pair? p) (car p) p)
+                      (extract-params (cdr params)))))))
 
     ;; Rename a quasiquoted expression recursively based on renaming-map and environment.
     ;; Only expressions inside unquote or unquote-splicing at depth 0 are renamed.
@@ -437,26 +449,78 @@
                                                              (cons (car clause)
                                                                    (rename-expr-list (cdr clause) renaming-map env))))
                                                        clauses))))
+                                (if (eq? head 'cond-expand)
+                                    (cons 'cond-expand
+                                          (map (lambda (clause)
+                                                 (if (pair? clause)
+                                                     (cons (car clause)
+                                                           (rename-expr-list (cdr clause) renaming-map env))
+                                                     clause))
+                                               (cdr expr)))
                                 (if (eq? head 'define-c-export)
                                     (let* ((sig (cadr expr))
-                                           (has-ret-type? (and (pair? (cddr expr)) (symbol? (caddr expr))))
-                                           (ret-type (if has-ret-type? (caddr expr) 'void))
-                                           (rest (if has-ret-type? (cdddr expr) (cddr expr)))
+                                           (after-sig (cddr expr))
+                                           (has-arrow? (and (pair? after-sig) (eq? (car after-sig) '->)))
+                                           (has-ret-type? (and (not has-arrow?) (pair? after-sig) (symbol? (car after-sig))))
+                                           (ret-type (cond
+                                                       (has-arrow? (cadr after-sig))
+                                                       (has-ret-type? (car after-sig))
+                                                       (else #f)))
+                                           (rest (cond
+                                                   (has-arrow? (cddr after-sig))
+                                                   (has-ret-type? (cdr after-sig))
+                                                   (else after-sig)))
                                            (f (if (pair? sig) (car sig) sig))
                                            (args (if (pair? sig) (cdr sig) '()))
                                            (new-f (rename-expr f renaming-map env))
                                            (new-sig (if (pair? sig) (cons new-f args) new-f))
-                                           (new-env (if (pair? sig) (append (extract-params args) env) env)))
-                                      (if has-ret-type?
-                                          (cons 'define-c-export
-                                                (cons new-sig
-                                                      (cons ret-type
-                                                            (cons (list 'declare (list 'export-c-symbol new-f f))
-                                                                  (rename-expr-list rest renaming-map new-env)))))
-                                          (cons 'define-c-export
-                                                (cons new-sig
-                                                      (cons (list 'declare (list 'export-c-symbol new-f f))
-                                                            (rename-expr-list rest renaming-map new-env))))))
+                                           (new-env (if (pair? sig) (append (extract-params args) env) env))
+                                           (renamed-body (cons (list 'declare (list 'export-c-symbol new-f f))
+                                                               (rename-expr-list rest renaming-map new-env))))
+                                      (cond
+                                        (has-arrow?
+                                         (cons 'define-c-export
+                                               (cons new-sig
+                                                     (cons '-> (cons ret-type renamed-body)))))
+                                        (has-ret-type?
+                                         (cons 'define-c-export
+                                               (cons new-sig (cons ret-type renamed-body))))
+                                        (else
+                                         (cons 'define-c-export
+                                               (cons new-sig renamed-body)))))
+                                (if (eq? head 'static-symbol-addr)
+                                    expr
+                                (if (eq? head 'define-static-buffer)
+                                    (let* ((target (cadr expr))
+                                           (rest (cddr expr))
+                                           (new-target (rename-expr target renaming-map env)))
+                                      (cond
+                                        ((= (length rest) 3)
+                                         (list 'define-static-buffer
+                                               new-target
+                                               (rename-expr (car rest) renaming-map env)
+                                               (rename-expr (cadr rest) renaming-map env)
+                                               (caddr rest)))
+                                        (else
+                                         (cons 'define-static-buffer
+                                               (cons new-target (rename-expr-list rest renaming-map env))))))
+                                (if (eq? head 'define-static-incbin)
+                                    (let* ((start-name (cadr expr))
+                                           (has-end? (and (pair? (cddr expr)) (symbol? (caddr expr))))
+                                           (new-start (rename-expr start-name renaming-map env)))
+                                      (if has-end?
+                                          (let ((new-end (rename-expr (caddr expr) renaming-map env))
+                                                (path (cadddr expr))
+                                                (tail (cddddr expr)))
+                                            (cons 'define-static-incbin
+                                                  (cons new-start
+                                                        (cons new-end
+                                                              (cons path (rename-expr-list tail renaming-map env))))))
+                                          (let ((path (caddr expr))
+                                                (tail (cdddr expr)))
+                                            (cons 'define-static-incbin
+                                                  (cons new-start
+                                                        (cons path (rename-expr-list tail renaming-map env)))))))
                                 (if (or (eq? head 'define-foreign)
                                         (eq? head 'define-foreign-leaf))
                                     (let ((target (cadr expr))
@@ -569,7 +633,7 @@
                                                         (let ((new-bindings (map (lambda (b) (list (car b) (rename-expr (cadr b) renaming-map new-env))) bindings)))
                                                           (cons head (cons new-bindings (rename-expr-list body renaming-map new-env))))))
                                                     (cons (rename-expr (car expr) renaming-map env)
-                                                          (rename-expr-list (cdr expr) renaming-map env)))))))))))))))))))
+                                                          (rename-expr-list (cdr expr) renaming-map env)))))))))))))))))))))))
                 (if (and loc (pair? res))
                     (record-source-loc! res loc))
                 res)
@@ -768,7 +832,10 @@
     ;; Returns: (list compiled-bodies prog-renames imported-prefixes global-export-maps imported-inline-defs imported-invariants)
     (define (process-imported-libraries prog-imports load-paths precompiled-interfaces)
       (let* ((use-cache? (null? precompiled-interfaces))
-             (cache-key (list prog-imports load-paths (compiler-context-freestanding? (current-compiler-context))))
+             (cache-key (list prog-imports
+                              load-paths
+                              (compiler-context-freestanding? (current-compiler-context))
+                              (compiler-context-extra-features (current-compiler-context))))
              (cached (if use-cache? (assoc cache-key (car library-bundle-cache-box)) #f)))
         (if cached
             (cdr cached)

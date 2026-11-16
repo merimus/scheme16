@@ -89,6 +89,12 @@
                  (for-each (lambda (b) (analyze-refs (cadr b) #f caller acc-ht)) bindings)
                  (analyze-refs body tail? caller acc-ht)))
 
+              ((eq? tag 'Program)
+               (let ((bindings (cadr ast))
+                     (body (caddr ast)))
+                 (for-each (lambda (b) (analyze-refs (cadr b) #f caller acc-ht)) bindings)
+                 (analyze-refs body tail? caller acc-ht)))
+
               ((eq? tag 'Letrec)
                (let ((bindings (cadr ast))
                      (body (caddr ast)))
@@ -272,6 +278,11 @@
 
              ((eq? tag 'Let)
               (list 'Let
+                    (map (lambda (b) (list (car b) (transform-ast (cadr b) #f parent contified-vars))) (cadr ast))
+                    (transform-ast (caddr ast) tail? parent contified-vars)))
+
+             ((eq? tag 'Program)
+              (list 'Program
                     (map (lambda (b) (list (car b) (transform-ast (cadr b) #f parent contified-vars))) (cadr ast))
                     (transform-ast (caddr ast) tail? parent contified-vars)))
 

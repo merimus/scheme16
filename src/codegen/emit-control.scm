@@ -48,10 +48,10 @@
                        (loop rest-bs
                              (- current-si 8)
                              (append acc val-lir store-lir))))
-                    ((eq? b-type 'local)
+                    ((memq b-type '(local local-spill))
                      (let ((val-lir (expr->lir val env current-si ctx #f))
                            (store-lir (list (list 'comment (string-append "store let var '" (symbol->string var) "' to symbolic local"))
-                                            (list 'movq '%rax (list 'var var 'local)))))
+                                            (list 'movq '%rax (list 'var var b-type)))))
                        (loop rest-bs
                              (- current-si 8)
                              (append acc val-lir store-lir))))
@@ -129,6 +129,15 @@
                                                   new-evaluated
                                                   (- current-si 8)
                                                   (append acc val-lir store-lir patch-lir))))))
+                                     ((memq b-type '(local local-spill))
+                                      (let ((val-lir (expr->lir val-expr letrec-env next-si ctx #f))
+                                            (store-lir (list (list 'comment (string-append "store letrec var '" (symbol->string var) "' to symbolic local"))
+                                                             (list 'movq '%rax (list 'var var b-type)))))
+                                        (let ((new-evaluated (cons b evaluated-bindings)))
+                                          (loop (cdr bs)
+                                                new-evaluated
+                                                (- current-si 8)
+                                                (append acc val-lir store-lir)))))
                                      (else
                                       (let ((val-lir (expr->lir val-expr letrec-env next-si ctx #f))
                                             (store-lir (list (list 'comment (string-append "store letrec var '" (symbol->string var) "' to stack slot " (number->string current-si)))
@@ -550,6 +559,10 @@
                         (append (expr->lir arg env eval-si ctx #f)
                                 (list (list 'movq '%rax p-val)
                                       (list 'jmp lbl))))
+                       ((eq? p-type 'local-spill)
+                        (append (expr->lir arg env eval-si ctx #f)
+                                (list (list 'movq '%rax (list 'var (car pb) 'local-spill))
+                                      (list 'jmp lbl))))
                        (else
                         (append (expr->lir arg env eval-si ctx #f)
                                 (list (list 'movq '%rax (list 'offset p-val '%rbp))
@@ -593,6 +606,9 @@
                                                       (list 'movsd '%xmm0 (list 'offset p-val '%rbp))))
                                                ((eq? p-type 'register)
                                                 (list (list 'movq (list 'offset arg-si '%rbp) p-val)))
+                                               ((eq? p-type 'local-spill)
+                                                (list (list 'movq (list 'offset arg-si '%rbp) '%rax)
+                                                      (list 'movq '%rax (list 'var (car pb) 'local-spill))))
                                                (else
                                                 (list (list 'movq (list 'offset arg-si '%rbp) '%rax)
                                                       (list 'movq '%rax (list 'offset p-val '%rbp))))))))))))

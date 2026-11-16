@@ -2,14 +2,20 @@
     (define (ast->lir expr env si ctx)
       (let ((env-val (get-environment-variable "SCHEME16_ENABLE_PARAMETER_UNBOXING")))
         (set! unboxing-enabled? (and env-val (not (string=? env-val "0")))))
-      (let ((types-alist (let ((shared-types (get-global-inferred-types)))
-                           (if (not (null? shared-types))
-                               shared-types
-                               (infer-and-collect-var-types expr)))))
+      (let* ((post-types (infer-and-collect-var-types expr))
+             (shared-types (get-global-inferred-types)))
         (set! global-var-types-ht (make-hash-table eq?))
         (for-each (lambda (pair)
                     (hash-table-set! global-var-types-ht (car pair) (cdr pair)))
-                  types-alist))
+                  post-types)
+        (for-each (lambda (pair)
+                    (let* ((k (car pair))
+                           (t (cdr pair))
+                           (cur (hash-table-ref/default global-var-types-ht k #f)))
+                      (when (and (not (type-equal? t type-top))
+                                 (or (not cur) (type-equal? cur type-top)))
+                        (hash-table-set! global-var-types-ht k t))))
+                  shared-types))
       (set! global-captured-vars (collect-captured-vars expr))
       (set! global-captured-vars-ht (make-hash-table eq?))
       (for-each (lambda (var)
@@ -287,13 +293,22 @@
                                                        (cdr cs-regs)
                                                        (cons (list (car ps) 'register (car cs-regs)) p-acc)))
                                               (else
-                                               (loop-p (cdr ps)
-                                                       (+ idx 1)
-                                                       (- curr-si 8)
-                                                       regs
-                                                       xmm-regs
-                                                       cs-regs
-                                                       (cons (list (car ps) (if (and (not has-sp?) (or (is-flonum-param? idx params lbl letrec-ast) (param-used-as-flonum? (car ps) body))) 'unboxed-flonum-stack 'stack) curr-si) p-acc))))))
+                                               (if (and (not (variable-escapes? (car ps)))
+                                                        (variable-raw-ptr? (car ps)))
+                                                   (loop-p (cdr ps)
+                                                           (+ idx 1)
+                                                           curr-si
+                                                           regs
+                                                           xmm-regs
+                                                           cs-regs
+                                                           (cons (list (car ps) 'local-spill curr-si) p-acc))
+                                                   (loop-p (cdr ps)
+                                                           (+ idx 1)
+                                                           (- curr-si 8)
+                                                           regs
+                                                           xmm-regs
+                                                           cs-regs
+                                                           (cons (list (car ps) (if (and (not has-sp?) (or (is-flonum-param? idx params lbl letrec-ast) (param-used-as-flonum? (car ps) body))) 'unboxed-flonum-stack 'stack) curr-si) p-acc)))))))
                                          (param-bindings (car param-bindings-and-si))
                                          (next-si (cadr param-bindings-and-si)))
                                     (loop (cdr bs)
@@ -330,6 +345,12 @@
                                            (not (variable-used-in-join-point? var)))
                                      (loop (cdr bs)
                                            (cons (list var 'local current-si) env-acc)
+                                           (- current-si 8)
+                                           optimized-acc))
+                                    ((and (not (variable-escapes? var))
+                                          (variable-raw-ptr? var))
+                                     (loop (cdr bs)
+                                           (cons (list var 'local-spill current-si) env-acc)
                                            (- current-si 8)
                                            optimized-acc))
                                     (else
@@ -440,6 +461,8 @@
             (list 'offset (string-append (symbol->string label) "_slot") '%rip))
            ((_ 'local _)
             (list 'var sym 'local))
+           ((_ 'local-spill _)
+            (list 'var sym 'local-spill))
            (#f
             (let ((slot-lbl (register-unbound-global-or-error! sym ctx)))
               (list 'offset (string-append (symbol->string slot-lbl) "_slot") '%rip)))
@@ -471,6 +494,8 @@
                        (list (list 'movq (list 'offset offset '%rbp) reg)))
                       ((_ 'local _)
                        (list (list 'movq (list 'var sym 'local) reg)))
+                      ((_ 'local-spill _)
+                       (list (list 'movq (list 'var sym 'local-spill) reg)))
                       ((_ 'unboxed-register r)
                        (if (eq? r reg)
                            (list (list 'box-fixnum reg reg))
@@ -853,8 +878,8 @@
                          (list (list 'movq (list 'offset (caddr b) '%rbp) '%rax)))
                         ((and b (eq? (cadr b) 'register))
                          (list (list 'movq (caddr b) '%rax)))
-                        ((and b (eq? (cadr b) 'local))
-                         (list (list 'movq (list 'var sym 'local) '%rax)))
+                        ((and b (memq (cadr b) '(local local-spill)))
+                         (list (list 'movq (list 'var sym (cadr b)) '%rax)))
                         (else
                          (expr->lir expr env si ctx #f)))))
                 (append load-insn
@@ -923,10 +948,10 @@
                            (loop rest-bs
                                  (- current-si 8)
                                  (append acc val-lir store-lir))))
-                        ((eq? b-type 'local)
+                        ((memq b-type '(local local-spill))
                          (let ((val-lir (expr->lir val env current-si ctx #f))
                                (store-lir (list (list 'comment (string-append "store let var '" (symbol->string var) "' to symbolic local"))
-                                                (list 'movq '%rax (list 'var var 'local)))))
+                                                (list 'movq '%rax (list 'var var b-type)))))
                            (loop rest-bs
                                  (- current-si 8)
                                  (append acc val-lir store-lir))))
@@ -1350,9 +1375,9 @@
                               (cond
                                 ((eq? type 'register)
                                  (list (list 'movq '%rax loc)))
-                                ((eq? type 'local)
+                                ((memq type '(local local-spill))
                                  (list (list 'comment (string-append "write var '" (symbol->string sym) "' to symbolic local"))
-                                       (list 'movq '%rax (list 'var sym 'local))))
+                                       (list 'movq '%rax (list 'var sym type))))
                                 ((eq? type 'stack)
                                  (list (list 'comment (string-append "write var '" (symbol->string sym) "' to stack slot " (number->string loc)))
                                        (list 'movq '%rax (list 'offset loc '%rbp))))

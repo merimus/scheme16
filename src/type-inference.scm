@@ -469,7 +469,7 @@
                ((memq tag '(PtrEqP PtrLtP PtrLeP PtrGtP PtrGeP PtrNullP CpuInterruptsEnabled))
                 type-boolean)
 
-               ((memq tag '(PtrAdd PtrSub PtrReadU64 RawPtrReadU64 U64Add U64Sub U64Mul U64And U64Or U64Xor U64Not U64Shl U64Shr FixnumToPtr ObjectToRawPtr CPointerToRawPtr PtrNull CpuReadCr2 CpuReadCr3 CpuRdmsr CpuRdtsc PtrReadRbp))
+               ((memq tag '(PtrAdd PtrSub PtrReadU64 RawPtrReadU64 U64Add U64Sub U64Mul U64And U64Or U64Xor U64Not U64Shl U64Shr FixnumToPtr ObjectToRawPtr CPointerToRawPtr PtrNull StaticBufferAddr StaticIncbinAddr StaticAddr CpuReadCr2 CpuReadCr3 CpuRdmsr CpuRdtsc PtrReadRbp))
                 type-raw-ptr)
 
                ((memq tag '(Plus Minus Times Quotient Remainder Modulo))
@@ -501,6 +501,45 @@
 
                ((eq? tag 'RawPtrToObject)
                 type-top)
+
+               ((eq? tag 'Begin)
+                (let ((exprs (cdr expr)))
+                  (if (null? exprs)
+                      type-top
+                      (let loop ((xs exprs))
+                        (if (null? (cdr xs))
+                            (infer-types-expr (car xs) env bindings)
+                            (loop (cdr xs)))))))
+
+               ((memq tag '(ForeignCall ForeignCallLeaf))
+                (let ((sig-node (and (pair? (cdr expr))
+                                     (pair? (cddr expr))
+                                     (caddr expr))))
+                  (if (and (pair? sig-node) (eq? (car sig-node) 'LitSym))
+                      (let* ((str (symbol->string (cadr sig-node)))
+                             (len (string-length str))
+                             (arrow-idx
+                               (let loop ((i 0))
+                                 (cond
+                                   ((>= (+ i 1) len) #f)
+                                   ((and (char=? (string-ref str i) #\-)
+                                         (char=? (string-ref str (+ i 1)) #\>))
+                                    i)
+                                   (else (loop (+ i 1)))))))
+                        (if arrow-idx
+                            (let ((ret-str (substring str (+ arrow-idx 2) len)))
+                              (cond
+                                ((member ret-str '("raw-ptr" "u64" "word" "uint64" "uintptr_t" "void*"))
+                                 type-raw-ptr)
+                                ((member ret-str '("int" "int32" "fixnum" "uint32" "int64" "size_t" "ssize_t"))
+                                 type-fixnum)
+                                ((string=? ret-str "bool")
+                                 type-boolean)
+                                ((member ret-str '("double" "float64" "flonum"))
+                                 type-flonum)
+                                (else type-top)))
+                            type-top))
+                      type-top)))
 
                ((memq tag '(Equal Less Greater LessEqual GreaterEqual FlEqual FlLess FlGreater FlLessEqual FlGreaterEqual Eq NullP PairP IntegerP FlonumP BooleanP SymbolP CharP VectorP BytevectorP ProcedureP PortP))
                 type-boolean)
@@ -891,6 +930,53 @@
                                                                           initial-env
                                                                           bindings)))
                                                       (for-each (lambda (b) (rec (cadr b) new-env)) bindings)
+                                                      (rec body new-env)
+                                                      (when (> (length node) 3)
+                                                        (for-each (lambda (p) (rec p new-env)) (list-ref node 3))))))
+                                                 ((eq? tag 'LambdaLabel)
+                                                  (let ((params (cadddr node))
+                                                        (body (list-ref node 4)))
+                                                    (let ((new-env (fold (lambda (p acc-env)
+                                                                           (let ((existing (assq p acc-env)))
+                                                                             (if existing
+                                                                                 acc-env
+                                                                                 (begin
+                                                                                   (add-type! p type-top)
+                                                                                   (cons (cons p type-top) acc-env)))))
+                                                                         type-env
+                                                                         params)))
+                                                      (rec body new-env))))
+                                                 ((eq? tag 'LambdaRestLabel)
+                                                  (let ((params (cadddr node))
+                                                        (rest-param (list-ref node 4))
+                                                        (body (list-ref node 5)))
+                                                    (let* ((new-env1 (fold (lambda (p acc-env)
+                                                                             (let ((existing (assq p acc-env)))
+                                                                               (if existing
+                                                                                   acc-env
+                                                                                   (begin
+                                                                                     (add-type! p type-top)
+                                                                                     (cons (cons p type-top) acc-env)))))
+                                                                           type-env
+                                                                           params))
+                                                           (new-env (if (assq rest-param new-env1)
+                                                                        new-env1
+                                                                        (begin
+                                                                          (add-type! rest-param type-top)
+                                                                          (cons (cons rest-param type-top) new-env1)))))
+                                                      (rec body new-env))))
+                                                 ((eq? tag 'JoinLabel)
+                                                  (let ((params (caddr node))
+                                                        (body (cadddr node)))
+                                                    (let ((new-env (fold (lambda (p acc-env)
+                                                                           (let ((existing (assq p acc-env)))
+                                                                             (if existing
+                                                                                 acc-env
+                                                                                 (begin
+                                                                                   (add-type! p type-top)
+                                                                                   (cons (cons p type-top) acc-env)))))
+                                                                         type-env
+                                                                         params)))
                                                       (rec body new-env))))
                                                  ((eq? tag 'VectorSet)
                                                   (let ((vec-node (cadr node))
@@ -1023,6 +1109,42 @@
                                                         type-env
                                                         bindings)))
                                     (for-each (lambda (b) (rec (cadr b) new-env)) bindings)
+                                    (rec body new-env)
+                                    (when (> (length node) 3)
+                                      (for-each (lambda (p) (rec p new-env)) (list-ref node 3))))))
+                               ((eq? tag 'LambdaLabel)
+                                (let ((params (cadddr node))
+                                      (body (list-ref node 4)))
+                                  (let ((new-env (fold (lambda (p acc-env)
+                                                         (let ((t (cdr (or (assq p type-env) (cons p type-top)))))
+                                                           (add-type! p t)
+                                                           (cons (cons p t) acc-env)))
+                                                       type-env
+                                                       params)))
+                                    (rec body new-env))))
+                               ((eq? tag 'LambdaRestLabel)
+                                (let ((params (cadddr node))
+                                      (rest-param (list-ref node 4))
+                                      (body (list-ref node 5)))
+                                  (let* ((new-env1 (fold (lambda (p acc-env)
+                                                           (let ((t (cdr (or (assq p type-env) (cons p type-top)))))
+                                                             (add-type! p t)
+                                                             (cons (cons p t) acc-env)))
+                                                         type-env
+                                                         params))
+                                         (new-env (let ((t (cdr (or (assq rest-param new-env1) (cons rest-param type-top)))))
+                                                    (add-type! rest-param t)
+                                                    (cons (cons rest-param t) new-env1))))
+                                    (rec body new-env))))
+                               ((eq? tag 'JoinLabel)
+                                (let ((params (caddr node))
+                                      (body (cadddr node)))
+                                  (let ((new-env (fold (lambda (p acc-env)
+                                                         (let ((t (cdr (or (assq p type-env) (cons p type-top)))))
+                                                           (add-type! p t)
+                                                           (cons (cons p t) acc-env)))
+                                                       type-env
+                                                       params)))
                                     (rec body new-env))))
                                (else
                                 (for-each (lambda (child) (rec child type-env)) (cdr node))))))))))

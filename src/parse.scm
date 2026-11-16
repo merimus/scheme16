@@ -478,6 +478,39 @@
              (args (map (lambda (a) (parse a loc)) (cddddr datum))))
         (cons 'ForeignCallLeaf (cons (list 'LitStr c-sym) (cons (list 'LitSym sig-sym) args)))))
 
+    (define (unwrap-quote-sym x)
+      (let ((v (if (and (pair? x) (eq? (car x) 'quote)) (cadr x) x)))
+        (if (symbol? v) v (string->symbol v))))
+
+    (define (parse-static-buffer-addr-form datum loc override-dbg)
+      (let* ((lbl-sym (unwrap-quote-sym (cadr datum)))
+             (lbl-str (symbol->string lbl-sym))
+             (size (caddr datum))
+             (align (cadddr datum))
+             (sec-sym (unwrap-quote-sym (car (cddddr datum))))
+             (globl? (cadr (cddddr datum))))
+        (list 'StaticBufferAddr
+              (list 'LitStr lbl-str)
+              (list 'Int size)
+              (list 'Int align)
+              (list 'LitSym sec-sym)
+              (list 'Bool globl?))))
+
+    (define (parse-static-incbin-addr-form datum loc override-dbg)
+      (let* ((s-lbl (symbol->string (unwrap-quote-sym (cadr datum))))
+             (e-lbl (symbol->string (unwrap-quote-sym (caddr datum))))
+             (path (cadddr datum))
+             (align (car (cddddr datum))))
+        (list 'StaticIncbinAddr
+              (list 'LitStr s-lbl)
+              (list 'LitStr e-lbl)
+              (list 'LitStr path)
+              (list 'Int align))))
+
+    (define (parse-static-addr-form datum loc override-dbg)
+      (let ((lbl-str (symbol->string (unwrap-quote-sym (cadr datum)))))
+        (list 'StaticAddr (list 'LitStr lbl-str))))
+
     (define (parse-atomic-load-form datum loc override-dbg)
       (let ((len (length datum)))
         (cond
@@ -589,6 +622,9 @@
                         (cons 'unquote-splicing parse-unquote-splicing-form)
                         (cons '%foreign-call parse-foreign-call-form)
                         (cons '%foreign-call-leaf parse-foreign-call-leaf-form)
+                        (cons '%static-buffer-addr parse-static-buffer-addr-form)
+                        (cons '%static-incbin-addr parse-static-incbin-addr-form)
+                        (cons '%static-addr parse-static-addr-form)
                         (cons '%declare parse-declare-form)
                         (cons '%allow-alloc parse-allow-alloc-form)
                         (cons '%no-alloc parse-no-alloc-form)

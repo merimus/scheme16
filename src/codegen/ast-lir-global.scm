@@ -43,6 +43,10 @@
         BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
         ShiftLeft ShiftRight))
 
+    (define (variable-raw-ptr? var)
+      (let ((t (hash-table-ref/default global-var-types-ht var #f)))
+        (and t (type-equal? t type-raw-ptr))))
+
     (define (variable-escapes? var)
       (hash-table-ref/default global-captured-vars-ht var #f))
 

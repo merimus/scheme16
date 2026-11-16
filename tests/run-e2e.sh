@@ -48,7 +48,7 @@ TEST_CASES=(
     "(let ((make-adder (lambda (x) (lambda (y) (+ x y))))) (let ((add10 (make-adder 10))) (add10 20)))|30"
     "(let ((p1 (cons 1 2))) (let ((raw 42)) (let ((p2 (cons 3 4))) (let ((unused (trigger-stackmap-dump))) 99))))|--- Stackmap Dump Start ---
 Frame Safe Point RetAddr: 0xHEX
-Active Local Slots Count: 10, FrameSize: 10, ArgSlots: 0
+Active Local Slots Count: 9, FrameSize: 10, ArgSlots: 0
   Local Slot [-7] ROOT Pointer: (3 . 4)
   Local Slot [-9] ROOT Pointer: (1 . 2)
 --- Stackmap Dump End ---

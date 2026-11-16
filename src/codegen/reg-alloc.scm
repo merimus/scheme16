@@ -33,6 +33,25 @@
           (scan insn)
           (remove-duplicates vars))))
 
+    (define (collect-forced-spills-from-insn insn)
+      (let ((vars '()))
+        (letrec ((scan (lambda (x)
+                         (cond
+                           ((null? x) #f)
+                           ((pair? x)
+                            (cond
+                              ((and (eq? (car x) 'var)
+                                    (pair? (cdr x))
+                                    (or (symbol? (cadr x)) (pair? (cadr x)))
+                                    (pair? (cddr x))
+                                    (eq? (caddr x) 'local-spill))
+                               (set! vars (cons (cadr x) vars)))
+                              (else
+                               (scan (car x))
+                               (scan (cdr x)))))))))
+          (scan insn)
+          (remove-duplicates vars))))
+
     ;; Insertion sort helper to sort intervals by start index ascending
     (define (sort-intervals lst)
       (let loop ((l lst) (acc '()))
@@ -588,7 +607,11 @@
                            (pair? (cdr insn))
                            (equal? (cadr insn) "scheme_trigger_stackmap_dump")))
                     instructions))
-              (alloc (linear-scan-allocate intervals captured-vars callee-saved-pool call-spanned-vars caller-saved-pool reg-use-ht))
+              (forced-spills (collect-forced-spills-from-insn instructions))
+              (effective-captured-vars (if (null? forced-spills)
+                                           captured-vars
+                                           (append captured-vars forced-spills)))
+              (alloc (linear-scan-allocate intervals effective-captured-vars callee-saved-pool call-spanned-vars caller-saved-pool reg-use-ht))
               (allocations (car alloc))
               (spills (if has-stackmap-dump?
                           (map (lambda (x) (if (pair? x) (car x) x)) (cadr alloc))
@@ -606,12 +629,15 @@
                     (calculate-frame-size-from-lir instructions init-si)))
               (naive-frame-size-bytes (* naive-frame-size-words 8))
               (spill-init-si (- 0 naive-frame-size-bytes))
+              (unboxed-var? (lambda (var)
+                              (or (unboxed? var)
+                                  (memq var forced-spills))))
               (boxed-spills (if has-stackmap-dump?
                                 spills
-                                (filter (lambda (s) (let ((var (if (pair? s) (car s) s))) (not (unboxed? var)))) spills)))
+                                (filter (lambda (s) (let ((var (if (pair? s) (car s) s))) (not (unboxed-var? var)))) spills)))
               (unboxed-spills (if has-stackmap-dump?
                                   '()
-                                  (filter (lambda (s) (let ((var (if (pair? s) (car s) s))) (unboxed? var))) spills)))
+                                  (filter (lambda (s) (let ((var (if (pair? s) (car s) s))) (unboxed-var? var))) spills)))
               (boxed-slots (allocate-spill-slots boxed-spills))
               (unboxed-slots (allocate-spill-slots unboxed-spills))
               (boxed-diff (if (null? boxed-slots) 0 (max-list (map cdr boxed-slots))))

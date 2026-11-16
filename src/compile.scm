@@ -333,7 +333,9 @@
                                                (collect-sexp-symbols (cddr ef)
                                                                      (hash-table-ref/default proc-deps-ht epname '())))
                               (set-car! ordered-items-box
-                                        (cons (cons 'proc epname) (car ordered-items-box))))
+                                        (cons (cons 'proc epname) (car ordered-items-box)))
+                              (when (and (pair? f) (eq? (car f) 'define-c-export))
+                                (set-car! initial-work-box (cons epname (car initial-work-box)))))
                             (begin
                               (set-car! ordered-items-box
                                         (cons (cons 'live ef) (car ordered-items-box)))
@@ -515,7 +517,7 @@
              ((eq? (car form) 'define-syntax)
               (macro-expand (rename-expr form import-renames '()))
               (list form))
-             ((eq? (car form) 'define-kernel-struct)
+             ((memq (car form) '(define-kernel-struct define-static-buffer define-static-incbin))
               (let ((expanded (macro-expand form)))
                 (expand-top expanded)))
              ((symbol? (car form))
@@ -653,6 +655,13 @@
                                   (parse-options (cdr lst) stats? dump-ast? emit-obj emit-asm compile-lib interface-out use-stdlib? repl? use-libs lib-paths files #t thread-getter))
                                  ((string=? (car lst) "--no-simd")
                                   (set-compiler-context-no-simd?! (current-compiler-context) #t)
+                                  (parse-options (cdr lst) stats? dump-ast? emit-obj emit-asm compile-lib interface-out use-stdlib? repl? use-libs lib-paths files freestanding? thread-getter))
+                                 ((and (string=? (car lst) "--feature") (pair? (cdr lst)))
+                                  (add-compiler-feature! (cadr lst))
+                                  (parse-options (cddr lst) stats? dump-ast? emit-obj emit-asm compile-lib interface-out use-stdlib? repl? use-libs lib-paths files freestanding? thread-getter))
+                                 ((and (> (string-length (car lst)) 10)
+                                       (string=? (substring (car lst) 0 10) "--feature="))
+                                  (add-compiler-feature! (substring (car lst) 10 (string-length (car lst))))
                                   (parse-options (cdr lst) stats? dump-ast? emit-obj emit-asm compile-lib interface-out use-stdlib? repl? use-libs lib-paths files freestanding? thread-getter))
                                  ((and (>= (string-length (car lst)) 15)
                                        (string=? (substring (car lst) 0 15) "--freestanding="))
