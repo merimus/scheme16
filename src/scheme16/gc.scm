@@ -271,15 +271,14 @@
           (gc-major!)
           (gc-minor!)))
 
-    (define-c-export (scheme_gc_init old-gen-bytes nursery-bytes) int
+    (define-c-export (scheme_gc_init (old-gen-bytes i64) (nursery-bytes i64)) -> i32
       (gc-init! old-gen-bytes nursery-bytes)
       0)
 
-    (define-c-export (scheme_collect_garbage) int
-      (gc-minor!)
-      0)
+    (define-c-export (scheme_collect_garbage) -> void
+      (gc-minor!))
 
-    (define-c-export (scheme_collect_garbage_custom type debug) int
+    (define-c-export (scheme_collect_garbage_custom (type obj) (debug obj)) -> i64
       (gc-collect-custom! type debug)
       0)
   ))

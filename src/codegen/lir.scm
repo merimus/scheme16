@@ -188,7 +188,9 @@
              (ret-ctype (list-ref wrapper 3))
              (use-raw-buf? (list-ref wrapper 4))
              (no-alloc? (list-ref wrapper 5))
+             (no-ffi-frame? (and (> (length wrapper) 6) (list-ref wrapper 6)))
              (alloc? (not no-alloc?))
+             (emit-ffi-frame? (and alloc? (not no-ffi-frame?)))
              (freestanding? (and ctx (codegen-context-freestanding? ctx)))
              (arg-regs '(%rdi %rsi %rdx %rcx %r8 %r9))
              (n-args (length arg-ctypes))
@@ -244,7 +246,7 @@
                         (reverse acc)))
                   '()))
              (thread-enter
-              (if alloc?
+              (if emit-ffi-frame?
                   (append
                     (list '(movq (imm 0) (offset -48 %rbp)))
                     (lir-load-thread-desc ctx)
@@ -339,7 +341,7 @@
                     '(movq (imm 0) %r10)
                     (list 'call impl-sym)))
              (thread-exit
-              (if alloc?
+              (if emit-ffi-frame?
                   (append
                     (list '(movq %rax (offset -64 %rbp))
                           '(movq (offset -56 %rbp) %rax))

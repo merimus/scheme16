@@ -168,7 +168,7 @@ cat > "$TMPDIR/kern/core/ffi_leaf.sld" <<'EOF'
     (define-foreign-leaf leaf-add-2 (int int) int "k_dummy_add2")
     (define (leaf-read-u8 p off)
       (leaf-add-2 p off))
-    (define-c-export (c_exported_fn x) int
+    (define-c-export (c_exported_fn (x i32)) -> i32
       x)
     (define (c_exported_sym x)
       (declare (export-c-symbol custom_c_sym))

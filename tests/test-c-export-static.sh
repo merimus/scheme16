@@ -345,11 +345,19 @@ cat > "$TMPDIR/fs_mod.scm" <<EOF
 (define-c-export (fs_alloc_test (u u64) (x i64)) -> u64
   (let ((p (cons x 9)))
     (u64+ u (fixnum->ptr (car p)))))
+(define-c-export (fs_noffi_test (u u64) (x i64)) -> u64
+  (declare (no-ffi-frame))
+  (let ((p (cons x 11)))
+    (u64+ u (fixnum->ptr (car p)))))
 (ptr->fixnum (ptr+ fs-bss (raw-ptr-read-u8 fs-inc 0)))
 EOF
 $COMPILER --freestanding --no-simd --freestanding-thread-getter=func:test_get_thread "$TMPDIR/fs_mod.scm" -S "$TMPDIR/fs.s"
 if grep -q "%xmm" "$TMPDIR/fs.s"; then
   echo "FAIL: %xmm leaked into freestanding .s"
+  exit 1
+fi
+if awk '/^fs_noffi_test:/,/^\.Lend_fs_noffi_test:/' "$TMPDIR/fs.s" | grep -q -E 'in_c_runtime|test_get_thread'; then
+  echo "FAIL: (declare (no-ffi-frame)) emitted thread-enter/exit FFI frame code in fs_noffi_test"
   exit 1
 fi
 $COMPILER --freestanding --no-simd --freestanding-thread-getter=func:test_get_thread --emit-obj "$TMPDIR/fs.o" "$TMPDIR/fs_mod.scm"
@@ -358,9 +366,25 @@ if objdump -d "$TMPDIR/fs.o" | grep -q "xmm"; then
   exit 1
 fi
 
-echo "[4/4] Verifying --compile-lib -S + --compile-lib --emit-obj incbin equality..."
+echo "[4/4] Verifying --compile-lib -S + --compile-lib --emit-obj incbin equality & untyped define-c-export rejection..."
 $COMPILER --use-stdlib -L "testmod=$TMPDIR/libs" --compile-lib "$TMPDIR/libs/testmod/assets.sld" -i "$TMPDIR/assets2.s16i" -S "$TMPDIR/assets.s"
 grep -q "\.incbin" "$TMPDIR/assets.s" || { echo "FAIL: .incbin missing in assets.s"; exit 1; }
 grep -q "in_c_runtime" "$TMPDIR/prog.s" || { echo "FAIL: in_c_runtime missing in prog.s"; exit 1; }
+
+cat > "$TMPDIR/bad_legacy.scm" <<'EOF'
+(define-c-export (legacy_add x y) int (+ x y))
+EOF
+if $COMPILER "$TMPDIR/bad_legacy.scm" -S "$TMPDIR/bad_legacy.s" 2>/dev/null; then
+  echo "FAIL: untyped define-c-export unexpectedly succeeded"
+  exit 1
+fi
+
+cat > "$TMPDIR/bad_no_arrow.scm" <<'EOF'
+(define-c-export (no_arrow (x i64)) i64 x)
+EOF
+if $COMPILER "$TMPDIR/bad_no_arrow.scm" -S "$TMPDIR/bad_no_arrow.s" 2>/dev/null; then
+  echo "FAIL: missing -> ret-type define-c-export unexpectedly succeeded"
+  exit 1
+fi
 
 echo "=== All --feature, Static Buffers/Incbins & Typed define-c-export Tests PASSED! ==="

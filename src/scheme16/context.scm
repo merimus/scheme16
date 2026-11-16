@@ -206,13 +206,13 @@
              (cadr (car ts)))
             (else (loop (cdr ts)))))))
 
-    (define (record-c-export-wrapper! impl-c-sym c-sym arg-types ret-type use-raw-buf? no-alloc?)
+    (define (record-c-export-wrapper! impl-c-sym c-sym arg-types ret-type use-raw-buf? no-alloc? no-ffi-frame?)
       (let* ((ctx (current-compiler-context))
              (tbl (compiler-context-declarations ctx))
              (curr (hash-table-ref/default tbl '__c_export_wrappers__ '()))
              (impl-str (if (symbol? impl-c-sym) (symbol->string impl-c-sym) impl-c-sym))
              (c-str (if (symbol? c-sym) (symbol->string c-sym) c-sym))
-             (entry (list impl-str c-str arg-types ret-type use-raw-buf? no-alloc?)))
+             (entry (list impl-str c-str arg-types ret-type use-raw-buf? no-alloc? no-ffi-frame?)))
         (letrec ((replace-or-add
                    (lambda (lst)
                      (cond
