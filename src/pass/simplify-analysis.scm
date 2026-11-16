@@ -349,6 +349,7 @@
                           (body (ast-lambda-body val)))
                       (if (and (<= (count-nodes body) 12)
                                (not (contains-var? body name))
+                               (not (contains-complex-inline-node? body))
                                (free-vars-all-global-visible? body args valid-prefixes))
                           (loop (cdr bs) (cons (list name (list 'Lambda args body)) acc))
                           (loop (cdr bs) acc)))
@@ -357,7 +358,7 @@
 (define (contains-complex-inline-node? node)
   (cond
     ((not (pair? node)) #f)
-    ((memq (car node) '(Lambda LambdaRest Letrec CallCC CallDC SetVar)) #t)
+    ((memq (car node) '(Lambda LambdaRest Letrec JoinLabel Jump CallCC CallDC SetVar)) #t)
     ((or (eq? (car node) 'Let) (eq? (car node) 'Program))
      (or (any (lambda (b) (contains-complex-inline-node? (cadr b))) (cadr node))
          (contains-complex-inline-node? (caddr node))))
