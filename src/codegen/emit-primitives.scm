@@ -1738,8 +1738,9 @@
     (('StringLength arg)
      (append (expr->lir arg env si ctx #f)
              '((movq (offset -9 %rax) %rax)
-               (shrq (imm 1) %rax)
-               (andq (imm -8) %rax))))
+               (shrq (imm 4) %rax)
+               (movl %eax %eax)
+               (shlq (imm 3) %rax))))
 
     (('StringRefInt str-expr idx-expr)
      (match idx-expr
