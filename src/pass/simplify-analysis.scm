@@ -347,7 +347,7 @@
                          (eq? (car val) 'Lambda))
                     (let ((args (ast-lambda-args val))
                           (body (ast-lambda-body val)))
-                      (if (and (<= (count-nodes body) 12)
+                      (if (and (<= (count-nodes body) 20)
                                (not (contains-var? body name))
                                (not (contains-complex-inline-node? body))
                                (free-vars-all-global-visible? body args valid-prefixes))
@@ -358,7 +358,7 @@
 (define (contains-complex-inline-node? node)
   (cond
     ((not (pair? node)) #f)
-    ((memq (car node) '(Lambda LambdaRest Letrec JoinLabel Jump CallCC CallDC SetVar)) #t)
+    ((memq (car node) '(Lambda LambdaRest Letrec JoinLabel Jump CallCC CallDC SetVar StaticBufferAddr StaticIncbinAddr)) #t)
     ((or (eq? (car node) 'Let) (eq? (car node) 'Program))
      (or (any (lambda (b) (contains-complex-inline-node? (cadr b))) (cadr node))
          (contains-complex-inline-node? (caddr node))))
@@ -372,7 +372,7 @@
 
 (define (collect-inlinable-procs ast mutated-vars globals)
   (let* ((env-limit (get-environment-variable "SCHEME16_INLINE_LIMIT"))
-         (max-size (or (and env-limit (string->number env-limit)) 20))
+         (max-size (or (and env-limit (string->number env-limit)) 28))
          (inline-table '()))
     (letrec ((try-register!
               (lambda (name val allow-complex?)
