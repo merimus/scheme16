@@ -1243,6 +1243,24 @@
            (asm-buf-emit-u32! buf 0)
            (asm-context-add-reloc! ctx off "gc_card_table_biased" 'R_X86_64_GOTPCREL -4)))
 
+        ((string=? str "    shll %cl, %r10d\n")
+         (asm-buf-emit-u8! buf #x41)
+         (asm-buf-emit-u8! buf #xd3)
+         (asm-buf-emit-u8! buf #xe2))
+
+        ((string=? str "    testb %r10b, (%r8,%rcx,1)\n")
+         (asm-buf-emit-u8! buf #x45)
+         (asm-buf-emit-u8! buf #x84)
+         (asm-buf-emit-u8! buf #x14)
+         (asm-buf-emit-u8! buf #x08))
+
+        ((string=? str "    lock orb %r10b, (%r8,%rcx,1)\n")
+         (asm-buf-emit-u8! buf #xf0)
+         (asm-buf-emit-u8! buf #x45)
+         (asm-buf-emit-u8! buf #x08)
+         (asm-buf-emit-u8! buf #x14)
+         (asm-buf-emit-u8! buf #x08))
+
         ((string=? str "    cmpl $0, %fs:(%r11)\n")
          (asm-buf-emit-u8! buf #x64)
          (asm-buf-emit-u8! buf #x41)
