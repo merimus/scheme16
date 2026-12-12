@@ -96,6 +96,8 @@
 
     (define (let-unboxed-var? b)
       (or (variable-unboxed-fixnum? (car b))
+          (and (not (variable-escapes? (car b)))
+               (variable-raw-ptr? (car b)))
           (let-unboxed-flonum-var? b)))
 
     (define (variable-unboxed? var)

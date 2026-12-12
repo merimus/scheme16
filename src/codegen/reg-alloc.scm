@@ -597,7 +597,7 @@
               (callee-saved-pool (if has-subq?
                                      (if (null? opt-available-regs) '(%rbx %r12) (car opt-available-regs))
                                      '()))
-              (caller-saved-pool (if (and has-subq? (null? opt-available-regs))
+              (caller-saved-pool (if has-subq?
                                      '(%r8 %r9 %r10)
                                      '()))
               (has-stackmap-dump?

@@ -415,7 +415,9 @@
                          (new-env (fold (lambda (b acc-env)
                                           (let ((name (car b))
                                                 (val (cadr b)))
-                                            (let ((val-type (infer-types-expr val acc-env bindings)))
+                                            (let ((val-type (if (hash-table-ref/default global-mutated-vars-ht name #f)
+                                                                type-top
+                                                                (infer-types-expr val acc-env bindings))))
                                               (cons (cons name val-type) acc-env))))
                                         env
                                         bindings-nodes)))
@@ -812,8 +814,25 @@
                                            (solve (cdr wl))))))))
                  (solve worklist))))))
 
+    (define global-mutated-vars-ht (make-hash-table eq?))
+    (define (mark-mutated-vars! node)
+      (cond
+        ((not (pair? node)) #f)
+        ((memq (car node) '(Quote Lit LitSym LitStr Int Flonum Bool Char Null Void)) #f)
+        ((and (eq? (car node) 'SetVar)
+              (pair? (cdr node))
+              (symbol? (cadr node))
+              (pair? (cddr node)))
+         (hash-table-set! global-mutated-vars-ht (cadr node) #t)
+         (mark-mutated-vars! (caddr node)))
+        (else
+         (mark-mutated-vars! (car node))
+         (mark-mutated-vars! (cdr node)))))
+
     (define (infer-and-collect-var-types ast)
       (clear-ast-metadata-cache!)
+      (set! global-mutated-vars-ht (make-hash-table eq?))
+      (mark-mutated-vars! ast)
       (if (and (pair? ast) (eq? (car ast) 'Program) (> (length ast) 3))
           (set! global-lifted-procedures (list-ref ast 3))
           (set! global-lifted-procedures '()))
@@ -839,7 +858,9 @@
                                                     (let* ((new-env (fold (lambda (b acc-env)
                                                                             (let* ((var (car b))
                                                                                    (val (cadr b))
-                                                                                   (t (infer-types-expr val acc-env)))
+                                                                                   (t (if (hash-table-ref/default global-mutated-vars-ht var #f)
+                                                            type-top
+                                                            (infer-types-expr val acc-env))))
                                                                               (add-type! var t)
                                                                               (env-set acc-env var t)))
                                                                           type-env
@@ -855,7 +876,9 @@
                                                            (new-env (fold (lambda (b acc-env)
                                                                             (let* ((var (car b))
                                                                                    (val (cadr b))
-                                                                                   (t (infer-types-expr val acc-env)))
+                                                                                   (t (if (hash-table-ref/default global-mutated-vars-ht var #f)
+                                                            type-top
+                                                            (infer-types-expr val acc-env))))
                                                                               (add-type! var t)
                                                                               (env-set acc-env var t)))
                                                                           initial-env
@@ -924,7 +947,9 @@
                                                            (new-env (fold (lambda (b acc-env)
                                                                             (let* ((var (car b))
                                                                                    (val (cadr b))
-                                                                                   (t (infer-types-expr val acc-env)))
+                                                                                   (t (if (hash-table-ref/default global-mutated-vars-ht var #f)
+                                                            type-top
+                                                            (infer-types-expr val acc-env))))
                                                                               (add-type! var t)
                                                                               (env-set acc-env var t)))
                                                                           initial-env
@@ -1103,7 +1128,9 @@
                                   (let* ((new-env (fold (lambda (b acc-env)
                                                           (let* ((var (car b))
                                                                  (val (cadr b))
-                                                                 (t (infer-types-expr val acc-env)))
+                                                                 (t (if (hash-table-ref/default global-mutated-vars-ht var #f)
+                                                            type-top
+                                                            (infer-types-expr val acc-env))))
                                                             (add-type! var t)
                                                             (env-set acc-env var t)))
                                                         type-env
