@@ -130,7 +130,7 @@
              ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void Var
                           Gensym Halt CpuPause CpuMfence CpuSfence CpuLfence
                           CpuCli CpuSti CpuReadFlags CpuInterruptsEnabled
-                          CpuReadCr2 CpuReadCr3 CpuSwapgs PtrNull StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm))
+                          CpuReadCr2 CpuReadCr3 CpuSwapgs PtrNull StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm InlineAsmOut))
               node)
              ((and (memq tag '(AllowAlloc NoAlloc NoPreempt))
                    (pair? (cdr node)))
@@ -150,7 +150,7 @@
            (cond
              ((eq? tag 'Var) (eq? (cadr node) var))
              ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void
-                          Gensym StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm))
+                          Gensym StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm InlineAsmOut))
               #f)
              ((eq? tag 'App)
               (let ((op (cadr node))
@@ -200,7 +200,7 @@
                 (and (not (memq v bound))
                      (memq v lex-env))))
              ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void
-                          Gensym StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm))
+                          Gensym StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm InlineAsmOut))
               #f)
              ((memq tag '(Let Letrec))
               (let* ((bindings (cadr node))
@@ -241,7 +241,7 @@
                  ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void
                               Var Gensym Halt CpuPause CpuMfence CpuSfence CpuLfence
                               CpuCli CpuSti CpuReadFlags CpuInterruptsEnabled
-                              CpuReadCr2 CpuReadCr3 CpuSwapgs PtrNull StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm))
+                              CpuReadCr2 CpuReadCr3 CpuSwapgs PtrNull StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm InlineAsmOut))
                   #f)
                  ((eq? tag 'AllowAlloc)
                   (when (not check-alloc?)
@@ -376,7 +376,7 @@
             (else
              (let ((tag (car node)))
                (cond
-                 ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void Var Gensym StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm)) #f)
+                 ((memq tag '(Lit Quote LitSym LitStr Int Flonum Bool Char Null Void Var Gensym StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm InlineAsmOut)) #f)
                  ((eq? tag 'Letrec)
                   (let* ((bindings (cadr node))
                          (body (caddr node))
@@ -604,7 +604,7 @@
                                 Var CpuPause CpuMfence CpuSfence CpuLfence
                                 CpuCli CpuSti CpuReadFlags CpuInterruptsEnabled
                                 CpuReadCr2 CpuReadCr3 CpuSwapgs PtrNull
-                                StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm))
+                                StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm InlineAsmOut))
                     #f)
                    ((memq tag raw-fn-forbidden-tags)
                     (fail! (string-append "uses forbidden construct '" (symbol->string tag) "'")))

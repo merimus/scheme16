@@ -50,7 +50,7 @@
                              U64Xor U64Not U64Shl U64Shr StaticBufferAddr
                              StaticIncbinAddr StaticAddr CpuReadCr2 CpuReadCr3
                              CpuRdmsr CpuRdtsc CpuXgetbv GsReadU64 Bswap64 PtrReadRbp RawPtrReadU64
-                             AtomicRawLoadU64 AtomicRawFetchAddU64 AtomicRawCasU64))
+                             AtomicRawLoadU64 AtomicRawFetchAddU64 AtomicRawXchgU64 AtomicRawCasU64 InlineAsmOut))
                  #t))))))
 
 (define (emit-with-raw-left-lir left right left-u64? right-u64? env si ctx make-tail)
@@ -855,6 +855,37 @@
                       (list 'movq (list 'imm val-void) '%rax))))
        (_ (error "gs-write-u64! requires constant integer offset" off))))
 
+    (('GsAddU32 off delta)
+     (match (list off delta)
+       ((('Int n) ('Int d))
+        (let ((insn (cond
+                      ((= d 1) (string-append "    incl %gs:" (number->string n) "\n"))
+                      ((= d -1) (string-append "    decl %gs:" (number->string n) "\n"))
+                      (else (string-append "    addl $" (number->string d) ", %gs:" (number->string n) "\n")))))
+          (list (list 'raw insn)
+                (list 'movq (list 'imm val-void) '%rax))))
+       (_ (error "gs-add-u32! requires constant integer offset and delta" off delta))))
+
+    (('GsAddU64 off delta)
+     (match (list off delta)
+       ((('Int n) ('Int d))
+        (let ((insn (cond
+                      ((= d 1) (string-append "    incq %gs:" (number->string n) "\n"))
+                      ((= d -1) (string-append "    decq %gs:" (number->string n) "\n"))
+                      (else (string-append "    addq $" (number->string d) ", %gs:" (number->string n) "\n")))))
+          (list (list 'raw insn)
+                (list 'movq (list 'imm val-void) '%rax))))
+       (_ (error "gs-add-u64! requires constant integer offset and delta" off delta))))
+
+    (('GsXchgU32 off val)
+     (match off
+       (('Int n)
+        (append (expr->lir val env si ctx #f)
+                (list '(sarq (imm 3) %rax)
+                      (list 'raw (string-append "    xchgl %eax, %gs:" (number->string n) "\n"))
+                      '(shlq (imm 3) %rax))))
+       (_ (error "gs-xchg-u32! requires constant integer offset" off))))
+
     (('Bswap16 val)
      (append (expr->lir val env si ctx #f)
              (list '(sarq (imm 3) %rax)
@@ -904,6 +935,59 @@
               (list 'movq (list 'imm val-void) '%rax)))
        (_
         (error "inline-asm requires a string literal" expr))))
+
+    (('InlineAsmOut expr)
+     (match expr
+       (('LitStr s)
+        (list (list 'raw (string-append "    " s "\n"))))
+       (_
+        (error "inline-asm-out requires a string literal" expr))))
+
+    (('InlineAsm1 expr arg0)
+     (match expr
+       (('LitStr s)
+        (let* ((len (string-length s))
+               (expanded
+                (let loop ((i 0) (acc ""))
+                  (if (>= i len)
+                      acc
+                      (if (and (< (+ i 1) len)
+                               (char=? (string-ref s i) #\%)
+                               (char=? (string-ref s (+ i 1)) #\0))
+                          (loop (+ i 2) (string-append acc "%rdi"))
+                          (loop (+ i 1) (string-append acc (substring s i (+ i 1)))))))))
+          (append (u64-expr->lir arg0 env si ctx)
+                  (list '(movq %rax %rdi)
+                        (list 'raw (string-append "    " expanded "\n"))
+                        (list 'movq (list 'imm val-void) '%rax)))))
+       (_
+        (error "inline-asm-1 requires a string literal" expr))))
+
+    (('InlineAsm2 expr arg0 arg1)
+     (match expr
+       (('LitStr s)
+        (let* ((len (string-length s))
+               (expanded
+                (let loop ((i 0) (acc ""))
+                  (if (>= i len)
+                      acc
+                      (if (and (< (+ i 1) len)
+                               (char=? (string-ref s i) #\%)
+                               (or (char=? (string-ref s (+ i 1)) #\0)
+                                   (char=? (string-ref s (+ i 1)) #\1)))
+                          (loop (+ i 2)
+                                (string-append acc (if (char=? (string-ref s (+ i 1)) #\0) "%rdi" "%rsi")))
+                          (loop (+ i 1) (string-append acc (substring s i (+ i 1)))))))))
+          (let ((tmp1 (list 'var (gensym "asm_arg0") 'local-spill)))
+            (append (u64-expr->lir arg0 env si ctx)
+                    (list (list 'movq '%rax tmp1))
+                    (u64-expr->lir arg1 env si ctx)
+                    (list '(movq %rax %rsi)
+                          (list 'movq tmp1 '%rdi)
+                          (list 'raw (string-append "    " expanded "\n"))
+                          (list 'movq (list 'imm val-void) '%rax))))))
+       (_
+        (error "inline-asm-2 requires a string literal" expr))))
 
     (('CpuPause)
      (list '(raw "    pause\n")
@@ -1317,6 +1401,17 @@
     (('AtomicRawFetchAddU64 ptr offset val)
      (emit-atomic-raw-rmw-lir ptr offset val #t
        '((raw "    lock xaddq %rax, (%rcx)\n"))
+       env si ctx))
+
+    (('AtomicRawXchgU32 ptr offset val)
+     (emit-atomic-raw-rmw-lir ptr offset val #f
+       '((raw "    xchgl %eax, (%rcx)\n")
+         (shlq (imm 3) %rax))
+       env si ctx))
+
+    (('AtomicRawXchgU64 ptr offset val)
+     (emit-atomic-raw-rmw-lir ptr offset val #t
+       '((raw "    xchgq %rax, (%rcx)\n"))
        env si ctx))
 
     (('AtomicRawCasU32 ptr offset expected desired)

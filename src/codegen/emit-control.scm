@@ -193,7 +193,7 @@
   (when (stats-enabled?)
     (stats-increment-fused-branch!))
   (cond
-    ((codegen-context-raw-fn? ctx)
+    ((or (codegen-context-raw-fn? ctx) (codegen-context-freestanding? ctx))
      (emit-cmp-branch jump-op left right label-target env si ctx))
     ((imm32-fixnum? right)
      (let ((imm-str (fixnum-immediate-string (cadr right)))
@@ -237,7 +237,7 @@
   (when (stats-enabled?)
     (stats-increment-fused-branch!))
   (cond
-    ((codegen-context-raw-fn? ctx)
+    ((or (codegen-context-raw-fn? ctx) (codegen-context-freestanding? ctx))
      (emit-cmp-branch jump-op-false left right label-else env si ctx))
     ((imm32-fixnum? right)
      (let ((imm-str (fixnum-immediate-string (cadr right)))

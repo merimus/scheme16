@@ -36,7 +36,7 @@
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-set-active-winds!
         get-environment-variable call/cc call-with-current-continuation %primitive-call/cc
         call/dc call-with-downward-continuation %primitive-call/dc list->vector inb inw inl
-        cpu-write-cr3! cpu-invlpg! cpu-rdmsr cpu-xgetbv inline-asm
+        cpu-write-cr3! cpu-invlpg! cpu-rdmsr cpu-xgetbv inline-asm inline-asm-out
         gs-read-u32 gs-read-u64 bswap16 bswap32 bswap64 ctz64 clz64
         ptr-null? ptr->fixnum fixnum->ptr object->raw-ptr raw-ptr->object u64-not c-pointer->raw-ptr
         cpu-restore-flags! raw-zero-page!))
@@ -53,7 +53,7 @@
         ptr-read-s8 ptr-read-s16 ptr-read-s32
         raw-ptr-read-u64 raw-ptr-read-u8 raw-ptr-read-u16 raw-ptr-read-u32
         raw-ptr-read-s8 raw-ptr-read-s16 raw-ptr-read-s32 raw-copy-page!
-        gs-write-u32! gs-write-u64!
+        gs-write-u32! gs-write-u64! gs-add-u32! gs-add-u64! gs-xchg-u32! inline-asm-1
         atomic-raw-load-u32 atomic-raw-load-s32 atomic-raw-load-u64
         %declare))
 
@@ -62,9 +62,10 @@
         %bignum-set! sys-open atomic-store! atomic-fetch-add!
         atomic-raw-store-u32! atomic-raw-store-u64!
         atomic-raw-fetch-add-u32! atomic-raw-fetch-add-s32! atomic-raw-fetch-add-u64!
+        atomic-raw-xchg-u32! atomic-raw-xchg-u64!
         ptr-write-u64! ptr-write-u8! ptr-write-u16! ptr-write-u32!
         raw-ptr-write-u64! raw-ptr-write-u8! raw-ptr-write-u16! raw-ptr-write-u32!
-        raw-memcpy! raw-memset! raw-memmove! cpu-cpuid-reg))
+        raw-memcpy! raw-memset! raw-memmove! cpu-cpuid-reg inline-asm-2))
 
     (define prims-arity-4
       '(sys-read sys-write atomic-cas!
@@ -152,8 +153,8 @@
         sys-mutex-lock! sys-mutex-unlock! sys-mutex-destroy! sys-condvar-make sys-condvar-wait!
         sys-condvar-signal! sys-condvar-broadcast! sys-condvar-destroy! sys-get-active-winds
         sys-set-active-winds! define-foreign define-foreign-leaf define-kernel-struct %foreign-call %foreign-call-leaf outb inb halt
-        inw inl outw outl cpu-read-cr2 cpu-read-cr3 cpu-write-cr3! cpu-invlpg! cpu-swapgs! cpu-rdmsr cpu-wrmsr! cpu-rdtsc cpu-xgetbv cpu-cpuid-reg ptr-read-rbp inline-asm
-        gs-read-u32 gs-read-u64 gs-write-u32! gs-write-u64! bswap16 bswap32 bswap64 ctz64 clz64
+        inw inl outw outl cpu-read-cr2 cpu-read-cr3 cpu-write-cr3! cpu-invlpg! cpu-swapgs! cpu-rdmsr cpu-wrmsr! cpu-rdtsc cpu-xgetbv cpu-cpuid-reg ptr-read-rbp inline-asm inline-asm-1 inline-asm-2 inline-asm-out
+        gs-read-u32 gs-read-u64 gs-write-u32! gs-write-u64! gs-add-u32! gs-add-u64! gs-xchg-u32! bswap16 bswap32 bswap64 ctz64 clz64
         cpu-pause! cpu-pause cpu-mfence! cpu-mfence cpu-sfence! cpu-lfence!
         cpu-cli! cpu-sti! cpu-read-flags cpu-flags cpu-interrupts-enabled? cpu-restore-flags!
         %declare declare export-c-symbol define-c-export critical-section without-preemption with-interrupts-disabled with-spinlock with-spinlock-irqsave
@@ -163,6 +164,7 @@
         atomic-raw-load-u32 atomic-raw-load-s32 atomic-raw-load-u64
         atomic-raw-store-u32! atomic-raw-store-u64!
         atomic-raw-fetch-add-u32! atomic-raw-fetch-add-s32! atomic-raw-fetch-add-u64!
+        atomic-raw-xchg-u32! atomic-raw-xchg-u64!
         atomic-raw-cas-u32! atomic-raw-cas-s32! atomic-raw-cas-u64!
         ptr-null ptr-null? ptr->fixnum fixnum->ptr object->raw-ptr raw-ptr->object u64-not c-pointer->raw-ptr
         ptr+ ptr- ptr-diff u64+ u64- u64* u64-and u64-or u64-xor u64-shift-left u64-shift-right

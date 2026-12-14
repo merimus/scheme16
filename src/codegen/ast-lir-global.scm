@@ -217,7 +217,7 @@
                   (contains-join-label? (caddr ast))))
              ((memq tag '(Lambda LambdaRest LambdaLabel LambdaRestLabel Closure
                           Lit Quote LitSym LitStr Int Flonum Bool Char Null Void Var Gensym
-                          StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm GlobalVar
+                          StaticBufferAddr StaticIncbinAddr StaticAddr InlineAsm InlineAsmOut GlobalVar
                           CpuPause CpuMfence CpuSfence CpuLfence CpuCli CpuSti
                           CpuReadFlags CpuInterruptsEnabled CpuReadCr2 CpuReadCr3 CpuSwapgs))
               #f)
