@@ -1106,7 +1106,12 @@
                          (reg-str (string-trim (substring rest (+ comma 1) (string-length rest))))
                          (offset (string->number offset-str)))
                     (and offset
-                         (list prefix offset (string->symbol reg-str))))))))
+                         (list 'load prefix offset (string->symbol reg-str))))))))
+
+    (define (parse-raw-seg-movq-store str)
+      (and (string-starts-with? str "    movq %rax, ")
+           (let ((p (parse-seg-prefix+off (substring str 15 (string-length str)))))
+             (and p (list (car p) (cdr p))))))
 
     (define (parse-raw-rip-movq str)
       (and (string-starts-with? str "    movq ")
@@ -1522,15 +1527,68 @@
 
         ((parse-raw-seg-movq str) =>
          (lambda (m)
-           (let ((prefix (car m))
-                 (offset (cadr m))
-                 (dst (caddr m)))
+           (let ((prefix (cadr m))
+                 (offset (caddr m))
+                 (dst (cadddr m)))
              (asm-buf-emit-u8! buf (if (string=? prefix "%gs") #x65 #x64))
              (emit-rex! buf #t (reg-is-ext? dst) #f #f)
              (asm-buf-emit-u8! buf #x8b)
              (asm-buf-emit-u8! buf (modrm-byte 0 (reg-low3 dst) 4))
              (asm-buf-emit-u8! buf #x25)
              (asm-buf-emit-u32! buf offset))))
+
+        ((parse-raw-seg-movq-store str) =>
+         (lambda (m)
+           (let ((prefix (car m))
+                 (offset (cadr m)))
+             (asm-buf-emit-u8! buf (if (string=? prefix "%gs") #x65 #x64))
+             (emit-rex! buf #t #f #f #f)
+             (asm-buf-emit-u8! buf #x89)
+             (asm-buf-emit-u8! buf (modrm-byte 0 0 4))
+             (asm-buf-emit-u8! buf #x25)
+             (asm-buf-emit-u32! buf offset))))
+
+        ((string=? str "    rolw $8, %ax")
+         (asm-buf-emit-u8! buf #x66)
+         (asm-buf-emit-u8! buf #xc1)
+         (asm-buf-emit-u8! buf #xc0)
+         (asm-buf-emit-u8! buf #x08))
+
+        ((string=? str "    movzwq %ax, %rax")
+         (asm-buf-emit-u8! buf #x48)
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #xb7)
+         (asm-buf-emit-u8! buf #xc0))
+
+        ((string=? str "    bswapl %eax")
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #xc8))
+
+        ((string=? str "    bswapq %rax")
+         (asm-buf-emit-u8! buf #x48)
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #xc8))
+
+        ((string=? str "    bsfq %rcx, %rax")
+         (asm-buf-emit-u8! buf #x48)
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #xbc)
+         (asm-buf-emit-u8! buf #xc1))
+
+        ((string=? str "    bsrq %rcx, %rax")
+         (asm-buf-emit-u8! buf #x48)
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #xbd)
+         (asm-buf-emit-u8! buf #xc1))
+
+        ((string=? str "    cpuid")
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #xa2))
+
+        ((string=? str "    xgetbv")
+         (asm-buf-emit-u8! buf #x0f)
+         (asm-buf-emit-u8! buf #x01)
+         (asm-buf-emit-u8! buf #xd0))
 
         ((parse-raw-rip-movq str) =>
          (lambda (m)

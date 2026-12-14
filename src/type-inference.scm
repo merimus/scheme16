@@ -465,13 +465,13 @@
                ((eq? tag 'LambdaRest)
                 type-procedure)
                
-               ((memq tag '(FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref PtrDiff PtrReadU8 PtrReadU16 PtrReadU32 PtrReadS8 PtrReadS16 PtrReadS32 RawPtrReadU8 RawPtrReadU16 RawPtrReadU32 RawPtrReadS8 RawPtrReadS16 RawPtrReadS32 AtomicRawLoadU32 AtomicRawLoadS32 AtomicRawFetchAddU32 AtomicRawFetchAddS32 AtomicRawCasU32 AtomicRawCasS32 PtrToFixnum Inb Inw Inl))
+               ((memq tag '(FlonumToInteger CharToInteger StringLength VectorLength BytevectorLength StringRefInt BytevectorU8Ref PtrDiff PtrReadU8 PtrReadU16 PtrReadU32 PtrReadS8 PtrReadS16 PtrReadS32 RawPtrReadU8 RawPtrReadU16 RawPtrReadU32 RawPtrReadS8 RawPtrReadS16 RawPtrReadS32 AtomicRawLoadU32 AtomicRawLoadS32 AtomicRawFetchAddU32 AtomicRawFetchAddS32 AtomicRawCasU32 AtomicRawCasS32 PtrToFixnum Inb Inw Inl GsReadU32 Bswap16 Bswap32 Ctz64 Clz64 CpuCpuidReg))
                 type-fixnum)
 
                ((memq tag '(PtrEqP PtrLtP PtrLeP PtrGtP PtrGeP PtrNullP CpuInterruptsEnabled))
                 type-boolean)
 
-               ((memq tag '(PtrAdd PtrSub PtrReadU64 RawPtrReadU64 AtomicRawLoadU64 AtomicRawFetchAddU64 AtomicRawCasU64 U64Add U64Sub U64Mul U64And U64Or U64Xor U64Not U64Shl U64Shr FixnumToPtr ObjectToRawPtr CPointerToRawPtr PtrNull StaticBufferAddr StaticIncbinAddr StaticAddr CpuReadCr2 CpuReadCr3 CpuRdmsr CpuRdtsc PtrReadRbp))
+               ((memq tag '(PtrAdd PtrSub PtrReadU64 RawPtrReadU64 AtomicRawLoadU64 AtomicRawFetchAddU64 AtomicRawCasU64 U64Add U64Sub U64Mul U64And U64Or U64Xor U64Not U64Shl U64Shr FixnumToPtr ObjectToRawPtr CPointerToRawPtr PtrNull StaticBufferAddr StaticIncbinAddr StaticAddr CpuReadCr2 CpuReadCr3 CpuRdmsr CpuRdtsc CpuXgetbv GsReadU64 Bswap64 PtrReadRbp))
                 type-raw-ptr)
 
                ((memq tag '(Plus Minus Times Quotient Remainder Modulo))
