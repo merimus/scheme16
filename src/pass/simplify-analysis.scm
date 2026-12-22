@@ -888,7 +888,12 @@
                        (list 'App op operands)))))
 
                 ;; Standard Library Math/Comparison Reduction (Arity folding)
+                ;; Only rewrite when arity != 2 or when lib_scheme_base_* needs binary-* resolution;
+                ;; 2-arg calls already in inline-env (e.g. lib_sagos_core_prelude_+) fall through to inlining.
                 ((and (pair? op) (eq? (car op) 'Var)
+                      (or (not (= (length operands) 2))
+                          (lib-prefixed? (cadr op))
+                          (not (assq (cadr op) inline-env)))
                       (or (is-operator? (cadr op) '+)
                           (is-operator? (cadr op) '-)
                           (is-operator? (cadr op) '*)
@@ -1062,9 +1067,15 @@
                         (and entry (pair? (cadr entry)) (eq? (caadr entry) 'Lambda)))
                       (not (memq (cadr op) active-inlines))
                       (if (assq (cadr op) external-inline-env)
-                          (or (null? active-inlines)
-                              (and (< (length active-inlines) 2)
-                                   (any (lambda (x) (and (pair? x) (eq? (car x) 'Lambda))) operands)))
+                          (let ((lam (cadr (assq (cadr op) inline-env))))
+                            (or (null? active-inlines)
+                                (and (pair? (caddr lam))
+                                     (memq (car (caddr lam))
+                                           '(Plus Minus Times Equal Less Greater LessEqual GreaterEqual
+                                             BitwiseAnd BitwiseOr BitwiseXor BitwiseNot
+                                             ShiftLeft ShiftRight)))
+                                (and (< (length active-inlines) 2)
+                                     (any (lambda (x) (and (pair? x) (eq? (car x) 'Lambda))) operands))))
                           (let ((dl (get-environment-variable "SCHEME16_INLINE_DEPTH_LIMIT")))
                             (< (length active-inlines) (or (and dl (string->number dl)) 3)))))
                  (let* ((name (cadr op))
