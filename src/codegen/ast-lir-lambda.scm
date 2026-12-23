@@ -70,6 +70,15 @@
                     (loop (cdr entries) (cons e joins) others)
                     (loop (cdr entries) joins (cons e others))))))))
 
+    (define (lir-has-safepoint? lir-list)
+      (let loop ((xs lir-list))
+        (cond
+          ((null? xs) #f)
+          ((and (pair? (car xs))
+                (memq (caar xs) '(safepoint cooperative-gc-check)))
+           #t)
+          (else (loop (cdr xs))))))
+
     (define (proc-skip-gc-poll? sym)
       (or (proc-has-declaration? sym 'raw-fn)
           (proc-has-declaration? sym 'no-alloc)
@@ -173,7 +182,10 @@
                                  (cons (list 'comment (string-append "spill argument '" arg-name "' to stack slot " (number->string spill-offset)))
                                        acc))))
                    acc)))
-            (if is-raw-fn?
+            (if (or is-raw-fn?
+                    (and is-no-gc-check?
+                         (not (lir-has-safepoint? body-lir))
+                         (not (lir-has-safepoint? jp-lir))))
                 '()
                 (reverse
                  (let loop ((idx (+ reg-count 2)) (acc '()))
